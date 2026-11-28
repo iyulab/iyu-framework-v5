@@ -73,7 +73,7 @@ public static class MainServerExtensions
         // (sp, options) overload is the documented seam for this.
         // Registered unconditionally: with no rules registered the interceptor is a no-op, the
         // same "costs nothing for a consumer that never hits it" posture as the exception handler.
-        services.AddScoped<Iyu.Data.WriteRules.IyuWriteRuleInterceptor>();
+        services.TryAddScoped<Iyu.Data.WriteRules.IyuWriteRuleInterceptor>();
         services.AddDbContext<TContext>((sp, db) =>
         {
             configureDb(db);
@@ -87,7 +87,7 @@ public static class MainServerExtensions
         // generated controller subclass, which calls only `base(context)`.
         services.AddSingleton(options.ODataModel.Registry);
         // The $search rule for endpoints outside OData (and the reference allowance the OData binder reads).
-        services.AddTransient(sp => new Iyu.Server.OData.IyuSearch(
+        services.TryAddTransient(sp => new Iyu.Server.OData.IyuSearch(
             options.ODataModel.Registry, sp.GetService<Microsoft.AspNetCore.Authorization.IAuthorizationService>()));
 
         // Authorization surface report — lets a consumer pin "no registered entity is exposed
@@ -97,7 +97,8 @@ public static class MainServerExtensions
         // DI is what lets a surface join without this method learning its name.
         services.AddSingleton<Iyu.Core.Authorization.IAuthorizationSurfaceProvider>(
             _ => new Iyu.Server.OData.ODataAuthorizationSurfaceProvider(options.ODataModel.Registry));
-        services.AddSingleton<Iyu.Core.Authorization.IAuthorizationSurfaceReport, AuthorizationSurfaceReport>();
+        // TryAdd: a report the consumer registered before this call is the one resolved.
+        services.TryAddSingleton<Iyu.Core.Authorization.IAuthorizationSurfaceReport, AuthorizationSurfaceReport>();
 
         var mvc = services.AddControllers()
             .AddJsonOptions(json =>

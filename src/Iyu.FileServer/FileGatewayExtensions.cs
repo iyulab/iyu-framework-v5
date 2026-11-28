@@ -48,7 +48,7 @@ public static partial class FileGatewayExtensions
         // system clock beat a TimeProvider the host had already registered — the same way an
         // unconditional interceptor append used to beat a consumer's clock in IyuDbContext.
         services.TryAddSingleton(TimeProvider.System);
-        services.AddSingleton<FileAccessTokenService>();
+        services.TryAddSingleton<FileAccessTokenService>();
         return services;
     }
 

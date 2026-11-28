@@ -31,6 +31,18 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.MainServer`, `Iyu.FileServer`.
+
+### Fixed
+
+- **A service the host registers before `AddIyuMainServer` or `AddIyuFileGateway` is the one resolved.** Four defaults were added
+  with `Add…`, so the framework's — registered last — won over a replacement the host had already made, with nothing to say so:
+  `IAuthorizationSurfaceReport`, `IyuSearch` and the write-rule interceptor (`AddIyuMainServer`), and `FileAccessTokenService`
+  (`AddIyuFileGateway`). They are now registered only when the host has not registered its own. A host that registers none of
+  them sees no change. (`Iyu.Lowline` had the same for four of its services — its own changelog.) A test now checks every public
+  `AddIyu…` registration method: for each framework service it adds, a stand-in registered first must be the one the container
+  hands out; the methods it does not measure, and the services that are what a call is made to register, are listed with why.
+
 ## [0.51.1] - 2026-11-28
 
 **Packages affected:** `Iyu.VaultAI`, and a dependency update in `Iyu.UBoard.IronHive`.

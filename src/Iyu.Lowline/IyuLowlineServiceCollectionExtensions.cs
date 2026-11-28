@@ -45,11 +45,12 @@ public static class IyuLowlineServiceCollectionExtensions
         services.AddDistributedMemoryCache();
         services.TryAddSingleton<ILowlineRoll, HmacLowlineRoll>();
         services.AddSingleton<IyuLowlineRecheck>();
-        services.AddScoped<IyuLowlineSettleService>();
-        services.AddScoped<IyuLowlineProposeService>();
-        services.AddSingleton<IyuLowlineRecoveryService>();
+        // TryAdd: a service the host registered before this call is the one resolved.
+        services.TryAddScoped<IyuLowlineSettleService>();
+        services.TryAddScoped<IyuLowlineProposeService>();
+        services.TryAddSingleton<IyuLowlineRecoveryService>();
         services.AddHostedService<IyuLowlineRecoveryWorker>();
-        services.AddSingleton<IyuLowlineHistoryService>();
+        services.TryAddSingleton<IyuLowlineHistoryService>();
         services.AddHostedService<IyuLowlineHistoryWorker>();
         services.AddSingleton(provider =>
         {

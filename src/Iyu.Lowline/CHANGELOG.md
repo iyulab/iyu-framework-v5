@@ -15,6 +15,13 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+### Fixed
+
+- **A service the host registers before `AddIyuLowline` is the one resolved.** `IyuLowlineSettleService`,
+  `IyuLowlineProposeService`, `IyuLowlineRecoveryService` and `IyuLowlineHistoryService` were added with `Add…`, so the
+  framework's — registered last — won over a replacement the host had already made. They are now registered only when the
+  host has not registered its own. A host that registers none of them sees no change.
+
 ## [0.50.0] - 2026-11-22
 
 ### Changed
