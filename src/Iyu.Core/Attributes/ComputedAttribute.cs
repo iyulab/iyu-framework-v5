@@ -3,8 +3,8 @@ namespace Iyu.Core.Attributes;
 /// <summary>
 /// Marker for a read-model property computed from an expression on the same
 /// row. Emitted by mdd-booster on M3L <c>@computed</c> declarations. The
-/// expression is materialized either in the SQL <c>_ext</c> view or as a
-/// <c>PERSISTED COMPUTED COLUMN</c> when it has no JOIN dependency.
+/// expression is computed when the corresponding SQL view is read — EF Core
+/// never writes to it.
 /// </summary>
 /// <param name="expression">
 /// Original computed expression from M3L (e.g. <c>supply_total * 0.1</c>).

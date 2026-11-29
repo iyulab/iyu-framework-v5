@@ -31,7 +31,14 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.MainServer`, `Iyu.FileServer`.
+**Packages affected:** `Iyu.Core`, `Iyu.MainServer`, `Iyu.FileServer`.
+
+### Removed
+
+- 🔴 **`RollupAttribute.Indexed`.** Its documentation said the generator had chosen an indexed view for the rollup; no
+  generator output ever stored one, and nothing in the framework read the flag. Generated code that still writes
+  `[Rollup("…", Indexed = true)]` no longer compiles — regenerate it with mdd-booster's next release, which no longer
+  writes the flag (a model's `@indexed` becomes `@persisted`; the rollup is computed on read either way).
 
 ### Fixed
 

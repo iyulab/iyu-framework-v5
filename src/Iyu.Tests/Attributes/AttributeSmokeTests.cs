@@ -10,7 +10,7 @@ public class AttributeSmokeTests
         [Lookup("customer.name")]
         public string? CustomerName { get; set; }
 
-        [Rollup("sum(items.amount)", Indexed = true)]
+        [Rollup("sum(items.amount)")]
         public decimal Total { get; set; }
 
         [Computed("supply_total * 0.1")]
@@ -30,13 +30,12 @@ public class AttributeSmokeTests
     }
 
     [Fact]
-    public void Rollup_carries_indexed_flag()
+    public void Rollup_metadata_roundtrip()
     {
         var attr = typeof(Dummy).GetProperty(nameof(Dummy.Total))!
             .GetCustomAttributes(typeof(RollupAttribute), false)
             .Cast<RollupAttribute>().Single();
         Assert.Equal("sum(items.amount)", attr.Expression);
-        Assert.True(attr.Indexed);
     }
 
     [Fact]
