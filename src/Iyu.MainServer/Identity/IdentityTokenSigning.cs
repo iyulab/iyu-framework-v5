@@ -21,11 +21,17 @@ internal static class IdentityTokenSigning
     /// </summary>
     public const string Algorithm = SecurityAlgorithms.HmacSha256;
 
-    public static string Sign(IdentityTokenOptions opts, IEnumerable<Claim> claims, TimeSpan lifetime, DateTimeOffset now)
+    /// <summary>
+    /// A token over <paramref name="claims"/>, valid for <paramref name="lifetime"/> from <paramref name="now"/>, signed with
+    /// <paramref name="opts"/>' key and issuer. <paramref name="audience"/> is the token's audience; <c>null</c> for the
+    /// application's own (<see cref="IdentityTokenOptions.Audience"/>).
+    /// </summary>
+    public static string Sign(IdentityTokenOptions opts, IEnumerable<Claim> claims, TimeSpan lifetime, DateTimeOffset now,
+        string? audience = null)
     {
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(opts.SigningKey));
         var creds = new SigningCredentials(key, Algorithm);
-        var token = new JwtSecurityToken(opts.Issuer, opts.Audience, claims,
+        var token = new JwtSecurityToken(opts.Issuer, audience ?? opts.Audience, claims,
             notBefore: now.UtcDateTime, expires: now.Add(lifetime).UtcDateTime, signingCredentials: creds);
         return new JwtSecurityTokenHandler().WriteToken(token);
     }

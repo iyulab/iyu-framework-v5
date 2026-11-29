@@ -71,8 +71,12 @@ public sealed class UserAccessTokenService
     /// sign-in; <c>null</c> for a token issued on its own.
     /// </param>
     /// <param name="ct">Cancels the question to the claims source.</param>
+    /// <param name="audience">
+    /// The audience the token carries — a token resource's (<see cref="ResourceTokenService"/>); <c>null</c> for the
+    /// application's own.
+    /// </param>
     internal async Task<(TokenResult Token, string? SecurityStamp)> IssueWithStampAsync(
-        string subject, TimeSpan? lifetime, CancellationToken ct, string? sessionId = null)
+        string subject, TimeSpan? lifetime, CancellationToken ct, string? sessionId = null, string? audience = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(subject);
         if (lifetime is { } requested && requested <= TimeSpan.Zero)
@@ -101,7 +105,7 @@ public sealed class UserAccessTokenService
                 $"{nameof(IdentityTokenOptions)}.{nameof(IdentityTokenOptions.UserAccessTokenLifetime)} (or "
                 + $"{nameof(IdentityTokenOptions.Lifetime)}) must be positive.");
 
-        var jwt = IdentityTokenSigning.Sign(_opts, assembled, effective, _clock.GetUtcNow());
+        var jwt = IdentityTokenSigning.Sign(_opts, assembled, effective, _clock.GetUtcNow(), audience);
         var permissions = assembled.Where(c => c.Type == _opts.PermissionClaimType).Select(c => c.Value).ToArray();
         return (new(true, null, jwt, (int)effective.TotalSeconds, permissions),
             IyuIdentityClaims.FindSecurityStamp(assembled));

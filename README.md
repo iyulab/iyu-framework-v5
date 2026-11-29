@@ -431,7 +431,24 @@ A code named outside the catalog, or two codes implying each other, is refused a
 account it is, it names that account's subject and the framework assembles the session —
 `UserSessionService.SignInAsync(http, subject)` for the session cookie,
 `UserAccessTokenService.IssueAsync(subject)` for an access token, `UserTokenService.IssueAsync(subject)`
-for an access token with a refresh token. All of them ask one port, which every host registers:
+for an access token with a refresh token.
+
+**A token for one surface only.** When an outside client (an agent, a desktop tool) should use one surface
+of the application in the person's name — and nothing else the person can reach — register that surface as a
+token resource and require its policy there:
+
+```csharp
+builder.Services.AddIyuTokenResource("boards", lifetime: TimeSpan.FromHours(8));
+
+app.MapGroup("/agent/boards").RequireAuthorization(IyuTokenResource.PolicyFor("boards"));
+app.MapPost("/account/board-token", async (HttpContext http, ResourceTokenService tokens) =>
+    await tokens.IssueAsync(http, "boards") is { Ok: true } t ? Results.Text(t.AccessToken!) : Results.Unauthorized())
+   .RequireAuthorization(IyuIdentityServiceCollectionExtensions.CookiePolicyName);
+```
+
+The token's audience is the resource's, so every other path refuses it without knowing the resource exists,
+and the resource's group refuses everything else. It carries the person's permissions, is issued only to a
+session cookie and ends with that session (where `AddIyuSessionEnds` is on); there is no refresh token. All of them ask one port, which every host registers:
 
 ```csharp
 builder.Services.AddScoped<IUserClaimsSource, AppUserClaimsSource>();

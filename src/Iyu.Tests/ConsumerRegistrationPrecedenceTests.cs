@@ -92,6 +92,8 @@ public class ConsumerRegistrationPrecedenceTests
             ["AddIyuRefreshTokens"] = s => s.AddIyuRefreshTokens(),
             ["AddIyuExternalSignIn"] = s => s.AddIyuExternalSignIn(),
             ["AddIyuSessionEnds"] = s => s.AddIyuSessionEnds(),
+            ["AddIyuTokenResource"] = s => s.AddIyuIdentity(
+                new IdentityTokenOptions { SigningKey = Key }, permissionCatalog: ["orders.read"]).AddIyuTokenResource("boards", TimeSpan.FromMinutes(5)),
             ["AddIyuDocConvert"] = s => s.AddIyuDocConvert(),
             ["AddIyuWriteRules"] = s => s.AddIyuWriteRules(typeof(ConsumerRegistrationPrecedenceTests).Assembly),
             ["AddIyuSqlServerErrors"] = s => Iyu.Data.SqlServer.SqlServerServiceExtensions.AddIyuSqlServerErrors(s),

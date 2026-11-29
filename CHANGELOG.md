@@ -33,6 +33,17 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 **Packages affected:** `Iyu.Core`, `Iyu.MainServer`, `Iyu.FileServer`.
 
+### Added
+
+- **A person's token bound to one named resource: `AddIyuTokenResource(name, lifetime)` and `ResourceTokenService`.** For a
+  surface an outside client (an agent, a desktop tool) uses in the person's name, without opening the person's other paths to
+  it. The token's audience is the resource's (`{Audience}/{name}`), so the application's bearer scheme refuses it on every path
+  it guards — the fallback policy, every permission's policy, the application's own — and only an endpoint that requires
+  `IyuTokenResource.PolicyFor(name)` admits it; that policy admits neither the session cookie nor the application's own token.
+  The token carries the person's own permissions, is issued only inside a session cookie (`ResourceTokenService.IssueAsync(http,
+  name)` — a bearer token does not mint one), ends with that session where `AddIyuSessionEnds` is on, and has no refresh token.
+  A test sends it to every guarded endpoint of a host and expects a refusal everywhere outside the resource's group.
+
 ### Removed
 
 - 🔴 **`RollupAttribute.Indexed`.** Its documentation said the generator had chosen an indexed view for the rollup; no

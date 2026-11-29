@@ -125,7 +125,8 @@ public static class IyuIdentityServiceCollectionExtensions
     }
 
     /// <summary>
-    /// The one way this application's bearer tokens are validated, for the audience given.
+    /// The one way this application's bearer tokens are validated — its own scheme, and each resource's
+    /// (<see cref="AddIyuTokenResource"/>), which differ only in the audience they accept.
     /// </summary>
     private static void ConfigureBearer(JwtBearerOptions opts, IdentityTokenOptions tokenOptions, SecurityKey key, string audience)
     {
@@ -339,6 +340,58 @@ public static class IyuIdentityServiceCollectionExtensions
     {
         services.TryAddScoped<SessionEndService>();
         services.AddHostedService<SessionEndStoreGuard>();
+        return services;
+    }
+
+    /// <summary>
+    /// Turns on a person's tokens bound to one named resource — a surface of this application that an outside client
+    /// (an agent, a desktop tool) uses in the person's name, and that the person's other paths must not open to it.
+    /// Registers <see cref="ResourceTokenService"/>, which issues them, an authentication scheme that accepts only them
+    /// (<see cref="IyuTokenResource.SchemeFor"/>) and a policy that names that scheme alone
+    /// (<see cref="IyuTokenResource.PolicyFor"/>) for the resource's endpoints to require.
+    /// </summary>
+    /// <param name="services">The service collection, after <see cref="AddIyuIdentity"/>.</param>
+    /// <param name="resource">The resource's name: lower-case letters, digits and hyphens.</param>
+    /// <param name="lifetime">How long a token for it lives unless the issuer asks for less or more.</param>
+    /// <remarks>
+    /// <para>
+    /// The token's audience is the resource's (<c>{Audience}/{resource}</c>), not the application's. The application's
+    /// bearer scheme accepts its own audience only, so the token is refused wherever that scheme guards — every policy
+    /// the application builds, the fallback policy, every permission's policy — without any of them knowing the resource
+    /// exists. Only an endpoint that requires <see cref="IyuTokenResource.PolicyFor"/> admits it, and that policy admits
+    /// nothing else: not the session cookie, not the application's own token.
+    /// </para>
+    /// <para>
+    /// It carries the person's own permissions, assembled from <see cref="IUserClaimsSource"/> when it is issued; what it
+    /// narrows is where it is accepted. It is validated like the application's own tokens — its session's end and, where
+    /// <see cref="IdentityTokenOptions.ValidateUserAccessTokens"/> is on, the account. There is no refresh token for it.
+    /// </para>
+    /// </remarks>
+    public static IServiceCollection AddIyuTokenResource(this IServiceCollection services, string resource, TimeSpan lifetime)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        if (!IyuTokenResource.IsName(resource))
+            throw new ArgumentException(
+                $"'{resource}' is not a resource name: use lower-case letters, digits and hyphens.", nameof(resource));
+        if (lifetime <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(lifetime), lifetime, "Lifetime must be positive.");
+        var tokenOptions = services.LastOrDefault(d => d.ServiceType == typeof(IdentityTokenOptions))?.ImplementationInstance
+            as IdentityTokenOptions
+            ?? throw new InvalidOperationException($"Call {nameof(AddIyuIdentity)} before {nameof(AddIyuTokenResource)}.");
+        if (services.Any(d => d.ServiceType == typeof(TokenResource) && (d.ImplementationInstance as TokenResource)?.Name == resource))
+            throw new InvalidOperationException($"The token resource '{resource}' is already registered.");
+
+        var registration = new TokenResource(resource, IyuTokenResource.AudienceFor(tokenOptions, resource), lifetime);
+        services.AddSingleton(registration);
+        services.TryAddScoped(sp => new ResourceTokenService(
+            sp.GetRequiredService<UserAccessTokenService>(), sp.GetServices<TokenResource>()));
+
+        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(tokenOptions.SigningKey));
+        var scheme = IyuTokenResource.SchemeFor(resource);
+        services.AddAuthentication().AddJwtBearer(scheme, opts => ConfigureBearer(opts, tokenOptions, key, registration.Audience));
+        services.AddAuthorization(opts => opts.AddPolicy(IyuTokenResource.PolicyFor(resource), p => p
+            .AddAuthenticationSchemes(scheme)
+            .RequireAuthenticatedUser()));
         return services;
     }
 }
