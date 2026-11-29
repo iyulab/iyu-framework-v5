@@ -101,33 +101,7 @@ public static class IyuIdentityServiceCollectionExtensions
                 // from — has ended: on every request, since nothing else would notice. See SessionEndService.
                 opts.Events.OnValidatePrincipal = ctx => ValidateSessionAsync(ctx, tokenOptions);
             })
-            .AddJwtBearer(opts =>
-            {
-                opts.TokenValidationParameters = new TokenValidationParameters
-                {
-                    ValidateIssuer = true, ValidIssuer = tokenOptions.Issuer,
-                    ValidateAudience = true, ValidAudience = tokenOptions.Audience,
-                    ValidateIssuerSigningKey = true, IssuerSigningKey = key,
-                    // Only the algorithm the application signs with — declared, not left to what the key accepts
-                    // (another HMAC under the same key, or a key of another kind added later).
-                    ValidAlgorithms = [IdentityTokenSigning.Algorithm], RequireSignedTokens = true,
-                    ValidateLifetime = true,
-                };
-                // A token was signed before whatever happened to its client, its session or its account since. This is
-                // where they meet: a service client's token against its client (ServiceClientTokenValidator), a
-                // person's token against its session where session ends are on (SessionEndService), and — where the
-                // application asks for it — against the account (UserSessionService). The event is always attached:
-                // whether session ends are on is known per request, not when this runs.
-                opts.Events = new JwtBearerEvents
-                {
-                    OnTokenValidated = async ctx =>
-                    {
-                        if (tokenOptions.ValidateServiceClientTokens) await ValidateServiceClientTokenAsync(ctx);
-                        if (ctx.Result is null) await ValidateTokenSessionAsync(ctx);
-                        if (ctx.Result is null && tokenOptions.ValidateUserAccessTokens) await ValidateUserAccessTokenAsync(ctx);
-                    },
-                };
-            });
+            .AddJwtBearer(opts => ConfigureBearer(opts, tokenOptions, key, tokenOptions.Audience));
 
         services.AddSingleton<IAuthorizationHandler>(SessionCookieRequirement.Instance);
         services.AddAuthorization(opts =>
@@ -148,6 +122,37 @@ public static class IyuIdentityServiceCollectionExtensions
                 .RequireAuthenticatedUser().Build();
         });
         return services;
+    }
+
+    /// <summary>
+    /// The one way this application's bearer tokens are validated, for the audience given.
+    /// </summary>
+    private static void ConfigureBearer(JwtBearerOptions opts, IdentityTokenOptions tokenOptions, SecurityKey key, string audience)
+    {
+        opts.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true, ValidIssuer = tokenOptions.Issuer,
+            ValidateAudience = true, ValidAudience = audience,
+            ValidateIssuerSigningKey = true, IssuerSigningKey = key,
+            // Only the algorithm the application signs with — declared, not left to what the key accepts
+            // (another HMAC under the same key, or a key of another kind added later).
+            ValidAlgorithms = [IdentityTokenSigning.Algorithm], RequireSignedTokens = true,
+            ValidateLifetime = true,
+        };
+        // A token was signed before whatever happened to its client, its session or its account since. This is
+        // where they meet: a service client's token against its client (ServiceClientTokenValidator), a
+        // person's token against its session where session ends are on (SessionEndService), and — where the
+        // application asks for it — against the account (UserSessionService). The event is always attached:
+        // whether session ends are on is known per request, not when this runs.
+        opts.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async ctx =>
+            {
+                if (tokenOptions.ValidateServiceClientTokens) await ValidateServiceClientTokenAsync(ctx);
+                if (ctx.Result is null) await ValidateTokenSessionAsync(ctx);
+                if (ctx.Result is null && tokenOptions.ValidateUserAccessTokens) await ValidateUserAccessTokenAsync(ctx);
+            },
+        };
     }
 
     private static async Task ValidateServiceClientTokenAsync(TokenValidatedContext ctx)
