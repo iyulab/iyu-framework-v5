@@ -39,32 +39,8 @@ internal sealed class SessionCookieRequirement : AuthorizationHandler<SessionCoo
     {
         if (context.Resource is not HttpContext http) return;
         var session = await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-        if (session.Succeeded && await EndpointRequirementsMetByAsync(http, session.Principal!))
+        if (session.Succeeded && await EndpointRequirements.MetByAsync(http, session.Principal!, r => r is SessionCookieRequirement))
             context.Succeed(requirement);
-    }
-
-    /// <summary>
-    /// Whether <paramref name="person"/> alone meets every authorization requirement of the endpoint being reached,
-    /// other than this one — gathered the way the authorization middleware gathers them: named and inline policies, and
-    /// requirements declared directly on the endpoint.
-    /// </summary>
-    private static async Task<bool> EndpointRequirementsMetByAsync(HttpContext http, ClaimsPrincipal person)
-    {
-        if (http.GetEndpoint() is not { } endpoint) return true;
-
-        var metadata = endpoint.Metadata;
-        var combined = await AuthorizationPolicy.CombineAsync(
-            http.RequestServices.GetRequiredService<IAuthorizationPolicyProvider>(),
-            metadata.GetOrderedMetadata<IAuthorizeData>(),
-            metadata.GetOrderedMetadata<AuthorizationPolicy>());
-        var requirements = (combined?.Requirements ?? [])
-            .Concat(metadata.GetOrderedMetadata<IAuthorizationRequirementData>().SelectMany(d => d.GetRequirements()))
-            .Where(r => r is not SessionCookieRequirement)
-            .ToList();
-        if (requirements.Count == 0) return true;
-
-        var authorization = http.RequestServices.GetRequiredService<IAuthorizationService>();
-        return (await authorization.AuthorizeAsync(person, http, requirements)).Succeeded;
     }
 
     /// <summary>The person whose session cookie the request carries, or <c>null</c> — read from the cookie, not the merged principal.</summary>
