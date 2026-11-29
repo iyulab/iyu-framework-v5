@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using Iyu.MainServer.Identity;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -28,9 +30,9 @@ public class ResourceTokenTests
 
     private sealed record Host(WebApplication App, HttpClient Http) : IAsyncDisposable
     {
-        public async Task<string> SignInAsync()
+        public async Task<string> SignInAsync(string who = Account, string path = "/sign-in")
         {
-            using var response = await Http.SendAsync(With(HttpMethod.Post, "/sign-in", ""));
+            using var response = await Http.SendAsync(With(HttpMethod.Post, $"{path}?who={who}", ""));
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             return CookiesFrom(response);
         }
@@ -79,10 +81,28 @@ public class ResourceTokenTests
         public async ValueTask DisposeAsync() { Http.Dispose(); await App.DisposeAsync(); }
     }
 
+    /// <summary>The distributed-cache store, with what it was told to keep and until when.</summary>
+    private sealed class RecordingStore(IDistributedCache cache) : ISessionEndStore
+    {
+        private readonly DistributedCacheSessionEndStore _inner = new(cache);
+        public Dictionary<SessionKey, DateTimeOffset> Ended { get; } = [];
+
+        public Task RecordEndedAsync(SessionKey session, DateTimeOffset keepUntil, CancellationToken ct)
+        {
+            Ended[session] = keepUntil;
+            return _inner.RecordEndedAsync(session, keepUntil, ct);
+        }
+
+        public Task<bool> HasEndedAsync(SessionKey session, CancellationToken ct) => _inner.HasEndedAsync(session, ct);
+    }
+
+    private static readonly TimeSpan TokenLifetime = TimeSpan.FromMinutes(10);
+
     private static async Task<Host> StartAsync()
     {
         var accounts = new FakeUserClaimsSource();
         accounts.Set(Account, "orders.read");
+        accounts.Set("u2");
 
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -91,8 +111,12 @@ public class ResourceTokenTests
             permissionCatalog: ["orders.read"]);
         builder.Services.AddDistributedMemoryCache();
         builder.Services.AddIyuSessionEnds();
-        builder.Services.AddSingleton<ISessionEndStore, DistributedCacheSessionEndStore>();
-        builder.Services.AddIyuTokenResource(Resource, TimeSpan.FromMinutes(10));
+        builder.Services.AddSingleton<RecordingStore>();
+        builder.Services.AddSingleton<ISessionEndStore>(sp => sp.GetRequiredService<RecordingStore>());
+        // A session cookie that lives a minute: a token for the resource lives ten.
+        builder.Services.Configure<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme,
+            o => o.ExpireTimeSpan = TimeSpan.FromMinutes(1));
+        builder.Services.AddIyuTokenResource(Resource, TokenLifetime);
 
         var app = builder.Build();
         app.UseAuthentication();
@@ -108,9 +132,18 @@ public class ResourceTokenTests
         var resource = app.MapGroup("/resource").RequireAuthorization(IyuTokenResource.PolicyFor(Resource));
         resource.MapGet("/me", (ClaimsPrincipal user) =>
             IyuIdentityClaims.FindSubject(user) + ":" + string.Join(",", user.FindAll("perm").Select(c => c.Value)));
+        // An endpoint in the group that asks for a permission too: its schemes join the group's.
+        resource.MapGet("/orders", (ClaimsPrincipal user) => IyuIdentityClaims.FindSubject(user)).RequireAuthorization("orders.read");
 
-        app.MapPost("/sign-in", async (HttpContext http, UserSessionService sessions)
-            => await sessions.SignInAsync(http, Account) ? Results.Ok() : Results.Unauthorized()).AllowAnonymous();
+        app.MapPost("/sign-in", async (string who, HttpContext http, UserSessionService sessions)
+            => await sessions.SignInAsync(http, who) ? Results.Ok() : Results.Unauthorized()).AllowAnonymous();
+        // A session cookie the framework did not open: it names no session.
+        app.MapPost("/raw-sign-in", async (string who, HttpContext http) =>
+        {
+            await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme,
+                new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, who)], "test")));
+            return Results.Ok();
+        }).AllowAnonymous();
         app.MapPost("/sign-out", async (HttpContext http, UserSessionService sessions) =>
         {
             await sessions.SignOutAsync(http);
@@ -212,6 +245,70 @@ public class ResourceTokenTests
         Assert.Equal(HttpStatusCode.BadRequest, byAppToken.StatusCode);
         using var byResourceToken = await host.IssueAsync(bearer: await host.ResourceTokenAsync(await host.SignInAsync()));
         Assert.Equal(HttpStatusCode.BadRequest, byResourceToken.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_endpoint_in_the_group_that_asks_for_a_permission_too_still_admits_only_the_resource_token()
+    {
+        // The permission's policy lists the cookie and the application's bearer scheme: joined with the group's, those are
+        // asked as well. Neither may stand in for the resource token.
+        await using var host = await StartAsync();
+        var cookies = await host.SignInAsync();
+
+        Assert.Equal(HttpStatusCode.OK, await host.BearerStatusAsync("/resource/orders", await host.ResourceTokenAsync(cookies)));
+        Assert.NotEqual(HttpStatusCode.OK, await host.CookieStatusAsync("/resource/orders", cookies));
+        Assert.NotEqual(HttpStatusCode.OK, await host.BearerStatusAsync("/resource/orders", await host.AppTokenAsync()));
+    }
+
+    [Fact]
+    public async Task The_permission_is_met_by_the_resource_token_s_person_not_by_a_cookie_beside_it()
+    {
+        await using var host = await StartAsync();
+        var withPermission = await host.SignInAsync();
+        var without = await host.ResourceTokenAsync(await host.SignInAsync("u2"));
+
+        // u2's resource token, presented with u1's session cookie: the merged principal holds the permission, u2 does not.
+        var request = With(HttpMethod.Get, "/resource/orders", withPermission);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", without);
+        using var response = await host.Http.SendAsync(request);
+        Assert.NotEqual(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_session_s_end_is_kept_as_long_as_a_token_issued_in_it_can_live()
+    {
+        // The cookie lives a minute; were its end forgotten after a minute, a token issued in it would come back to life.
+        await using var host = await StartAsync();
+        var cookies = await host.SignInAsync();
+        await host.ResourceTokenAsync(cookies);
+        var before = DateTimeOffset.UtcNow;
+
+        await host.SignOutAsync(cookies);
+
+        var keptUntil = Assert.Single(host.App.Services.GetRequiredService<RecordingStore>().Ended).Value;
+        Assert.True(keptUntil >= before + TokenLifetime, $"kept until {keptUntil:O}, issued tokens live until {before + TokenLifetime:O}");
+    }
+
+    [Fact]
+    public async Task A_token_does_not_outlive_the_lifetime_its_resource_was_registered_with()
+    {
+        await using var host = await StartAsync();
+        await using var scope = host.App.Services.CreateAsyncScope();
+        var tokens = scope.ServiceProvider.GetRequiredService<ResourceTokenService>();
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            tokens.IssueAsync(new DefaultHttpContext(), Resource, TokenLifetime + TimeSpan.FromSeconds(1)));
+    }
+
+    [Fact]
+    public async Task A_session_cookie_that_names_no_session_cannot_be_ended_so_it_issues_none()
+    {
+        await using var host = await StartAsync();
+        var cookies = await host.SignInAsync(path: "/raw-sign-in");
+        Assert.Equal(HttpStatusCode.OK, await host.CookieStatusAsync("/whoami", cookies));
+
+        using var response = await host.IssueAsync(cookies);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Fact]

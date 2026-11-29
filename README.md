@@ -447,8 +447,10 @@ app.MapPost("/account/board-token", async (HttpContext http, ResourceTokenServic
 ```
 
 The token's audience is the resource's, so every other path refuses it without knowing the resource exists,
-and the resource's group refuses everything else. It carries the person's permissions, is issued only to a
-session cookie and ends with that session (where `AddIyuSessionEnds` is on); there is no refresh token. All of them ask one port, which every host registers:
+and the resource's group refuses everything else — also where an endpoint in it requires a permission as well.
+It carries the person's permissions, is issued only to a session cookie for at most the resource's lifetime, and
+ends with that session — signing out, or the external provider's session behind it ending — where
+`AddIyuSessionEnds` is on; there is no refresh token. All of them ask one port, which every host registers:
 
 ```csharp
 builder.Services.AddScoped<IUserClaimsSource, AppUserClaimsSource>();

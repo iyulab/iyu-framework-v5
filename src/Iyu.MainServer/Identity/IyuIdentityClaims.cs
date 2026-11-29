@@ -59,6 +59,17 @@ public static class IyuIdentityClaims
     /// </summary>
     internal const string SessionIdClaimType = "sid";
 
+    /// <summary>
+    /// Carried by a person's token for a resource issued in a session opened through an external provider: the provider,
+    /// and its session behind the sign-in (<see cref="ProviderSessionIdClaimType"/>). Where session ends are on, the token
+    /// is refused once that provider session has ended, as the session cookie is. Written by the framework, like
+    /// <see cref="SessionIdClaimType"/>.
+    /// </summary>
+    internal const string ProviderClaimType = "iyu_idp";
+
+    /// <summary>The provider's session identifier beside <see cref="ProviderClaimType"/>.</summary>
+    internal const string ProviderSessionIdClaimType = "iyu_idp_sid";
+
     public static Claim Permission(string code, string claimType = DefaultPermissionClaimType)
         => new(claimType, code);
 

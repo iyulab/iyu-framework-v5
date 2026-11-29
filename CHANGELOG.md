@@ -39,10 +39,14 @@ onward; earlier entries state the same consequence in prose where it applies.
   surface an outside client (an agent, a desktop tool) uses in the person's name, without opening the person's other paths to
   it. The token's audience is the resource's (`{Audience}/{name}`), so the application's bearer scheme refuses it on every path
   it guards — the fallback policy, every permission's policy, the application's own — and only an endpoint that requires
-  `IyuTokenResource.PolicyFor(name)` admits it; that policy admits neither the session cookie nor the application's own token.
-  The token carries the person's own permissions, is issued only inside a session cookie (`ResourceTokenService.IssueAsync(http,
-  name)` — a bearer token does not mint one), ends with that session where `AddIyuSessionEnds` is on, and has no refresh token.
-  A test sends it to every guarded endpoint of a host and expects a refusal everywhere outside the resource's group.
+  `IyuTokenResource.PolicyFor(name)` admits it; that policy admits neither the session cookie nor the application's own token,
+  even on an endpoint that also requires a permission's policy (whose schemes are asked too), and that permission must be the
+  resource token's person's. The token carries the person's own permissions and has no refresh token. It is issued only inside a
+  session cookie this framework opened (`ResourceTokenService.IssueAsync(http, name)` — a bearer token does not mint one), for at
+  most the lifetime the resource was registered with. Where `AddIyuSessionEnds` is on it ends with that session: signing out, or
+  the end of the external provider's session the sign-in was opened from — and a session's end is now kept at least as long as
+  the longest-lived resource token. A test sends it to every guarded endpoint of a host and expects a refusal everywhere outside
+  the resource's group.
 
 ### Removed
 

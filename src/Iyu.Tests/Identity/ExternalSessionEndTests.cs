@@ -96,12 +96,17 @@ public class ExternalSessionEndTests
         if (surface) builder.Services.AddIyuSessionEnds();
         if (store) builder.Services.AddSingleton<ISessionEndStore>(recording);
         builder.Services.AddAuthentication().AddOpenIdConnect("oidc", provider.Configure);
+        builder.Services.AddIyuTokenResource("boards", TimeSpan.FromMinutes(10));
 
         var app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapIyuExternalSignIn();
         app.MapGet("/whoami", (ClaimsPrincipal user) => user.FindFirstValue(ClaimTypes.NameIdentifier) ?? "(none)");
+        app.MapGet("/resource/me", () => "ok").RequireAuthorization(IyuTokenResource.PolicyFor("boards"));
+        app.MapPost("/issue", async (HttpContext http, ResourceTokenService tokens) =>
+            await tokens.IssueAsync(http, "boards") is { Ok: true } t ? Results.Text(t.AccessToken!) : Results.BadRequest())
+            .AllowAnonymous();
         app.MapPost("/local-sign-in", async (HttpContext http, UserSessionService sessions)
             => await sessions.SignInAsync(http, LocalAccount) ? Results.Ok() : Results.Unauthorized()).AllowAnonymous();
 
@@ -151,6 +156,29 @@ public class ExternalSessionEndTests
         await host.EndAsync(provider, sessionId);
 
         Assert.Equal(HttpStatusCode.OK, await host.StatusAsync(session));
+    }
+
+    [Fact]
+    public async Task A_resource_token_issued_in_the_session_ends_when_the_provider_s_session_behind_it_does()
+    {
+        await using var host = await StartAsync();
+        var session = await ExternalSessionAsync(host);
+        using var issued = await host.Http.SendAsync(With(HttpMethod.Post, "/issue", session));
+        Assert.Equal(HttpStatusCode.OK, issued.StatusCode);
+        var token = await issued.Content.ReadAsStringAsync();
+
+        async Task<HttpStatusCode> ResourceStatusAsync()
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/resource/me");
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+            using var response = await host.Http.SendAsync(request);
+            return response.StatusCode;
+        }
+        Assert.Equal(HttpStatusCode.OK, await ResourceStatusAsync());
+
+        await host.EndAsync("oidc", host.Provider.SessionId!);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await ResourceStatusAsync());
     }
 
     [Fact]

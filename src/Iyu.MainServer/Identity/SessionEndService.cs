@@ -70,7 +70,8 @@ public sealed class SessionEndService
         // Two things can be opened from it: a session cookie, expired on its own once not presented for its lifetime, and
         // a sign-in on refresh tokens (UserTokenService.IssueAsync), whose newest token stays exchangeable for its own
         // lifetime. Either presented sooner is ended on sight; past the longer span from now, nothing is left to refuse.
-        var keep = CookieLifetime > _tokens.RefreshTokenLifetime ? CookieLifetime : _tokens.RefreshTokenLifetime;
+        // A token for a resource issued in such a session names the provider's session too, and lives as long as its resource allows.
+        var keep = Longest(Longest(CookieLifetime, _tokens.RefreshTokenLifetime), _tokens.LongestResourceTokenLifetime);
         await _store.RecordEndedAsync(new SessionKey(provider, sessionId), _clock.GetUtcNow() + keep, ct);
         _log.LogInformation("external session {SessionId} at {Provider} recorded as ended", sessionId, provider);
     }
@@ -84,8 +85,9 @@ public sealed class SessionEndService
         if (SessionOf(properties) is not { } session) return;
 
         // The cookie expires on its own within its lifetime of its last renewal, or at the expiry the application
-        // opened it with, whichever is later — and it is not renewed again: it is refused when presented.
-        var keepUntil = _clock.GetUtcNow() + CookieLifetime;
+        // opened it with, whichever is later — and it is not renewed again: it is refused when presented. A token for a
+        // resource issued in the session names it as well, and may live longer than the cookie would.
+        var keepUntil = _clock.GetUtcNow() + Longest(CookieLifetime, _tokens.LongestResourceTokenLifetime);
         if (properties.ExpiresUtc is { } expires && expires > keepUntil) keepUntil = expires;
         await _store.RecordEndedAsync(session, keepUntil, ct);
         _log.LogInformation("session {SessionId} recorded as ended", session.Id);
@@ -112,6 +114,15 @@ public sealed class SessionEndService
     /// </summary>
     internal async Task<bool> HasTokenSessionEndedAsync(string? sessionId, CancellationToken ct)
         => !string.IsNullOrEmpty(sessionId) && await _store.HasEndedAsync(new SessionKey(null, sessionId), ct);
+
+    /// <summary>
+    /// Whether the external provider's session an access token names has ended. A token that names none has not.
+    /// </summary>
+    internal async Task<bool> HasTokenProviderSessionEndedAsync(string? provider, string? sessionId, CancellationToken ct)
+        => !string.IsNullOrEmpty(provider) && !string.IsNullOrEmpty(sessionId)
+           && await _store.HasEndedAsync(new SessionKey(provider, sessionId), ct);
+
+    private static TimeSpan Longest(TimeSpan a, TimeSpan b) => a > b ? a : b;
 
     /// <summary>
     /// Ends the session being validated when it — or the external session it was opened from — has ended.

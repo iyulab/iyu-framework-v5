@@ -75,8 +75,12 @@ public sealed class UserAccessTokenService
     /// The audience the token carries — a token resource's (<see cref="ResourceTokenService"/>); <c>null</c> for the
     /// application's own.
     /// </param>
+    /// <param name="providerSession">
+    /// The external provider's session the sign-in was opened from, when there is one — the token is ended with it.
+    /// </param>
     internal async Task<(TokenResult Token, string? SecurityStamp)> IssueWithStampAsync(
-        string subject, TimeSpan? lifetime, CancellationToken ct, string? sessionId = null, string? audience = null)
+        string subject, TimeSpan? lifetime, CancellationToken ct, string? sessionId = null, string? audience = null,
+        SessionKey? providerSession = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(subject);
         if (lifetime is { } requested && requested <= TimeSpan.Zero)
@@ -98,6 +102,13 @@ public sealed class UserAccessTokenService
             // token belong to a session it was not issued in.
             assembled.RemoveAll(c => c.Type == IyuIdentityClaims.SessionIdClaimType);
             assembled.Add(new(IyuIdentityClaims.SessionIdClaimType, sessionId));
+        }
+        // Like the session: the framework's to name, never carried over from the source's answer.
+        assembled.RemoveAll(c => c.Type is IyuIdentityClaims.ProviderClaimType or IyuIdentityClaims.ProviderSessionIdClaimType);
+        if (providerSession is { Provider: { } provider } external)
+        {
+            assembled.Add(new(IyuIdentityClaims.ProviderClaimType, provider));
+            assembled.Add(new(IyuIdentityClaims.ProviderSessionIdClaimType, external.Id));
         }
         var effective = lifetime ?? _opts.UserAccessTokenLifetime ?? _opts.Lifetime;
         if (effective <= TimeSpan.Zero)

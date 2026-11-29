@@ -199,19 +199,25 @@ public static class IyuIdentityServiceCollectionExtensions
 
     private static async Task ValidateTokenSessionAsync(TokenValidatedContext ctx)
     {
-        // A token names its session when it was issued with a refresh token (UserTokenService). One issued on its own
-        // names none and has nothing to ask.
-        var sessionId = ctx.SecurityToken switch
+        // A token names its session when it was issued with a refresh token (UserTokenService) or for a resource
+        // (ResourceTokenService) — and, for a resource, the external provider's session behind the sign-in, when there is
+        // one. One issued on its own names none and has nothing to ask.
+        string? Payload(string name) => ctx.SecurityToken switch
         {
-            JsonWebToken jwt when jwt.TryGetPayloadValue<string>(IyuIdentityClaims.SessionIdClaimType, out var sid) => sid,
-            JwtSecurityToken jwt => jwt.Payload.TryGetValue(IyuIdentityClaims.SessionIdClaimType, out var sid) ? sid as string : null,
+            JsonWebToken jwt when jwt.TryGetPayloadValue<string>(name, out var value) => value,
+            JwtSecurityToken jwt => jwt.Payload.TryGetValue(name, out var value) ? value as string : null,
             _ => null,
         };
-        if (string.IsNullOrEmpty(sessionId)
+        var sessionId = Payload(IyuIdentityClaims.SessionIdClaimType);
+        var provider = Payload(IyuIdentityClaims.ProviderClaimType);
+        if ((string.IsNullOrEmpty(sessionId) && string.IsNullOrEmpty(provider))
             || ctx.HttpContext.RequestServices.GetService<SessionEndService>() is not { } ends)
             return;
-        if (await ends.HasTokenSessionEndedAsync(sessionId, ctx.HttpContext.RequestAborted))
+        var ct = ctx.HttpContext.RequestAborted;
+        if (await ends.HasTokenSessionEndedAsync(sessionId, ct))
             ctx.Fail("The session this token belongs to has ended.");
+        else if (await ends.HasTokenProviderSessionEndedAsync(provider, Payload(IyuIdentityClaims.ProviderSessionIdClaimType), ct))
+            ctx.Fail("The external session this token's sign-in was opened from has ended.");
     }
 
     /// <summary>
@@ -383,15 +389,21 @@ public static class IyuIdentityServiceCollectionExtensions
 
         var registration = new TokenResource(resource, IyuTokenResource.AudienceFor(tokenOptions, resource), lifetime);
         services.AddSingleton(registration);
+        if (lifetime > tokenOptions.LongestResourceTokenLifetime) tokenOptions.LongestResourceTokenLifetime = lifetime;
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAuthorizationHandler, ResourceTokenRequirementHandler>());
         services.TryAddScoped(sp => new ResourceTokenService(
             sp.GetRequiredService<UserAccessTokenService>(), sp.GetServices<TokenResource>()));
 
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(tokenOptions.SigningKey));
         var scheme = IyuTokenResource.SchemeFor(resource);
         services.AddAuthentication().AddJwtBearer(scheme, opts => ConfigureBearer(opts, tokenOptions, key, registration.Audience));
+        // The scheme says which handler to ask; the requirement says the resource's token must be what answered, and that
+        // its person alone meets the endpoint's other policies — schemes of several policies are unioned, requirements
+        // are not (ResourceTokenRequirement).
         services.AddAuthorization(opts => opts.AddPolicy(IyuTokenResource.PolicyFor(resource), p => p
             .AddAuthenticationSchemes(scheme)
-            .RequireAuthenticatedUser()));
+            .RequireAuthenticatedUser()
+            .AddRequirements(new ResourceTokenRequirement(scheme))));
         return services;
     }
 }

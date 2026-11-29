@@ -138,4 +138,10 @@ public sealed class IdentityTokenOptions
     /// </para>
     /// </remarks>
     public TimeSpan SessionRevalidationInterval { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// The longest a token for a registered resource lives (<see cref="IyuIdentityServiceCollectionExtensions.AddIyuTokenResource"/>):
+    /// a session's end is kept at least this long, so no token issued in it outlives the record that refuses it.
+    /// </summary>
+    internal TimeSpan LongestResourceTokenLifetime { get; set; }
 }
