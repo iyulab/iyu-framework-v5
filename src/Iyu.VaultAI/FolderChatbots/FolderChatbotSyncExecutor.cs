@@ -43,6 +43,9 @@ internal sealed class FolderChatbotSyncExecutor
     public int Failed => _tallies.Values.Sum(t => t.Failed);
     public int Skipped => _tallies.Values.Sum(t => t.Skipped);
 
+    /// <summary>How many times the shared agent's or storage's settings were rewritten (<see cref="FolderChatbotSyncContext.SettingsUpdated"/>).</summary>
+    public int SettingsUpdated => _cx.SettingsUpdated;
+
     /// <summary>Warnings raised during the check (another instance's storage not taken over, a settings file that cannot be used, …).</summary>
     public IReadOnlyList<string> Warnings => _cx.Warnings;
 

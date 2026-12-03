@@ -440,4 +440,15 @@ public class FolderChatbotFolderRulesTests
         Assert.Contains("확신이 없는 조치를 단정하지 않는다.", FolderChatbotFolderRules.DefaultInstructions);
         Assert.Equal(6, FolderChatbotFolderRules.DefaultInstructions.Trim().Split('\n').Length);
     }
+
+    /// <summary>
+    /// The text sent to vault-ai does not depend on how the source was checked out: a build from a checkout that writes carriage returns
+    /// would otherwise send different instructions, and an engine taking over from it would rewrite the agent for a line break.
+    /// </summary>
+    [Fact]
+    public void The_built_in_instructions_break_lines_with_line_feeds_only()
+    {
+        Assert.DoesNotContain('\r', FolderChatbotFolderRules.DefaultInstructions);
+        Assert.DoesNotContain('\r', FolderChatbotFolderRules.ComposeAgentInstructions("Answer in French."));
+    }
 }

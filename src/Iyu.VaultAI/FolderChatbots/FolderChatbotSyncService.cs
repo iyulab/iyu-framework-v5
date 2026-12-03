@@ -44,10 +44,15 @@ internal sealed class FileFolderChatbotManifestStore(string path) : IFolderChatb
     }
 }
 
-/// <summary>What one check did. <see cref="Skipped"/> counts files not uploaded because of their kind or size (not a failure).</summary>
+/// <summary>
+/// What one check did. <see cref="Skipped"/> counts files not uploaded because of their kind or size (not a failure);
+/// <see cref="SettingsUpdated"/> counts rewrites of the shared agent's or storage's settings, which are not in <see cref="Applied"/>.
+/// </summary>
 internal sealed record FolderChatbotSyncReport(int Applied, int Failed, string? GuardWarning)
 {
     public int Skipped { get; init; }
+
+    public int SettingsUpdated { get; init; }
 }
 
 /// <summary>
@@ -71,6 +76,7 @@ internal sealed class FolderChatbotSyncService
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile FolderChatbotManifest? _snapshot;
     private volatile ModelPick? _lastPick;
+    private bool _reportedOnce;   // read and written inside the check gate
 
     /// <param name="intendedDeletes">Bots the host knows were deleted on purpose (they skip the safety nets and the grace period). Read at the start of every check.</param>
     /// <param name="deleteCompleted">Called with a bot's name when its deletion has finished.</param>
@@ -215,14 +221,23 @@ internal sealed class FolderChatbotSyncService
         await executor.ExecuteAsync(snapshot, actions, ct).ConfigureAwait(false);
 
         _snapshot = manifest.Clone();   // the picture at the end of the check, even if some change was not stored
-        if (executor.Applied + executor.Failed + executor.Skipped > 0)
+        // The first check that gets this far always says what it did, even nothing: that line is how a host confirms it took over another
+        // engine's record without uploading again, and without it "nothing to do" and "never ran" look the same. Later checks speak only
+        // when they did something.
+        var first = !_reportedOnce;
+        _reportedOnce = true;
+        if (first || executor.Applied + executor.Failed + executor.Skipped + executor.SettingsUpdated > 0)
         {
-            _log.LogInformation("Folder chatbot sync: applied {Applied}, failed {Failed}, skipped {Skipped}",
-                executor.Applied, executor.Failed, executor.Skipped);
+            _log.LogInformation("Folder chatbot sync: applied {Applied}, failed {Failed}, skipped {Skipped}, settings updated {SettingsUpdated}",
+                executor.Applied, executor.Failed, executor.Skipped, executor.SettingsUpdated);
         }
         foreach (var warning in executor.Warnings.Prepend(modelWarning).OfType<string>())
             guard = guard is null ? warning : guard + " " + warning;
-        return new FolderChatbotSyncReport(executor.Applied, executor.Failed, guard) { Skipped = executor.Skipped };
+        return new FolderChatbotSyncReport(executor.Applied, executor.Failed, guard)
+        {
+            Skipped = executor.Skipped,
+            SettingsUpdated = executor.SettingsUpdated,
+        };
 
         FolderChatbotSyncReport Skip(string message)
         {

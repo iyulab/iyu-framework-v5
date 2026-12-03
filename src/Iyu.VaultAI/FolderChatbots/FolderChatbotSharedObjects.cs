@@ -216,6 +216,7 @@ internal sealed class FolderChatbotSharedObjects(FolderChatbotSyncContext cx)
                 throw;
             }
             M.AgentConfigHash = hash;
+            cx.SettingsUpdated++;
         }
         M.AgentInstructions = instructions;
         foreach (var (bot, scope) in desired) M.Bots[bot].Scope = scope;
@@ -265,6 +266,7 @@ internal sealed class FolderChatbotSharedObjects(FolderChatbotSyncContext cx)
                 throw;
             }
             M.StorageConfigHash = hash;
+            cx.SettingsUpdated++;
             cx.SaveManifest();
         }
 

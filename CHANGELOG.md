@@ -62,6 +62,15 @@ onward; earlier entries state the same consequence in prose where it applies.
   `MapVaultAIEmbed` refused to start ("lists the channel … twice"). The section is now bound once however many of the two are
   added, in either order. And a host that adds only the folder chatbot engine can map the embed: the authorization services and
   the token client it needs were registered by the report module alone.
+- **`Iyu.VaultAI` folder chatbots: the first check always says what it did, and a settings rewrite is counted.** The README's way
+  to confirm a takeover ("the first check's line says `applied 0`") could not work: the line was written only when a file was
+  touched, so a takeover with nothing to upload left no line at all, the same as a check that never ran. The first check now
+  always writes it; later checks still write it only when they did something. The line gains `settings updated N` - rewrites of
+  the shared agent's or storage's settings in vault-ai, which reached vault-ai without a trace before and are not in `applied`.
+- **`Iyu.VaultAI` folder chatbots: the built-in agent instructions are the same text whatever the build's checkout.** A build
+  from a checkout that writes carriage returns sent them inside the instructions, and an engine taking over from such a build
+  rewrote the agent once for line breaks alone. The text now always breaks lines with line feeds (as the published packages
+  already did).
 - **A service the host registers before `AddIyuMainServer` or `AddIyuFileGateway` is the one resolved.** Four defaults were added
   with `Add…`, so the framework's — registered last — won over a replacement the host had already made, with nothing to say so:
   `IAuthorizationSurfaceReport`, `IyuSearch` and the write-rule interceptor (`AddIyuMainServer`), and `FileAccessTokenService`

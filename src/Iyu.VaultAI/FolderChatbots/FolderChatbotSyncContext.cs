@@ -66,6 +66,9 @@ internal sealed class FolderChatbotSyncContext(
     /// <summary>Messages to add to the check's warnings.</summary>
     public List<string> Warnings { get; } = [];
 
+    /// <summary>How many times this check rewrote the shared agent's or the shared storage's settings in vault-ai (no file is part of it).</summary>
+    public int SettingsUpdated { get; set; }
+
     /// <summary>The name of the shared objects, <c>{prefix}all</c>.</summary>
     public string SharedName => FolderChatbotNames.SharedName(Prefix);
 

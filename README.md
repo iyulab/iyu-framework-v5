@@ -2136,8 +2136,10 @@ documents from a place they cannot make links in.
 
 **Taking over from an engine that already runs.** Stop the old engine first: two engines on one workspace and prefix delete each other's
 files. Set `Prefix` to the old value and leave `ManifestPath` blank to read the record the old engine kept
-(`App_Data/vault-ai-chatbots.manifest.json` under the content root); then nothing is uploaded again and the log line of the first check
-(`Folder chatbot sync: applied …`) should say `applied 0`. If the record is lost, turn `AdoptForeign` on for one check — the storage is taken over by name and files of the same name and size
+(`App_Data/vault-ai-chatbots.manifest.json` under the content root); then nothing is uploaded again, and the line the first check
+always writes (`Folder chatbot sync: applied …, failed …, skipped …, settings updated …`) says `applied 0`. `settings updated` may be 1
+or 2 on that check — the shared agent's and storage's settings rewritten once where the old engine wrote them differently (no file is
+involved); later checks write the line only when they did something. If the record is lost, turn `AdoptForeign` on for one check — the storage is taken over by name and files of the same name and size
 are adopted — and turn it off again.
 
 ## Document templates (`Iyu.Report`)

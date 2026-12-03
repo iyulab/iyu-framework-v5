@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Iyu.VaultAI.FolderChatbots;
+using Iyu.Tests.Identity;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -42,8 +44,10 @@ public class FolderChatbotSyncServiceTests
             Admin.Models.Add(new ModelRef(Guid.NewGuid(), "embedding", "embed", "Embed", null));
         }
 
+        public ILogger Log { get; set; } = NullLogger.Instance;
+
         public FolderChatbotSyncService Service() =>
-            new(Options, Admin, Source, Store, VaultUrl, NullLogger.Instance, Time, () => Intents, Deleted.Add);
+            new(Options, Admin, Source, Store, VaultUrl, Log, Time, () => Intents, Deleted.Add);
 
         public FolderChatbotManifest Manifest => FolderChatbotManifest.Parse(Store.Json);
     }
@@ -115,6 +119,89 @@ public class FolderChatbotSyncServiceTests
         rig.Admin.Calls.Clear();
         await rig.Service().RunOnceAsync(default);
         Assert.Empty(rig.Admin.Calls);
+    }
+
+    // ---------------- what a check says it did ----------------
+
+    private const string ResultLine = "Folder chatbot sync: applied";
+
+    [Fact]
+    public async Task The_first_check_of_an_engine_says_what_it_did_even_when_that_is_nothing()
+    {
+        // Taking over a record another engine kept is confirmed by this line: without it, a check that had nothing to do and a check
+        // that never ran look the same in the log.
+        var rig = new Rig();
+        rig.Source.Put("handbook", "intro.md", "hello");
+        await rig.Service().RunOnceAsync(default);
+        var log = new RecordingLogger<FolderChatbotSyncService>();
+        rig.Log = log;
+
+        var report = await rig.Service().RunOnceAsync(default);
+
+        Assert.Equal((0, 0, 0, 0), (report.Applied, report.Failed, report.Skipped, report.SettingsUpdated));
+        Assert.Equal(["Folder chatbot sync: applied 0, failed 0, skipped 0, settings updated 0"],
+            log.Messages.Where(m => m.StartsWith(ResultLine, StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task A_later_check_with_nothing_to_do_says_nothing()
+    {
+        var rig = new Rig();
+        rig.Source.Put("handbook", "intro.md", "hello");
+        var log = new RecordingLogger<FolderChatbotSyncService>();
+        rig.Log = log;
+        var service = rig.Service();
+        await service.RunOnceAsync(default);
+        log.Messages.Clear();
+
+        await service.RunOnceAsync(default);
+
+        Assert.DoesNotContain(log.Messages, m => m.StartsWith(ResultLine, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Rewriting_the_agents_or_the_storages_settings_is_counted_apart_from_the_files()
+    {
+        // The writes a takeover can cost (the old engine wrote the settings differently) reach vault-ai, so the log shows them - and
+        // apart from "applied", which is what says no file was uploaded again.
+        var rig = new Rig();
+        rig.Source.Put("handbook", "intro.md", "hello");
+        await rig.Service().RunOnceAsync(default);
+        var foreign = rig.Manifest;
+        foreign.AgentConfigHash = "a-hash-this-engine-does-not-compute";
+        foreign.StorageConfigHash = "another-one";
+        rig.Store.Json = foreign.ToJson();
+        var log = new RecordingLogger<FolderChatbotSyncService>();
+        rig.Log = log;
+        var service = rig.Service();
+
+        var first = await service.RunOnceAsync(default);
+        log.Messages.Clear();
+        var second = await service.RunOnceAsync(default);
+
+        Assert.Equal((0, 2), (first.Applied, first.SettingsUpdated));
+        Assert.Equal(0, second.SettingsUpdated);
+        Assert.DoesNotContain(log.Messages, m => m.StartsWith(ResultLine, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_later_check_that_rewrites_settings_logs_the_count()
+    {
+        var rig = new Rig();
+        rig.Source.Put("handbook", "intro.md", "hello");
+        var log = new RecordingLogger<FolderChatbotSyncService>();
+        rig.Log = log;
+        var service = rig.Service();
+        await service.RunOnceAsync(default);   // its first check
+        var foreign = rig.Manifest;
+        foreign.AgentConfigHash = "a-hash-this-engine-does-not-compute";
+        rig.Store.Json = foreign.ToJson();
+        log.Messages.Clear();
+
+        await service.RunOnceAsync(default);
+
+        Assert.Equal(["Folder chatbot sync: applied 0, failed 0, skipped 0, settings updated 1"],
+            log.Messages.Where(m => m.StartsWith(ResultLine, StringComparison.Ordinal)));
     }
 
     [Fact]

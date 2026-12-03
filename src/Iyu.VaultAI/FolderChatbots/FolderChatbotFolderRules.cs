@@ -24,9 +24,10 @@ internal static class FolderChatbotFolderRules
     /// <summary>
     /// The built-in instructions of the shared agent. They are agent <b>behavior</b> that existing installations already run with, in
     /// the language they were written in, so they are kept as they are: rewording them changes what an existing agent does the next
-    /// time its configuration is applied.
+    /// time its configuration is applied. Their line breaks are line feeds whatever the source file was checked out with, so a build
+    /// from a checkout that writes carriage returns sends the same text as any other.
     /// </summary>
-    public const string DefaultInstructions =
+    public static readonly string DefaultInstructions =
         """
         당신은 이 챗봇에 연결된 저장소의 문서만 근거로 답한다.
         - 인사 · 잡담이 아니면 답하기 전에 반드시 저장소를 검색한다. 검색 없이 기억이나 짐작으로 답하지 않는다.
@@ -34,7 +35,7 @@ internal static class FolderChatbotFolderRules
         - 근거가 된 문장마다 검색 결과의 번호를 붙인다. 파일 이름 · 쪽을 말할 때는 검색 결과에 실제로 나온 것만 쓴다.
         - 문서에서 찾지 못하면 지어내지 말고 «문서에서 찾지 못했다»고 말한 뒤, 검색 결과 중 가장 가까운 위치를 알려 준다. 문서 밖의 추측(다른 시스템 · 담당 부서 등)을 덧붙이지 않는다.
         - 확신이 없는 조치를 단정하지 않는다.
-        """;
+        """.ReplaceLineEndings("\n");
 
     /// <summary>
     /// The agent's instructions: the built-in ones (always first, never replaced) and the root <c>AGENTS.md</c>, joined by a blank
