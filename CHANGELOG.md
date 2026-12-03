@@ -31,6 +31,18 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.MainServer` (a code comment only — no behaviour changes).
+
+### Documentation
+
+- **The README's security paragraphs name the tests that hold them.** Each paragraph that states a runtime boundary — what is
+  refused, who may call, what never reaches the response — is followed by a `<!-- pinned-by: … -->` comment naming the tests
+  that pin it, and a test fails when a named test is renamed or removed.
+- **Two README statements matched what the code does.** An account with no password is refused as a wrong password
+  (`CredentialFailure.WrongPassword`), at the same one hash verification as a name that is not an account — the README said it
+  was answered as an unknown name. And the GraphQL surface enforces property read policies (since 0.48.0); the README
+  still said it did not yet.
+
 ## [0.52.0] - 2026-12-03
 
 **Packages affected:** `Iyu.Core`, `Iyu.MainServer`, `Iyu.FileServer`, `Iyu.VaultAI`.

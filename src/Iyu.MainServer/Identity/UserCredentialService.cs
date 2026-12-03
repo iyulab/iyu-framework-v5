@@ -59,8 +59,8 @@ public sealed class UserCredentialService
 
         if (user is null || string.IsNullOrEmpty(user.PasswordHash))
         {
-            // An account with no password (signed in only through an external provider) is answered the same way,
-            // in the same time, as a name that is not an account.
+            // An account with no password (signed in only through an external provider) costs the same one verification
+            // as a name that is not an account, and is refused as a wrong password.
             _hasher.VerifyHashedPassword(Placeholder.Instance, PlaceholderHash(), password);
             return user is null
                 ? CredentialCheck.Failed(CredentialFailure.UnknownUser)

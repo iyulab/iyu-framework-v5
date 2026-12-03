@@ -384,6 +384,7 @@ session cookie, and the policy is met by the person whose session it is: an admi
 presented beside someone else's session cookie is answered `403`, as it is alone. The store answers them (`ListServiceClientsAsync`, `DeactivateAsync(id)`,
 `DeactivateByOwnerAsync`), and each summary names its owner and who issued it (`ServiceClientSummary.OwnerUserId`,
 `IssuedBy`).
+<!-- pinned-by: ServiceClientAdministrationTests.Only_the_host_s_administrators_with_a_session_cookie_reach_it, ServiceClientAdministrationTests.An_administrator_s_bearer_token_beside_anyone_s_session_cookie_does_not_reach_it, ServiceClientAdministrationTests.An_administrator_lists_every_owner_s_clients_with_their_owner_and_no_secret -->
 
 **An administrator can also act on a service account's behalf** — issue, rotate and re-scope the credentials held
 under an account that is not a person, without holding that account's permissions. The host says which accounts
@@ -406,6 +407,7 @@ act is logged with the administrator — refusals too — and the store records 
 …)`): `?issuer=` finds what a compromised administrator account issued, since its credentials are owned by service
 accounts, not by it. A store that existed before `IssuedBy` fills it for its rows with the owner — an owner's own
 credential is the only kind there was.
+<!-- pinned-by: ServiceClientAdministrationTests.Issuance_is_closed_until_the_host_names_its_service_accounts, ServiceClientAdministrationTests.An_administrator_does_not_act_for_a_person_s_account, ServiceClientAdministrationTests.An_administrator_issues_for_a_service_account_within_the_account_s_permissions_not_their_own, ServiceClientAdministrationTests.Re_scoping_stays_within_the_service_account_s_permissions_as_they_are_now, ServiceClientAdministrationTests.Only_an_administrator_s_session_reaches_the_acting_verbs -->
 
 **There is no built-in human sign-in endpoint, local or federated.** That
 is deliberate: how a person is authenticated — the credential check, the route, what the response
@@ -426,6 +428,7 @@ the rule that a service client never exceeds its owner (an owner holding `orders
 `orders.read`). What is issued is not expanded — a session or token carries the codes it was given.
 `PermissionHierarchy.Expand(codes)` gives application code the full set, e.g. to decide what a screen shows.
 A code named outside the catalog, or two codes implying each other, is refused at registration.
+<!-- pinned-by: PermissionImplicationTests.A_broader_code_satisfies_the_narrower_policy_and_not_the_reverse, PermissionImplicationTests.An_owner_may_delegate_a_code_they_hold_through_implication -->
 
 **What the framework does own is the step after: opening the session.** Once the app knows which
 account it is, it names that account's subject and the framework assembles the session —
@@ -451,6 +454,7 @@ and the resource's group refuses everything else — also where an endpoint in i
 It carries the person's permissions, is issued only to a session cookie for at most the resource's lifetime, and
 ends with that session — signing out, or the external provider's session behind it ending — where
 `AddIyuSessionEnds` is on; there is no refresh token. All of them ask one port, which every host registers:
+<!-- pinned-by: ResourceTokenTests.The_token_names_the_resource_as_its_audience_and_carries_the_person_s_own_permissions, ResourceTokenTests.Every_path_the_application_guards_refuses_the_resource_token, ResourceTokenTests.The_resource_s_group_admits_only_the_resource_token, ResourceTokenTests.An_endpoint_in_the_group_that_asks_for_a_permission_too_still_admits_only_the_resource_token, ResourceTokenTests.It_is_issued_only_inside_a_cookie_session, ResourceTokenTests.A_token_does_not_outlive_the_lifetime_its_resource_was_registered_with, ResourceTokenTests.Signing_out_of_the_session_it_was_issued_in_ends_the_token, ExternalSessionEndTests.A_resource_token_issued_in_the_session_ends_when_the_provider_s_session_behind_it_does -->
 
 ```csharp
 builder.Services.AddScoped<IUserClaimsSource, AppUserClaimsSource>();
@@ -475,11 +479,13 @@ public sealed class AppUserClaimsSource(AppDbContext db) : IUserClaimsSource
   the cookie and `sub` in the token (which the bearer handler presents as `ClaimTypes.NameIdentifier`
   too). `IyuIdentityClaims.FindSubject(user)` reads it on either. A source need not answer it; one that
   answers an identifier naming someone else is an error, not a sign-in.
+  <!-- pinned-by: UserSessionSignInTests.An_answer_naming_someone_else_signs_nobody_in, UserAccessTokenServiceTests.A_source_naming_someone_else_fails_the_issue -->
 - **A host with no `IUserClaimsSource` is refused at startup.** An application that signs no person in
   registers one that answers `null`.
 - **A service client's owner is asked too** (with `AddIyuServiceClients`) — by the owner's id as a GUID string,
   when a client is issued or re-scoped, when it obtains a token, and while its tokens are checked. A client never
   carries more than its owner holds now; an owner the source refuses (deactivated) leaves their clients nothing.
+  <!-- pinned-by: ServiceClientTokenRevocationTests.OwnerDeactivatedOrNarrowed_RejectsTokenIssuedBefore, ServiceClientServiceTests.Create_RejectsPermsExceedingOwner, ServiceClientServiceTests.Create_ByAnOwnerTheClaimsSourceRefuses_ExceedsEverything -->
 - **The source is asked again while a cookie session lives** — every
   `IdentityTokenOptions.SessionRevalidationInterval` (default five minutes; `TimeSpan.Zero` asks on every
   request). A person the source now refuses is signed out; a narrowed permission set replaces the one in the
@@ -488,6 +494,7 @@ public sealed class AppUserClaimsSource(AppDbContext db) : IUserClaimsSource
   timestamp comparison. The cookie is written again only when there is something to write — claims that
   changed, or, with an interval, the time of the answer (once per interval). With `TimeSpan.Zero` a session the
   source answers the same for is not re-issued at all.
+  <!-- pinned-by: UserSessionRevalidationTests.After_the_interval_a_person_the_source_now_refuses_is_signed_out, UserSessionRevalidationTests.After_the_interval_a_withdrawn_permission_is_gone_and_the_renewed_cookie_carries_the_new_answer, UserSessionRevalidationTests.With_a_zero_interval_every_request_asks -->
 - **A session belongs to the state of the account it was opened in — answer a security stamp to end the
   others.** Have the source include `IyuIdentityClaims.SecurityStamp(value)` in its answer, with a value that
   changes whenever every open session of the account must end: the password was changed or reset, a second
@@ -502,6 +509,7 @@ public sealed class AppUserClaimsSource(AppDbContext db) : IUserClaimsSource
   way if the source stops answering it, so an account that has a stamp keeps having one. The stamp travels in
   the cookie and in access tokens, which are readable: use a random value stored with the account or a keyed
   digest, never a credential hash itself.
+  <!-- pinned-by: UserSessionRevalidationTests.A_changed_security_stamp_ends_the_sessions_opened_under_the_old_one, UserSessionRevalidationTests.A_session_opened_without_a_stamp_ends_once_the_source_answers_one, UserSessionRevalidationTests.A_session_opened_under_a_stamp_ends_once_the_source_stops_answering_one, UserTokenServiceTests.A_changed_security_stamp_ends_the_sign_ins_made_under_the_old_one -->
 - **An access token is not looked at again while it lives — unless you ask for it.** By default a person's
   access token is as good as the day it was signed until it expires: a changed password or a deactivated
   account reaches it at the next refresh, which is why its lifetime is kept short
@@ -514,16 +522,19 @@ public sealed class AppUserClaimsSource(AppDbContext db) : IUserClaimsSource
   (`ValidateServiceClientTokens`, on by default). Separately, where session ends are on, a token issued with a
   refresh token is refused once its sign-in has ended — a store read, not a question to the source (see the
   refresh-token section).
+  <!-- pinned-by: UserAccessTokenValidationTests.A_token_issued_before_the_stamp_changed_is_refused_and_one_issued_after_is_not, UserAccessTokenValidationTests.A_token_is_refused_once_the_source_declines_the_account, UserAccessTokenValidationTests.The_comparison_runs_both_ways_as_it_does_for_a_session, UserAccessTokenValidationTests.Left_off_a_token_is_not_looked_at_again_while_it_lives -->
 - **A session cookie written by hand is not exempt.** One an endpoint signed in itself, without
   `UserSessionService`, is re-assembled from the source the first time it is presented, by the identifier it
   carries (`ClaimTypes.NameIdentifier` or `sub`): claims the endpoint added and the source does not answer are
   gone, and a cookie carrying no identifier is signed out. The one exception is a host that set
   `AllowExternalIdentityAsSession` (below) — there such a cookie is the provider's identity and is left as it is.
+  <!-- pinned-by: UserSessionRevalidationTests.A_hand_built_session_is_reassembled_from_the_source_at_its_first_request, UserSessionRevalidationTests.A_hand_built_session_that_names_nobody_is_signed_out -->
 - **An access token cannot be written by hand at all.** A bearer token is not re-assembled while it lives, so
   there is nothing to correct it later — every person's token is signed over what the source answered.
 - **One signing algorithm, declared.** Tokens are signed with HMAC-SHA256 under `SigningKey`, and the bearer
   scheme accepts that algorithm and no other: a token signed with another HMAC under the same key is refused,
   as is an unsigned one (`alg: none`).
+  <!-- pinned-by: BearerSigningAlgorithmTests.Another_hmac_under_the_same_key_is_refused, BearerSigningAlgorithmTests.An_unsigned_token_is_refused -->
 
 **A cookie lasts as long as the key ring that sealed it.** Cookie sessions are protected by ASP.NET Core
 Data Protection, and where its keys live is the application's choice — the framework does not pick a store.
@@ -562,7 +573,7 @@ app.MapPost("/api/auth/login", async (LoginRequest req, UserCredentialService cr
 
 `UserCredentialService` (registered by `AddIyuUserCredentials`) finds the account, verifies the password against
 `IUser.PasswordHash`, and refuses an account that is not active. An account with no password stores no hash
-(`null` — `PasswordHash` is `string?`; empty means the same) and is answered as a name that is not an account.
+(`null` — `PasswordHash` is `string?`; empty means the same) and is refused as a wrong password (`CredentialFailure.WrongPassword`).
 Every check costs one hash verification — an unknown name and an account without a password included — so response time does not tell which names are
 accounts, and the password is verified before the account's state is read. The hasher is ASP.NET Core
 Identity's `PasswordHasher<T>`: hash a password you store with the same `IPasswordHasher<IUser>`. **Stored
@@ -592,6 +603,7 @@ opening the new one. The store is read on every request that presents a session 
 through a provider, below): keep it cheap, and shared — over `AddDistributedMemoryCache()` the record lives in
 one process, which is right for a single instance and ends the session on one instance only behind a load
 balancer. A cookie this service did not open names no session and cannot be ended this way.
+<!-- pinned-by: SessionEndTests.Signing_out_ends_the_session_so_a_copy_of_its_cookie_is_refused, SessionEndTests.Signing_out_one_session_leaves_the_account_s_other_sessions, SessionEndTests.Signing_in_again_ends_the_session_the_request_carried, SessionEndTests.Without_the_call_signing_out_and_revoking_end_only_the_cookie_and_the_refresh_token -->
 
 **External OIDC / AD federation** (a customer-hosted IdP — common in on-premises deployments
 where each site brings its own directory):
@@ -623,6 +635,7 @@ this is and opens that account's session with `UserSessionService` — the claim
 `IUserClaimsSource` answers, nothing the provider sent. Then it redirects to `returnUrl` (only a path on
 this application; anything else is 400) or to `/`. The provider's answer is discarded whatever the
 outcome: 401 if there was none, 403 if the resolver or the claims source refuses.
+<!-- pinned-by: ExternalSignInEndpointTests.An_identity_the_application_does_not_link_is_not_signed_in, ExternalSignInEndpointTests.An_account_the_claims_source_refuses_is_not_signed_in, ExternalSignInEndpointTests.Completing_without_having_been_to_the_provider_is_401, ExternalSignInEndpointTests.A_return_address_off_the_application_is_refused_at_both_ends, ExternalSignInEndpointTests.The_session_carries_what_the_claims_source_grants_the_account -->
 
 **The provider's identity is not the session.** An external sign-in handler stores what the provider
 told it in its `SignInScheme`, and when none is named that is the default sign-in scheme.
@@ -636,6 +649,7 @@ provider's identity to be its session (no local accounts, authorization that doe
 claims) sets `IdentityTokenOptions.AllowExternalIdentityAsSession`. With `AddIyuExternalSignIn`, a
 `HttpContext.SignInAsync(principal)` that names no scheme also lands in the external cookie — a person's
 session is opened by `UserSessionService`, which names its scheme.
+<!-- pinned-by: ExternalSignInIsolationTests.What_the_provider_says_is_not_a_session_until_the_application_completes_the_sign_in, ExternalSignInIsolationTests.A_handler_that_would_sign_into_the_application_session_stops_the_host_from_starting -->
 
 The resolver is where each deployment's policy lives: whether a first-seen external identity is
 provisioned or must already be linked, and which of its claims fill which local fields. `ProviderKey` is
@@ -661,6 +675,7 @@ session's claims, never among them), and session ends (`AddIyuSessionEnds()`, ab
 `SessionEndService.EndProviderSessionAsync(provider, sessionId)` records that the provider's session is
 over, and every session opened from it ends the next time its cookie is presented — on that very request,
 whatever `SessionRevalidationInterval` is. A session whose provider sent no `sid` cannot be ended this way.
+<!-- pinned-by: ExternalSessionEndTests.A_session_ends_on_the_next_request_once_the_provider_s_session_behind_it_has_ended, ExternalSessionEndTests.Ending_another_external_session_leaves_this_one_alone -->
 
 **What calls it for an OpenID Connect provider is the provider's own logout notice** — OpenID Connect
 Back-Channel Logout 1.0, received by the `Iyu.MainServer.OpenIdConnect` package:
@@ -690,6 +705,7 @@ session this application opened from that session ends on its next request.
 - **The token must name the session** (`sid`). One that names only a person (`sub`) is refused with a 400
   rather than half honoured — sessions are not kept by the provider's subject here. That is what
   `backchannel_logout_session_required` asks the provider for.
+  <!-- pinned-by: BackChannelLogoutTests.Only_the_provider_s_signature_makes_a_notice, BackChannelLogoutTests.A_token_from_another_issuer_or_for_another_client_is_refused, BackChannelLogoutTests.The_identity_token_the_provider_issued_cannot_be_posted_as_a_notice, BackChannelLogoutTests.A_logout_token_that_carries_a_nonce_is_refused, BackChannelLogoutTests.A_signed_token_that_does_not_name_the_logout_event_is_not_a_notice, BackChannelLogoutTests.A_token_signed_with_an_algorithm_the_provider_does_not_sign_with_is_refused, BackChannelLogoutTests.A_token_that_names_a_person_and_no_session_is_refused_rather_than_half_honoured -->
 - **Expiry.** The specification requires `exp` on a logout token; providers in use send none. A token that
   carries one is held to it. One that does not is accepted while it is young — five minutes from `iat` by
   default (`MaxAgeWithoutExpiration`), plus the handler's clock skew — or refused outright with
@@ -698,6 +714,7 @@ session this application opened from that session ends on its next request.
   it; 400 with `{"error":"invalid_request","error_description":…}` when it is refused; 404 when
   `{provider}` is not an OpenID Connect handler. The endpoint is anonymous — the signature is what
   authenticates the provider — so it must be reachable from the provider, not only from browsers.
+  <!-- pinned-by: BackChannelLogoutTests.A_token_with_an_expiry_is_held_to_it, BackChannelLogoutTests.A_token_without_an_expiry_is_accepted_only_while_it_is_young, BackChannelLogoutTests.An_application_can_require_the_expiry_the_specification_requires, BackChannelLogoutTests.Only_an_OpenID_Connect_handler_receives_notices, BackChannelLogoutTests.The_endpoint_is_the_provider_s_to_call_it_asks_for_no_session -->
 - **What it does not cover.** A notice the provider failed to deliver is not retried by anything here, and
   revalidation cannot make up for it: the claims source knows the account, not the provider's session.
   An access token issued on its own (`UserAccessTokenService`) is not tied to the provider's session and is
@@ -708,6 +725,7 @@ session this application opened from that session ends on its next request.
   sign-in. The notice is kept for the longer of the session cookie's lifetime and `RefreshTokenLifetime`, so a
   refresh token left unused that long still meets it. The store must keep
   `RefreshTokenRecord.ProviderSession`.
+  <!-- pinned-by: SessionEndTests.A_sign_in_opened_from_a_provider_s_session_ends_with_it_at_the_next_refresh, SessionEndTests.A_sign_in_is_not_opened_from_a_provider_s_session_that_has_ended, SessionEndTests.A_refresh_presented_again_within_the_reuse_interval_is_refused_once_the_provider_s_session_has_ended -->
 
 **Native/mobile clients (bearer token instead of a cookie):** a client that cannot hold a cookie
 session verifies the user by whichever means the app already uses (the local check above, or an
@@ -738,6 +756,7 @@ sign-in, so neither signing out nor revoking ends it, and a person deactivated a
 it until it expires unless every token is checked against the account
 (`IdentityTokenOptions.ValidateUserAccessTokens`). Prefer the refresh flow below for a public client
 that stays signed in: with session ends on, revoking its refresh token ends its access tokens too.
+<!-- pinned-by: UserAccessTokenServiceTests.A_refused_subject_gets_no_token -->
 
 There is no public way to sign a person's token over claims the caller put together: such a token would
 carry whatever permissions the caller wrote, for as long as it lives.
@@ -769,6 +788,7 @@ next access token and the refresh token that replaces the one it sent. What the 
   that sign-in — the server cannot tell the client from whoever copied the token. A client must keep
   the newest refresh token it received; by default, one that retries a refresh whose response it lost
   is signed out.
+  <!-- pinned-by: UserTokenServiceTests.A_used_token_presented_again_ends_the_whole_sign_in, TokenEndpointRefreshGrantTests.A_replayed_refresh_token_is_invalid_grant -->
 - **A lost response can be retried, if you allow it.** `IdentityTokenOptions.RefreshTokenReuseInterval`
   (default `TimeSpan.Zero` — strict) lets a used refresh token be presented again for that long after
   it was exchanged: the retry gets a new pair and the pair the lost response carried is retired, so the
@@ -776,10 +796,12 @@ next access token and the refresh token that replaces the one it sent. What the 
   a second presentation revokes the sign-in as before. The price is that for those seconds a copy of
   the old token works too — set it to the time a retry takes (a few seconds), for clients on networks
   that drop responses.
+  <!-- pinned-by: RefreshTokenReuseIntervalTests.A_retry_within_the_interval_gets_a_new_pair_and_retires_the_lost_one, RefreshTokenReuseIntervalTests.The_retired_replacement_presented_later_ends_the_sign_in, RefreshTokenReuseIntervalTests.Outside_the_interval_a_second_presentation_ends_the_sign_in, RefreshTokenReuseIntervalTests.Once_the_replacement_has_been_used_the_old_token_is_reuse_even_within_the_interval -->
 - **Every refresh asks `IUserClaimsSource` again.** A deactivated person (the source answers
   `null`) cannot refresh, and a narrowed permission set reaches the next access token — within one
   access-token lifetime. Set `IdentityTokenOptions.UserAccessTokenLifetime` (e.g. 15 minutes) to keep a
   person's access token short without shortening service-client tokens; unset, it is `Lifetime`.
+  <!-- pinned-by: UserTokenServiceTests.A_deactivated_person_cannot_refresh_and_the_sign_in_ends, UserTokenServiceTests.A_narrowed_permission_set_reaches_the_next_access_token -->
 - **Sign-out**: `UserTokenService.RevokeAsync(refreshToken)` ends one sign-in,
   `RevokeAllAsync(subject)` every sign-in of the person (password change, deactivation). An access token
   names the sign-in it was issued in (`sid`): with session ends on (`AddIyuSessionEnds()`), the access tokens
@@ -981,6 +1003,7 @@ in place of the binder's own error: internal vocabulary like the `Edm.*` type na
 underlying exception's type never reaches the response. An ordinary `[Required]`/annotation-driven
 validation failure is unaffected — it never carried that vocabulary to begin with, and is returned
 exactly as authored.
+<!-- pinned-by: WriteBindingErrorSanitizationEndToEndTests.Post_with_a_malformed_EDM_literal_returns_400_with_a_message_and_no_internal_type_name, WriteBindingErrorSanitizationEndToEndTests.Patch_with_a_malformed_EDM_literal_returns_400_with_a_message_and_no_internal_type_name -->
 
 ### Query failure responses
 
@@ -1002,6 +1025,7 @@ builder.Services.AddIyuMainServer<AppDbContext>(db => ..., options =>
 
 The `message` keeps naming the type the query was bound against. That is the EDM type name,
 which `$metadata` already publishes to the same caller.
+<!-- pinned-by: QueryErrorDetailEndToEndTests.Outside_development_a_query_error_keeps_its_message_and_drops_the_stack_trace, QueryErrorDetailEndToEndTests.A_host_that_names_no_environment_withholds_the_details, QueryErrorDetailEndToEndTests.The_setting_overrides_the_environment -->
 
 ### Keeping a stored value off the API surface
 
@@ -1029,6 +1053,7 @@ than let the call quietly do nothing.
 The property is *removed*, not blanked. A blank value would be indistinguishable from "this
 row has no value", and would still let a caller recover the real one a character at a time
 with `$filter=startswith(...)`.
+<!-- pinned-by: ExcludedPropertyEndToEndTests.Reading_an_excluded_property_is_rejected_and_never_returns_the_value, ExcludedPropertyEndToEndTests.Posting_an_excluded_property_is_rejected_and_stores_nothing, ExcludedPropertyEndToEndTests.Patching_an_excluded_property_is_rejected_and_leaves_the_value_intact, IyuGraphQLSchemaBuilderTests.Excluded_property_is_absent_from_the_schema -->
 
 **One value is already withheld for you.** A machine credential's `SecretHash` (the entity
 that derives `IyuServiceClient`, or implements `IServiceClient`) is left out of both models
@@ -1039,6 +1064,7 @@ your own user type, so naming it stays yours. To serve the credential hash anywa
 down on each surface that serves the type: `options.ODataModel.Expose<ClientExt>(x => x.SecretHash)`
 and `options.GraphQL.Expose<ClientExt>(x => x.SecretHash)`; an `Expose` for a property nothing
 withholds is refused at startup.
+<!-- pinned-by: ServiceClientSecretEndToEndTests.By_default_the_hash_cannot_be_selected_filtered_or_sorted_on, ServiceClientSecretEndToEndTests.By_default_the_plain_read_returns_the_client_without_its_hash, ServiceClientSecretEndToEndTests.By_default_a_body_that_names_the_hash_is_refused_and_stores_nothing, IyuGraphQLSchemaBuilderTests.A_service_clients_secret_hash_is_not_in_the_schema_by_default -->
 
 ### Per-entity authorization
 
@@ -1064,6 +1090,7 @@ there is no per-surface declaration. The read type is the key because it is what
 the declaration may come before or after the registration. A declaration for a type no surface serves, or
 a second declaration for one type, stops the host at startup. A policy left `null` leaves that access under
 the host's `FallbackPolicy`.
+<!-- pinned-by: EntityPolicyEndToEndTests.One_declaration_guards_the_OData_set_and_the_GraphQL_field_alike, EntityPolicyEndToEndTests.The_write_policy_guards_OData_writes, RestrictPolicyEndToEndTests.Get_without_authentication_is_challenged, RestrictPolicyEndToEndTests.Get_with_the_wrong_claim_is_forbidden, RestrictPolicyEndToEndTests.Post_with_only_the_read_claim_is_forbidden, RestrictPolicyEndToEndTests.Patch_and_delete_are_also_gated_by_the_write_claim, RestrictPolicyEndToEndTests.Delete_with_only_the_write_claim_is_forbidden_when_a_delete_policy_is_set -->
 
 The first declaration wires what enforces it — the MVC `AuthorizeFilter` on the OData controllers, and the
 bridge HotChocolate needs to evaluate a policy against `IAuthorizationService` (HotChocolate ships the
@@ -1101,7 +1128,9 @@ caller. A `POST` that would echo the created row to a caller who fails a propert
 header and no body.
 
 The host refuses, when it is built: a type no OData set serves, a property removed with `Exclude`, a second declaration for one
-property, and a type another surface also serves — the GraphQL surface does not enforce property policies yet.
+property, and a type served by a surface that does not enforce property policies — a declaration one surface ignores would be a
+hole. The GraphQL surface enforces them (on the field of the object type, so on the root field, through a navigation and on a
+collection page alike); a surface composed in with `Surface<T>()` says whether it does with `IIyuMainServerSurface.EnforcesPropertyPolicies`.
 
 ### How far a read policy reaches
 
@@ -1129,10 +1158,12 @@ aggregating in `$apply`), testing it (`$filter`, where a count turns a guess int
 sorting by it (`$orderby`) are all reading it. The options nested in an expand, and what a parameter
 alias stands for, are read the same way. The check runs before the query options are bound, so a
 refusal costs no query.
+<!-- pinned-by: NavigationPathAuthorizationEndToEndTests.A_caller_who_may_not_read_the_set_cannot_reach_it_through_a_path, NavigationPathAuthorizationEndToEndTests.A_path_hidden_behind_a_parameter_alias_does_not_get_through, ExpandAuthorizationEndToEndTests.Expand_must_not_carry_rows_from_a_set_the_caller_may_not_read, ExpandAuthorizationEndToEndTests.An_authenticated_caller_without_the_targets_policy_is_forbidden, ExpandAuthorizationEndToEndTests.The_dollar_less_expand_option_is_held_to_the_same_policy -->
 
 A query option is read with or without its `$`. Given under both spellings at once
 (`$filter=…&filter=…`), it is refused with `400` — the check does not guess which one the query
 would apply.
+<!-- pinned-by: NavigationPathAuthorizationEndToEndTests.An_option_given_under_both_spellings_is_refused_whoever_asks -->
 
 **Only what a set serves is reachable.** A read type may carry a navigation to a type no entity set
 serves — a model the application keeps off its API. Such a navigation is not part of the model: it
@@ -1140,6 +1171,7 @@ is left out of `$metadata`, `$expand` naming it is `400`, and the GraphQL schema
 too. There is no set to take a read policy from, so being reachable would mean being unprotected.
 The CLR property is untouched, for your own code. Register the target as an entity pair to expose
 it through the navigation, with that pair's read policy.
+<!-- pinned-by: ExpandUnregisteredTargetEndToEndTests.Expand_does_not_serve_a_target_no_set_serves, ExpandUnregisteredTargetEndToEndTests.Metadata_does_not_describe_a_target_no_set_serves, GraphQLUnexposedNavigationTests.A_navigation_to_an_unexposed_type_is_not_in_the_schema_and_neither_is_the_type -->
 
 The policy that failed is handed on: `HttpContext.Features.Get<IIyuAuthorizationFailureFeature>()`
 carries its `Policy` and `EntitySet`. A host that words its own 401/403 should read it before the
@@ -1151,6 +1183,7 @@ check rejects and the query pipeline later accepts would be a way around it. It 
 route's own resolver and settings, so it reads an expression the way the query does — a navigation
 named in another case (`$expand=customer`, `$filter=customer/name eq 'x'`) is checked like
 `Customer`, not refused.
+<!-- pinned-by: PropertyReadPolicyNestedReadTests.A_nested_option_the_server_does_not_interpret_is_refused, ODataReachFeatureEndToEndTests.A_request_refused_for_a_query_the_check_cannot_account_for_carries_no_reach, ExpandAuthorizationEndToEndTests.A_navigation_named_in_another_case_is_authorized_like_its_declared_name -->
 
 Expand **depth** is not this framework's setting: nothing here sets `MaxExpansionDepth`, so the
 ceiling is the one `EnableQueryAttribute` applies. Measured against it, that ceiling is **2** — a
@@ -1203,12 +1236,14 @@ levels). This surface counts a document's fields with every fragment sized once,
 `IyuGraphQLSchemaBuilder.MaxDocumentSelections` (default 10,000 once expanded), or nesting deeper than 64 levels, is
 refused with the error code `IYU_DOCUMENT_TOO_LARGE` before it is validated or run. It applies to every host, with or without
 policies.
+<!-- pinned-by: GraphQLReachFeatureEndToEndTests.A_document_past_the_size_budget_is_refused_before_it_runs_and_records_no_reach, GraphQLReachFeatureEndToEndTests.A_fragment_bomb_is_refused_at_once_by_every_host, GraphQLReachFeatureEndToEndTests.A_document_nested_deeper_than_the_limit_is_refused -->
 
 **GraphQL — the policy is on the object type, not only on the root field.** The read policy
 attaches to the query field *and* to the read type it returns. A field on some other type that
 returns the protected type reaches the data without the root field's resolver being involved, so a
 selection through such a field is refused at that field's own path rather than answering `null`. A
 caller that holds the policy is unaffected either way.
+<!-- pinned-by: GraphQLProjectionAuthorizationTests.A_selection_through_a_navigation_is_refused_at_the_navigation_itself, GraphQLProjectionAuthorizationTests.The_protected_field_refuses_the_same_caller_directly -->
 
 **GraphQL navigations resolve.** Every query field projects its selection onto the database query
 (HotChocolate projections): only the requested columns are read, and a navigation in the selection —
@@ -1249,6 +1284,7 @@ the referenced set, that reference is **left out** of the search rather than ref
 server's declaration, so refusing would take search away from everyone outside that one set — and the response says
 which references were left out in an `Iyu-Search-Excluded` header, so a client does not mistake a narrower search
 for an empty result.
+<!-- pinned-by: SearchableReferenceTests.A_caller_who_may_not_gets_no_match_through_it_and_is_told_which_reference_was_left_out, SearchableReferenceTests.The_dollar_less_search_option_is_held_to_the_same_policy -->
 
 **The same search outside OData — `IyuSearch`.** An endpoint that starts from «the rows the list shows for this
 search» — an export, a template download, a report, a bulk action — takes the search text the list sends and asks the
@@ -1267,6 +1303,7 @@ app.MapGet("/api/customers/export", async (string? search, ClaimsPrincipal user,
 The grammar is OData's `$search` (words, quoted phrases, `AND` / `OR` / `NOT`, juxtaposition as `AND`), the
 properties and the reference step are the binder's, and a reference the caller may not read is left out exactly as
 in the list. It filters; it does not authorize — access to the read type itself is the endpoint's to enforce.
+<!-- pinned-by: IyuSearchTests.A_caller_who_may_not_selects_by_own_text_only_and_is_told_what_was_left_out, IyuSearchTests.Without_authorization_no_protected_reference_is_allowed -->
 
 ### Checking that nothing was left unprotected
 
@@ -1641,6 +1678,7 @@ column is named inline, through a variable, inside `and` / `or`, in a list, or i
 `null`. A condition the server cannot read as naming known columns is refused, not skipped. A condition is bounded as a request is:
 `options.GraphQL.MaxConditionDepth` (10) and `MaxConditionNodes` (200), counted on the value the request sends, so a variable does not
 carry one past them; one over is refused with `IYU_CONDITION_REFUSED`.
+<!-- pinned-by: GraphQLWhereOrderCrossingTests.A_caller_who_may_not_read_the_referenced_model_cannot_cross_into_it_and_no_query_runs, GraphQLWhereOrderCrossingTests.A_caller_who_may_not_read_the_rows_of_a_collection_cannot_cross_into_it_and_no_query_runs, GraphQLWhereOrderCrossingTests.A_column_with_its_own_policy_in_the_referenced_model_needs_that_policy_too, GraphQLWhereOrderTests.A_caller_who_may_not_read_a_column_cannot_filter_or_sort_by_it_and_no_query_runs, GraphQLWhereOrderTests.A_condition_nested_past_the_bound_is_refused_even_when_a_variable_carries_it_and_no_query_runs, GraphQLWhereOrderTests.A_condition_with_too_many_parts_is_refused_and_no_query_runs -->
 
 A connection always has a page, so neither value can be `null`; a small list is served whole by a
 page at least as large as the list. HotChocolate's cost analysis applies on top of these bounds — a
@@ -1661,6 +1699,7 @@ The restriction is advertised on `$metadata` via the standard OData Capabilities
 (`Org.OData.Capabilities.V1.InsertRestrictions`/`UpdateRestrictions`/`DeleteRestrictions`) and
 enforced by the generic controller with `405 Method Not Allowed` — a client that reads the
 metadata and one that skips it are rejected identically.
+<!-- pinned-by: ODataTestServerRoutingTests.Post_Is_Rejected_ThroughTheRealPipeline_WhenTheSetIsRegisteredReadOnlyForIt, ODataTestServerRoutingTests.Post_Is_Rejected_ThroughTheRealPipeline_WhenRestrictedAfterRegistration, IyuODataControllerTests.Patch_is_rejected_when_the_pair_is_registered_read_only_for_Patch, IyuODataControllerTests.Delete_is_rejected_when_the_pair_is_registered_read_only_for_Delete -->
 
 **When the registration is not yours to edit**, e.g. a single generated file that calls
 `AddEntityPair(setName)` once per set with no per-call-site control, restrict the set
@@ -1703,6 +1742,7 @@ read policy (`options.Authorize<OrderSummary>(read: …)`). Writing is refused o
 Capabilities restrictions and every property but the key is `Computed`. The restriction cannot be lifted
 with `Restrict` later, and `ExcludeFromWrite` or `DeclareSharedKey` on such a set is refused at startup:
 there is no write type for any of them to mean something for.
+<!-- pinned-by: ReadOnlySetEndToEndTests.Every_write_verb_is_refused_as_a_read_only_set, GraphQLReadOnlySetTests.There_is_nothing_to_write_it_with -->
 
 `IKeyed` is the whole contract — a stable `Guid Id`. `IyuEntity` is `IKeyed` plus the timestamps the
 runtime maintains on what it writes, so a read/write pair's types are unchanged.
@@ -1875,6 +1915,7 @@ Behaviour worth knowing before deploying it:
   content is meant to change — a template, an avatar — mint the token for
   `FileTokenOp.Replace` instead: it writes over whatever the key holds, and
   creates the object when there is none.
+  <!-- pinned-by: FileGatewayHandlerTests.Upload_token_cannot_write_the_object_a_second_time, FileGatewayHandlerTests.Upload_token_is_refused_for_a_key_that_already_holds_an_object, FileGatewayLiveHostTests.Upload_token_writes_once_and_a_replace_token_writes_over -->
 - **Rejections are structured**, so a caller can tell them apart:
   `413` with `{"error":"too_large"}`; `409` with `{"error":"already_exists"}`; `400` with
   `{"error":"content_type_not_allowed"}` or `{"error":"content_type_required"}`.
@@ -1886,6 +1927,7 @@ Behaviour worth knowing before deploying it:
   `image/jpeg; charset=binary` satisfies an entry of `image/jpeg`; wildcards are
   not expanded. Once non-empty it fails closed — a token declaring no content
   type is rejected rather than waved through.
+  <!-- pinned-by: FileGatewayOptionsBehaviourTests.Allowlist_rejects_a_token_that_declares_no_type_at_all, FileGatewayOptionsBehaviourTests.Allowlist_rejects_a_declared_type_that_is_not_listed -->
 - **Downloads support `Range`**, so a large transfer can resume and a media
   client can seek. This is verified end-to-end against the filesystem backend;
   on Azure Blob it depends on the SDK's read stream reporting its length when
@@ -1917,6 +1959,7 @@ Behaviour worth knowing before deploying it:
   (`FileGatewayExtensions.LogCategory`) so it can be filtered independently.
   Tokens are never logged. Successful transfers are not logged either — that is
   the host's request log.
+  <!-- pinned-by: FileGatewayLoggingTests.No_log_entry_ever_contains_the_token -->
 
 ## Chat (`Iyu.Server.Chat`)
 
@@ -1995,12 +2038,14 @@ non-browser callers such as a monitor are not affected. The bundled viewer calls
 session means a cookie-based scheme. `VaultAI:AllowAnonymous` = `true` turns the gate off — meant for a host whose network boundary or
 authenticating reverse proxy already decides who reaches it, because anonymous callers can then start generations and read
 the report folders, which hold prompts and run logs.
+<!-- pinned-by: VaultAIAuthorizationTests.An_anonymous_caller_is_challenged_on_every_route_of_the_module, VaultAIAuthorizationTests.A_named_policy_forbids_a_user_who_does_not_meet_it_and_admits_one_who_does, VaultAIAuthorizationTests.The_generation_trigger_refuses_a_request_another_site_started, VaultAIAuthorizationTests.Without_fetch_metadata_the_origin_or_referer_decides, VaultAIAuthorizationTests.Anonymous_access_is_an_explicit_opt_in -->
 
 **Letting everyone read but only some edit.** `VaultAI:ReportEditPolicy` names a second policy that editing a report's
 description (`PATCH`) and deleting an output (`DELETE`) must also satisfy — on top of `VaultAI:AuthorizationPolicy`, which
 still gates every route; reading and generating never use it. Empty (the default) leaves those two routes under the one
 gate, as before. A name that is not registered fails at `UseVaultAIReports()`, and so does naming one while
 `VaultAI:AllowAnonymous` is `true`: an anonymous module has nobody to hold to it.
+<!-- pinned-by: VaultAIAuthorizationTests.A_named_edit_policy_holds_editing_and_deleting_to_it, VaultAIAuthorizationTests.A_named_edit_policy_leaves_reading_and_generating_to_the_module_policy, VaultAIAuthorizationTests.The_edit_policy_adds_to_the_module_policy_rather_than_replacing_it, VaultAIAuthorizationTests.An_edit_policy_beside_anonymous_access_fails_at_startup -->
 
 **One scheduler per report folder.** The module generates scheduled reports (`info.json` `cron`) on a one-minute tick.
 When several servers share a report folder, set `VaultAI:ScheduleReports` = `false` on all but one — otherwise each
@@ -2018,6 +2063,7 @@ leave it blank: the routes then serve the channel the engine made (`{Prefix}all`
 documents), read from the engine's record on each request — so nothing is copied out of the record, and a channel the engine
 makes again is picked up without a restart; until the engine has made it, `config` answers `enabled: false` with the
 chatbots' status. That channel is served to signed-in callers only, also where `VaultAI:AllowAnonymous` opens the routes.
+<!-- pinned-by: VaultAIEmbedTests.A_token_is_asked_for_with_the_servers_key_and_only_the_two_fields_it_needs_come_back, VaultAIEmbedEngineChannelTests.An_anonymous_caller_of_a_module_opened_to_anonymous_callers_does_not_get_the_engines_channel -->
 
 ```csharp
 app.UseAuthentication();
@@ -2040,6 +2086,7 @@ when you name one (a name that is not registered fails when the routes are mappe
 them to an unsigned caller. A browser request another site started is refused with `403` on the token route. The token route
 answers every failure — the chat service refusing, unreachable, slow, or answering without a token — with the same `502` and
 repeats nothing of what went wrong; the detail is in the host's log.
+<!-- pinned-by: VaultAIEmbedTests.An_anonymous_caller_is_challenged_and_nothing_is_asked_of_the_chat_service, VaultAIEmbedTests.A_named_policy_forbids_a_user_who_does_not_meet_it_and_admits_one_who_does, VaultAIEmbedTests.AllowAnonymous_is_the_only_way_to_open_it_to_an_unsigned_caller, VaultAIEmbedTests.A_token_request_another_site_started_is_refused_before_the_chat_service_is_asked, VaultAIEmbedTests.A_refusal_from_the_chat_service_is_a_502_that_repeats_nothing_of_its_answer, VaultAIEmbedTests.A_chat_service_that_cannot_be_reached_is_a_502_that_repeats_nothing_of_the_failure -->
 
 **A page that lets the user pick among several channels** names them in `VaultAI:EmbedChannels` — an allow list, independent of
 `ChannelId`:
@@ -2061,6 +2108,7 @@ before the chat service is asked anything, so a caller cannot name a channel and
 compared exactly. An entry with a blank id, an id with leading or trailing whitespace, or an id listed twice fails when the
 routes are mapped. With the list empty both routes answer "not enabled" (`enabled: false` · `503`). `config` and `token` are
 unchanged.
+<!-- pinned-by: VaultAIEmbedTests.A_channel_that_is_not_listed_is_a_404_and_the_chat_service_is_not_asked, VaultAIEmbedTests.Ids_that_differ_only_in_case_are_two_channels, VaultAIEmbedTests.The_list_does_not_carry_the_single_channel_nor_the_servers_key, VaultAIEmbedTests.A_channel_token_request_another_site_started_is_refused_before_anything_else, VaultAIEmbedTests.The_channel_routes_are_under_the_modules_authorization -->
 
 **The server certificate is verified.** The client sends `Token` as a bearer credential, so it checks the
 server's certificate against the operating system trust store like any HTTPS client. A server that presents a
@@ -2068,6 +2116,7 @@ self-signed certificate is refused — the preferred fix is to add that certific
 store of the machine running the host. Setting `AllowUntrustedServerCertificate` to `true` turns verification off
 entirely (a warning is logged at startup): the connection is then encrypted but its far end is not identified, so
 anyone able to intercept it can read the token. Earlier versions never verified it.
+<!-- pinned-by: VaultAIServerCertificateTests.By_default_an_untrusted_server_certificate_is_refused, VaultAIServerCertificateTests.The_default_handler_carries_no_validation_override -->
 
 **`ReportPath` accepts an absolute path, and that is the supported way to keep report history
 across deployments.** When it is relative (the default, `"reports"`), both the scheduler and
@@ -2117,6 +2166,7 @@ builder.Services.AddVaultAIFolderChatbots(builder.Configuration);   // reads "Va
 A host that turns the engine on without what it needs does not start: the message names the setting that is missing or wrong, never its
 value. The folders are checked when the host starts and then every `RescanMinutes`; a request from a user never starts a check. A
 chatbot whose folder vanished stays for `DeleteGraceHours` and is then deleted.
+<!-- pinned-by: FolderChatbotRegistrationTests.Failure_messages_never_contain_the_values_that_were_wrong -->
 
 **Models.** The ids are rows of the vault-ai workspace's models, not model names. A blank one is chosen when exactly one model of the right
 kind fits (a language model with a context of at least 65,536 tokens for indexing and answering; an embedding model; optionally a rerank
@@ -2128,6 +2178,7 @@ with its `state` and how many files are indexed, in progress or failed — for a
 conversation itself happens in vault-ai's page; this package neither relays nor stores it. Any signed-in user can open any chatbot
 by changing the `scope` of the page: the token belongs to the channel, not to a chatbot, so who may *see* the list is the host's to
 narrow, but who may *ask* which chatbot is not something this package can enforce.
+<!-- pinned-by: FolderChatbotStatusTests.An_anonymous_caller_where_anonymous_use_is_allowed_gets_the_channel_but_not_the_chatbots, VaultAIEmbedEngineChannelTests.An_anonymous_caller_of_a_module_opened_to_anonymous_callers_does_not_get_the_engines_channel -->
 
 **What the people who can write a folder can ask for.** A chatbot's `mcp.json` names the connectors its scope uses, and a `url` entry
 with a `{{KEY}}` header makes vault-ai send that workspace secret to that address. Set `McpAllowedHosts` to the hosts such addresses may
@@ -2137,6 +2188,7 @@ for another chatbot. A link (symbolic link, junction) inside a chatbot's folder 
 pointing at it; the check follows the handle that was opened, but on an operating system that cannot say where a handle points (macOS) only
 the path is checked — where the people who can write a folder should not be trusted with whatever the service account can read, serve the
 documents from a place they cannot make links in.
+<!-- pinned-by: FolderChatbotMcpConfigTests.With_a_list_an_entry_pointing_elsewhere_is_left_out_so_a_secret_reference_cannot_travel_there, FolderChatbotMcpConfigTests.An_empty_list_allows_no_url_entry_at_all_but_leaves_connector_references_alone, FolderChatbotSharedObjectsTests.A_connector_entry_cannot_attach_a_connector_an_engine_owns_for_another_bots_scope, FileSystemFolderChatbotSourceTests.A_folder_link_inside_a_bot_is_not_followed_so_files_outside_the_bot_are_never_listed, FileSystemFolderChatbotSourceTests.A_folder_swapped_for_a_link_only_for_the_instant_of_the_open_is_caught_by_where_the_open_file_really_is -->
 
 **Taking over from an engine that already runs.** Stop the old engine first: two engines on one workspace and prefix delete each other's
 files. Set `Prefix` to the old value and leave `ManifestPath` blank to read the record the old engine kept
@@ -2437,6 +2489,7 @@ tables for a caller, or answers `null` for one that does not exist *or that call
   `IyuLowlineOptions.MaxDraftLength` (64 KiB by default) before anything is read;
 - the outcome is a status (`Settled`, `Unauthenticated`, `Forbidden`, `FormUnknown`, `RecordNotFound`, `Refused`); a refusal's
   `Detail` is for your log and can quote a stored value, so it does not belong in a response.
+  <!-- pinned-by: IyuLowlineEndpointTests.Values_in_a_settle_request_are_not_read_the_stored_row_is_what_is_learned, IyuLowlineEndpointTests.A_forged_draft_over_http_does_not_sign_the_record, IyuLowlineEndpointTests.A_draft_sent_as_a_string_holding_json_is_refused_and_nothing_is_stored_while_an_object_settles, IyuLowlineEndpointTests.Propose_takes_its_memory_space_from_the_hook_not_the_request, IyuLowlineSettleServiceTests.A_draft_cannot_sign_the_record_name_a_batch_or_claim_a_check, IyuLowlineSettleServiceTests.A_draft_over_the_limit_is_refused_before_the_hook_reads_anything -->
 
 **Proposing without the route.** `IyuLowlineProposeService.ProposeAsync(form, recordId, values, user)` (scoped) is what the
 `propose` route calls, for a host whose proposals rest on values it derives itself — from a catalogue, a parent record, a
@@ -2501,6 +2554,7 @@ answer for the same values from that person for good. `AddIyuLowline` adds an in
 one node is invisible to another. A settle that finds no draw (it expired, or another node answered) is simply a record
 settled with no check — the engine counts it as a value settled with nothing in view, so the effect is fewer checks, never
 a wrong count. Without a salt nothing is held back.
+<!-- pinned-by: IyuLowlineRecheckTests.What_the_draft_says_was_shown_for_a_held_field_does_not_replace_the_check, IyuLowlineRecheckTests.A_record_settled_with_no_draw_is_not_a_check_whatever_the_draft_claims, IyuLowlineRecheckTests.A_field_that_is_drawn_has_its_answer_held_back_from_the_response, IyuLowlineRecheckTests.A_proposal_made_on_values_the_saved_record_never_had_is_still_a_check_but_plants_no_answer, IyuLowlineRecheckTests.A_settler_at_the_limit_is_refused_instead_of_answered_without_the_check -->
 
 **Deleting a source forgets its record.** The hook's optional `ListSourceKeysAsync(space)` lists the keys of every record
 that still exists in a memory space. A background pass (`IyuLowlineOptions.RecoveryInterval`, hourly by default; zero
@@ -2650,6 +2704,7 @@ EF Core builds a second internal service provider, and the two no longer share t
   step; a host that must keep that history as a record does not call it and hides the board with a column of its own.
 - **The host does not start** if `AddIyuUBoard` names no part, if the store or the `IBoardAccess` is not registered (silence is not permission: a host with no board-level rules registers `EveryoneSignedInBoardAccess` by name, as above), or if your context does not map the
   three tables with those keys. Nothing is registered until you call it.
+  <!-- pinned-by: BoardAccessTests.A_host_that_turns_the_boards_on_without_saying_who_may_do_what_does_not_start -->
 - **Transactions.** A call joins the transaction you began on the same context; without one it begins its own through the context's
   execution strategy. On a context with a retrying strategy, begin your own transaction through the strategy as well.
 
@@ -2663,6 +2718,7 @@ A board is sent as `{ id, name, revision, publishedRevision, document }` with th
 routes need a signed-in caller (or `IyuUBoardOptions.Policy`) and a same-origin request, a body must be `application/json`, a value the
 service refuses (a blank id, a document that is not JSON, a page out of range) is 400, and the history names the caller by name, else by
 the `sub` claim.
+<!-- pinned-by: BoardRoutesTests.A_caller_who_is_not_signed_in_gets_401_on_every_kind_of_route, BoardRoutesTests.A_policy_the_host_names_is_what_the_board_routes_require, BoardRoutesTests.A_request_from_another_site_is_403_whether_it_reads_or_writes, BoardAccessTests.A_board_the_caller_may_not_view_is_not_there_for_them_on_every_route_and_looks_like_a_board_that_does_not_exist, BoardAccessTests.A_list_holds_only_the_boards_the_caller_may_open_and_says_what_they_may_do_to_each -->
 
 **What a board can be built from.** `AddIyuUBoard(o => o.Boards().Catalog())` adds `GET {prefix}/catalog`, which lists the entities,
 properties and links a board can read as the signed-in caller may read them: `{ "entities": [ { "name", "readable", "properties":
@@ -2671,6 +2727,7 @@ source registered by the host; `Iyu.UBoard.MainServer` describes an `Iyu.MainSer
 `services.AddIyuUBoardMainServerCatalog()` — the sets and properties of its OData model, kept to what the caller's read policies allow
 (`Authorize`, `AuthorizeProperty`, or the fallback policy for a set that names none). What the caller may not read is left out. With
 `Catalog(showUnreadable: true)` it is listed and marked `"readable": false` instead, with no word about which policy guards it.
+<!-- pinned-by: MainServerSourceCatalogTests.A_property_the_caller_may_not_read_is_not_listed_while_the_rest_of_its_entity_is, MainServerSourceCatalogTests.An_entity_whose_read_policy_the_caller_fails_is_not_listed_and_no_link_leads_to_it, MainServerSourceCatalogTests.With_the_opt_in_what_the_caller_may_not_read_is_listed_and_marked_and_nothing_names_the_policy, MainServerSourceCatalogTests.A_set_that_names_no_read_policy_is_held_to_the_hosts_fallback_policy -->
 
 **An assistant for a board's chat.** `IBoardAssistant` is the port a board's chat talks to: one turn of a conversation about the open board,
 answered with the tools the caller has to run or with words. `Iyu.UBoard` depends on no model library, so the model and the loop behind
@@ -2683,6 +2740,7 @@ answer-only turn — the assistant is offered only the tools declared `"edits": 
 the screen's own declaration, so it keeps an edit from being offered rather than preventing one; the save is what is refused (403).
 `Iyu.UBoard.IronHive` is an implementation over `IronHive.Agent` and IronProw: `services.AddIyuUBoardIronHive(o => { o.BaseUrl = …; o.ApiKey = …; o.Model = …; })`
 for any OpenAI-compatible model service — the address, key, model and reply limit are set there and nowhere else, and the host does not start without an address and a model.
+<!-- pinned-by: BoardAssistantTurnTests.A_caller_who_may_not_view_the_board_is_told_it_is_not_there_and_the_assistant_never_hears_of_it, BoardAssistantTurnTests.A_caller_who_may_view_but_not_edit_gets_an_answer_only_turn_and_the_assistant_is_offered_no_tool_that_edits, BoardAssistantTurnTests.A_caller_who_may_not_edit_still_cannot_change_the_board_by_running_an_edit_themselves -->
 
 **The screen.** `AddIyuUBoard(o => o.Boards().Screen())` makes `MapIyuUBoard` also serve a screen that manages boards, so the application writes no page:
 `{prefix}/ui` lists the boards the caller may open (and makes a new one when `IBoardAccess` lets them), and `{prefix}/ui/boards/{id}` is one board — the
@@ -2697,6 +2755,7 @@ framing). `Screen("/odata")` names where the host serves its OData if it is not 
 22.12 or later, and embedded; a build without Node.js still builds and runs, but has no screen — its routes answer 503 and the host logs it at start — and
 `dotnet pack` refuses to make the package without one. The notices of the packages the screen is made of are at `{prefix}/ui/third-party-notices.txt` and in
 the package as `THIRD-PARTY-NOTICES.txt`.
+<!-- pinned-by: ScreenRoutesTests.A_page_does_not_say_which_boards_exist_a_board_the_person_may_not_view_and_one_that_is_not_there_are_the_same_404, ScreenRoutesTests.The_policy_lets_a_page_load_only_from_its_own_host_runs_no_inline_script_and_is_framed_by_nobody, ScreenRoutesTests.A_request_from_another_site_or_from_no_one_is_refused_like_every_board_route -->
 
 ## Previewing a model change
 
