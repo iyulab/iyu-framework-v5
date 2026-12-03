@@ -31,6 +31,8 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-03
+
 **Packages affected:** `Iyu.Core`, `Iyu.MainServer`, `Iyu.FileServer`, `Iyu.VaultAI`.
 
 ### Added
