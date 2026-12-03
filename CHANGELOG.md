@@ -31,7 +31,7 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.Core`, `Iyu.MainServer`, `Iyu.FileServer`.
+**Packages affected:** `Iyu.Core`, `Iyu.MainServer`, `Iyu.FileServer`, `Iyu.VaultAI`.
 
 ### Added
 
@@ -57,6 +57,11 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ### Fixed
 
+- **`Iyu.VaultAI`: a host that adds both `AddVaultAIReports` and `AddVaultAIFolderChatbots` starts.** Each bound the `VaultAI`
+  section, and the configuration binder appends to a list, so every entry of `VaultAI:EmbedChannels` was there twice and
+  `MapVaultAIEmbed` refused to start ("lists the channel … twice"). The section is now bound once however many of the two are
+  added, in either order. And a host that adds only the folder chatbot engine can map the embed: the authorization services and
+  the token client it needs were registered by the report module alone.
 - **A service the host registers before `AddIyuMainServer` or `AddIyuFileGateway` is the one resolved.** Four defaults were added
   with `Add…`, so the framework's — registered last — won over a replacement the host had already made, with nothing to say so:
   `IAuthorizationSurfaceReport`, `IyuSearch` and the write-rule interceptor (`AddIyuMainServer`), and `FileAccessTokenService`

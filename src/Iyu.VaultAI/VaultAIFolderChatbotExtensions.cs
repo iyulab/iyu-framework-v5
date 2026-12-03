@@ -29,7 +29,8 @@ public static class VaultAIFolderChatbotExtensions
         var section = vaultAI.GetSection("Chatbots");
         if (!section.GetValue<bool>(nameof(VaultAIFolderChatbotOptions.Enabled))) return services;
 
-        services.Configure<VaultAISettings>(vaultAI);
+        VaultAIRegistration.AddSettings(services, vaultAI);
+        VaultAIRegistration.AddConnection(services);
         services.AddOptions<VaultAIFolderChatbotOptions>().Bind(section).ValidateOnStart();
         services.AddSingleton<IValidateOptions<VaultAIFolderChatbotOptions>, FolderChatbotOptionsValidator>();
 
