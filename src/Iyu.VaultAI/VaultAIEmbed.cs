@@ -61,11 +61,24 @@ public static class VaultAIEmbedExtensions
         return group;
     }
 
-    private static bool Enabled(VaultAISettings s) =>
-        !string.IsNullOrWhiteSpace(s.Url) && !string.IsNullOrWhiteSpace(s.Token) && !string.IsNullOrWhiteSpace(s.ChannelId);
+    private static bool Connected(VaultAISettings s) => !string.IsNullOrWhiteSpace(s.Url) && !string.IsNullOrWhiteSpace(s.Token);
+
+    /// <summary>
+    /// The channel the single-channel routes serve: <c>VaultAI:ChannelId</c> when the host names one; otherwise, with the folder chatbot
+    /// engine registered, the channel the engine made and keeps in its record - read on each request, so a channel the engine makes again is
+    /// the one used, and before the engine has one there is none. The engine's channel answers from every chatbot folder's documents, so it is
+    /// given only to a signed-in caller (as the chatbots' status is), also where the module is open to anonymous callers.
+    /// </summary>
+    private static string? ChannelFor(HttpContext http, VaultAISettings s, FolderChatbots.FolderChatbotSyncService? engine)
+    {
+        if (!Connected(s)) return null;
+        if (!string.IsNullOrWhiteSpace(s.ChannelId)) return s.ChannelId.Trim();
+        if (engine is null || http.User.Identity?.IsAuthenticated != true) return null;
+        return engine.ManifestSnapshot?.ChannelId?.ToString("D");
+    }
 
     private static bool ChannelsEnabled(VaultAISettings s) =>
-        !string.IsNullOrWhiteSpace(s.Url) && !string.IsNullOrWhiteSpace(s.Token) && s.EmbedChannels.Count > 0;
+        Connected(s) && s.EmbedChannels.Count > 0;
 
     // The allow list is what keeps a caller from naming any channel and getting a token for it with the server's key, so a
     // list the module cannot read as written fails at start rather than being tidied into something the host did not say.
@@ -115,28 +128,28 @@ public static class VaultAIEmbedExtensions
 
     /// <remarks>
     /// With the folder chatbot engine registered, a signed-in caller also gets <c>bots</c>: <c>[{name, state, indexed, total, inProgress,
-    /// failed, notIndexable, skipped}]</c>, one per chatbot (<c>state</c> is a code such as <c>ready</c> or <c>indexing</c>). An anonymous
-    /// caller never gets it - the widget still works, and the names of the documents' folders are not for everyone. Nothing is added for a host
-    /// that does not register the engine.
+    /// failed, notIndexable, skipped}]</c>, one per chatbot (<c>state</c> is a code such as <c>ready</c> or <c>indexing</c>) - also while the
+    /// widget is off because the engine has not made its channel yet. An anonymous caller never gets it - the widget still works, and the
+    /// names of the documents' folders are not for everyone. Nothing is added for a host that does not register the engine.
     /// </remarks>
     private static async Task<IResult> Config(
-        HttpContext http, IOptions<VaultAISettings> options, [Microsoft.AspNetCore.Mvc.FromServices] FolderChatbots.FolderChatbotStatusReader? bots, CancellationToken ct)
+        HttpContext http, IOptions<VaultAISettings> options,
+        [Microsoft.AspNetCore.Mvc.FromServices] FolderChatbots.FolderChatbotStatusReader? bots,
+        [Microsoft.AspNetCore.Mvc.FromServices] FolderChatbots.FolderChatbotSyncService? engine,
+        CancellationToken ct)
     {
         var s = options.Value;
-        if (!Enabled(s))
-            return Results.Ok(new { enabled = false, origin = "", channelId = "" });
-
-        var origin = string.IsNullOrWhiteSpace(s.EmbedOrigin) ? s.Url : s.EmbedOrigin;
-        var channel = s.ChannelId!.Trim();
-        if (bots is null || http.User.Identity?.IsAuthenticated != true)
-            return Results.Ok(new { enabled = true, origin = origin.Trim().TrimEnd('/'), channelId = channel });
+        var channel = ChannelFor(http, s, engine);
+        var origin = channel is null ? "" : (string.IsNullOrWhiteSpace(s.EmbedOrigin) ? s.Url : s.EmbedOrigin).Trim().TrimEnd('/');
+        if (bots is null || !Connected(s) || http.User.Identity?.IsAuthenticated != true)
+            return Results.Ok(new { enabled = channel is not null, origin, channelId = channel ?? "" });
 
         var statuses = await bots.GetAsync(ct);
         return Results.Ok(new
         {
-            enabled = true,
-            origin = origin.Trim().TrimEnd('/'),
-            channelId = channel,
+            enabled = channel is not null,
+            origin,
+            channelId = channel ?? "",
             bots = statuses.Select(b => new
             {
                 name = b.Name, state = b.State, indexed = b.Indexed, total = b.Total,
@@ -148,6 +161,7 @@ public static class VaultAIEmbedExtensions
     private static async Task<IResult> IssueToken(
         HttpContext http,
         IOptions<VaultAISettings> options,
+        [Microsoft.AspNetCore.Mvc.FromServices] FolderChatbots.FolderChatbotSyncService? engine,
         IHttpClientFactory httpFactory,
         ILoggerFactory loggers,
         CancellationToken ct)
@@ -157,11 +171,13 @@ public static class VaultAIEmbedExtensions
             return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "Cross-site request refused");
 
         var s = options.Value;
-        if (!Enabled(s))
+        if (ChannelFor(http, s, engine) is not { } channel)
             return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Chat embed is not configured",
-                detail: "VaultAI:ChannelId is not set.");
+                detail: engine is null
+                    ? "VaultAI:ChannelId is not set."
+                    : "VaultAI:ChannelId is not set, and the folder chatbot engine has no channel for this caller yet.");
 
-        return await RequestToken(http, s, s.ChannelId!.Trim(), httpFactory, loggers, ct);
+        return await RequestToken(http, s, channel, httpFactory, loggers, ct);
     }
 
     private static async Task<IResult> IssueChannelToken(

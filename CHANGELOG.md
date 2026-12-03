@@ -48,6 +48,17 @@ onward; earlier entries state the same consequence in prose where it applies.
   the longest-lived resource token. A test sends it to every guarded endpoint of a host and expects a refusal everywhere outside
   the resource's group.
 
+### Changed
+
+- 🔇 **`Iyu.VaultAI`: the embed serves the folder chatbot engine's channel when `VaultAI:ChannelId` is blank.** On a host that
+  registers the folder chatbot engine and maps `MapVaultAIEmbed`, `config` and `token` answered "not enabled" / `503` until someone
+  copied the engine's channel id out of its record into the settings - and the copy went stale when the engine made the channel
+  again. They now serve the channel the engine made (`{Prefix}all`), read from its record on each request; a `ChannelId` you name
+  still wins, and before the engine has a channel `config` answers `enabled: false` with the chatbots' status. **What you see on
+  upgrade:** such a host, with `ChannelId` blank, turns the widget on for signed-in callers. The engine's channel answers from
+  every chatbot folder's documents, so it is never served to an anonymous caller, also where `VaultAI:AllowAnonymous` is on; to
+  keep the widget off, do not map the embed.
+
 ### Removed
 
 - 🔴 **`RollupAttribute.Indexed`.** Its documentation said the generator had chosen an indexed view for the rollup; no

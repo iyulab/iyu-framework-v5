@@ -2011,9 +2011,13 @@ only the schedule is off, and the host logs that once at start.
 widget: `GET /api/vault-ai-embed/config` returns `{ enabled, origin, channelId }` (where to load the widget from, and which
 channel), and `POST /api/vault-ai-embed/token` asks the chat service for a short-lived token with the key the host holds —
 the key never reaches the browser, only the short-lived token and its expiry do. Loading the widget and handing it the token
-stays in your page. Nothing changes for a host that does not call it; it is also off until `VaultAI:ChannelId` names a
-channel (`config` then answers `enabled: false` and `token` answers `503`), and like the rest of the module it maps nothing
-when `VaultAI:Url` is blank.
+stays in your page. Nothing changes for a host that does not call it; it is also off until there is a channel to serve
+(`config` then answers `enabled: false` and `token` answers `503`), and like the rest of the module it maps nothing when
+`VaultAI:Url` is blank. The channel is `VaultAI:ChannelId` when you name one. A host that runs the folder chatbot engine can
+leave it blank: the routes then serve the channel the engine made (`{Prefix}all`, the one that answers from every chatbot's
+documents), read from the engine's record on each request — so nothing is copied out of the record, and a channel the engine
+makes again is picked up without a restart; until the engine has made it, `config` answers `enabled: false` with the
+chatbots' status. That channel is served to signed-in callers only, also where `VaultAI:AllowAnonymous` opens the routes.
 
 ```csharp
 app.UseAuthentication();
@@ -2025,7 +2029,7 @@ app.MapVaultAIEmbed();   // or app.MapVaultAIEmbed("/my/path")
 "VaultAI": {
   "Url": "https://vault-ai.internal",   // the server-side address
   "Token": "...",
-  "ChannelId": "...",                    // blank = the widget routes answer "not enabled"
+  "ChannelId": "...",                    // blank = the folder chatbot engine's channel if the engine runs, otherwise "not enabled"
   "EmbedOrigin": null,                   // what the browser loads from; null = Url. Set it when Url is not reachable from a browser
   "EmbedTokenTimeout": "00:00:10"        // default; a slower chat service is answered with 502
 }
