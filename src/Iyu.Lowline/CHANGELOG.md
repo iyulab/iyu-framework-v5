@@ -15,6 +15,18 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+### Changed
+
+- **The engine is `Lowline` 0.13.0** (from 0.12.2). Nothing in this package's surface changes. Before deploying, two facts
+  from the engine's release:
+  - **Going back to 0.12.2 needs the stored thresholds removed first.** Once 0.13.0 has stored a scope's threshold, 0.12.2
+    cannot read it and starting that scope throws `ArgumentException` (`tuning does not read`). Delete the stored thresholds
+    only — the records stay — before rolling back.
+  - For the same reason, nodes that share one database should not run 0.12.2 and 0.13.0 side by side: a 0.12.2 node can meet
+    the same exception.
+  - A threshold stored by an earlier engine is chosen again once; a judgement field that holds only spaces is not counted as
+    settled.
+
 ## [0.51.0] - 2026-12-07
 
 ### Added
