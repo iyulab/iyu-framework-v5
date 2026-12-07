@@ -9,7 +9,9 @@
 //   - The page never names the model or lifts its limits: a request carries the conversation, the rules text and the tools, nothing else.
 //   - Every step is announced pending -> running -> done | error, with the raw call that was made. The text shown for a step and
 //     the request that was sent are the same string, built once.
-//   - A board edit the check refuses is shown to the model once; refused again, nothing is saved and the person is told where.
+//   - A board edit the check refuses is shown to the model, which tries again; refused again for the same reason (or a third time),
+//     nothing is saved and the person is told where. An entry added under a section the board does not have yet (`/data/<name>`
+//     on a new board) gets its section; two adds of one path in one patch are refused for the overwrite before the check runs.
 //   - A save the host refuses because the board moved on is a structured conflict, never a bare string.
 //   - A read of something the person cannot read stops before any request. A read that would return rows without a page, or
 //     more than MAX_ROWS of them, is refused with advice; tables read one page of TABLE_PAGE rows.
@@ -27,7 +29,7 @@ import { endpointsFor } from './host-api.js';
 import { MAX_RENDER_FIXES, inspectRendering, renderedDetail, renderedForModel } from './render-check.js';
 import { fillVariables, variableDefaults, variablesMentioned } from './variables.js';
 import {
-  DATA_ROOT, MAX_ROWS, TABLE_PAGE, buildODataUrl, bulkProblem, catalogForModel, closest, parseODataUrl, permissionProblem,
+  DATA_ROOT, MAX_ROWS, TABLE_PAGE, buildODataUrl, bulkProblem, catalogForModel, closest, expressionProblem, parseODataUrl, permissionProblem,
 } from './odata.js';
 
 export { DATA_SOURCE_ID, buildSystemPrompt, workflowRules, changedParts, removedParts, partsTouched, newBoard, openBoardSession, BoardMovedOn };
@@ -125,6 +127,53 @@ function parseJson(text) {
   }
 }
 
+// The sections of a board that are maps of named entries and may be absent (U-Board's board type): a new board has none of them.
+const MAP_SECTIONS = new Set(['statuses', 'symbols', 'elements', 'variables', 'data', 'presets']);
+
+/**
+ * The patch as it is applied: an `add` of one entry (`/data/<name>`) to a section the board does not have yet becomes the add of
+ * that section holding the entry — an add makes only the last part of its path, and a section with this one entry is what the model
+ * means. Or, when two adds of one path would have the second replace what the first added, the refusal to give the model instead.
+ */
+export function preparePatch(patch, document) {
+  const present = new Set(Object.keys(document ?? {}));
+  const added = new Map();
+  const prepared = [];
+  for (const [index, operation] of patch.entries()) {
+    const path = typeof operation?.path === 'string' ? operation.path : '';
+    if (operation?.op === 'add' && !path.endsWith('/-')) {
+      if (added.has(path)) {
+        const top = /^\/[^/]+$/.test(path);
+        return {
+          refusal: {
+            code: 'INVALID_PATCH',
+            operation: index,
+            message: `operation ${index} adds ${path} again — an add on a path that holds a value replaces it, so what operation ${added.get(path)} added there is lost. ${top ? `Add each entry at its own path (${path}/<name>) instead.` : 'Add it once, with everything it holds.'}`,
+          },
+        };
+      }
+      added.set(path, index);
+    }
+    const [, section, entry] = /^\/([^/]+)\/([^/]+)$/.exec(path) ?? [];
+    if (operation?.op === 'add' && section && MAP_SECTIONS.has(section) && !present.has(section)) {
+      // The same operation, one level up: the operation numbers the board check answers with stay the model's.
+      const name = entry.replace(/~1/g, '/').replace(/~0/g, '~');
+      prepared.push({ op: 'add', path: `/${section}`, value: { [name]: operation.value } });
+      present.add(section);
+      continue;
+    }
+    const top = /^\/([^/]+)$/.exec(path)?.[1];
+    if (top && operation?.op === 'remove') present.delete(top);
+    else if (top || section) present.add(top ?? section);
+    prepared.push(operation);
+  }
+  return { patch: prepared };
+}
+
+/** What a refusal is about: the head of the check's message (what follows « — » is advice), without the names, paths and numbers
+ *  in it. A second refusal for the same reason ends the turn. */
+const reasonOf = issue => `${issue?.message ?? ''}`.split(' — ')[0].replace(/"[^"]*"/g, '""').replace(/\/[^\s"',;:]*/g, '/').replace(/\d+/g, '#');
+
 /** A «did you mean» from the board check's own words: `unknown kind "bogus" — one of a, b, c`. */
 function suggestionFor(issues, catalog) {
   const issue = issues[0];
@@ -162,6 +211,8 @@ export function boardReadProblem(document, catalog) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(query.entity)) return { read: name, message: `read "${name}" does not name an entity set.` };
     const bulk = bulkProblem(query);
     if (bulk) return { read: name, rule: bulk.rule, message: `read "${name}": ${bulk.message}` };
+    const expression = expressionProblem(query);
+    if (expression) return { read: name, rule: expression.rule, message: `read "${name}": ${expression.message}` };
     if (catalog) {
       const denied = permissionProblem(catalog, query);
       if (denied) return { read: name, permission: denied, message: `read "${name}": ${denied.message}` };
@@ -263,6 +314,12 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
         step.outcome = 'refused';
         return result({ refused: bulk.rule, message: bulk.message }, true);
       }
+      const expression = expressionProblem(query);
+      if (expression) {
+        step.detail = `refused before asking the server — ${expression.rule === 'function' ? `${expression.name} is not an OData function` : 'arithmetic is written in words in OData'}`;
+        step.outcome = 'refused';
+        return result({ refused: expression.rule, message: expression.message }, true);
+      }
       if (!catalog) return result({ error: 'the catalog is not loaded — call read_catalog first' }, true);
       const denied = permissionProblem(catalog, query);
       if (denied) {
@@ -334,7 +391,14 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
         return result({ error: 'the arguments are not valid', issues: parsed.error.issues.map(issue => ({ path: issue.path.join('.'), message: issue.message })) }, true);
       const mutating = MUTATING.has(name);
 
+      let refused;
       if (name === 'patch_board') {
+        const current = await session.document();
+        const prepared = preparePatch(parsed.data.patch, current);
+        refused = prepared.refusal;
+        if (!refused) parsed.data.patch = prepared.patch;
+      }
+      if (name === 'patch_board' && !refused) {
         const current = await session.document();
         let candidate;
         try {
@@ -364,11 +428,13 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
       }
 
       let answered;
-      try {
-        answered = await tool.run(parsed.data);
-      } finally {
-        if (name === 'patch_board') emit({ type: 'tiles-loading', ids: [] });
-      }
+      if (refused) answered = { isError: true, content: [{ type: 'text', text: JSON.stringify(refused) }] };
+      else
+        try {
+          answered = await tool.run(parsed.data);
+        } finally {
+          if (name === 'patch_board') emit({ type: 'tiles-loading', ids: [] });
+        }
       const text = answered.content.find(part => part.type === 'text')?.text ?? '';
       const body = parseJson(text).value;
 
@@ -406,7 +472,10 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
           step.outcome = 'rejected';
           const issues = body.issues ?? [{ path: `operation ${body.operation}`, message: body.message }];
           step.detail = `the board check rejected the edit — ${issues[0].path}: ${short(issues[0].message)}`;
-          if (turn.rejections >= 2) {
+          const reason = reasonOf(issues[0]);
+          const again = reason === turn.lastReason;
+          turn.lastReason = reason;
+          if (turn.rejections >= 3 || (turn.rejections >= 2 && again)) {
             turn.failure = {
               kind: 'rejected',
               issues: issues.slice(0, 5),
@@ -645,7 +714,7 @@ function kindFor(name) {
 function labelFor(name, args, rejections) {
   if (name === 'read_catalog') return 'Read the catalog';
   if (name === 'query_data') return `Queried ${typeof args?.entity === 'string' ? args.entity : 'the data'}`;
-  if (MUTATING.has(name)) return rejections > 0 ? 'Retried once' : 'Edited the board';
+  if (MUTATING.has(name)) return rejections > 1 ? 'Retried twice' : rejections > 0 ? 'Retried once' : 'Edited the board';
   if (name === 'get_board') return 'Read the board';
   if (name === 'describe') return 'Looked up the board rules';
   if (name === 'validate') return 'Checked the board';

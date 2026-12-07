@@ -132,6 +132,7 @@ const WORDS = new Set(
 function stripLiterals(text) {
   return text
     .replace(/'(?:[^']|'')*'/g, "''")
+    .replace(/\bEdm\.[A-Za-z0-9_]+/g, '0') // a type name, as cast(…, Edm.String) writes it
     .replace(/\{\{[^}]*\}\}/g, '')
     .replace(/[A-Za-z_][A-Za-z0-9_.]*''/g, "''") // an enum literal written with its type: Ns.Status'Paid'
     .replace(/\b\d{4}-\d{2}-\d{2}(?:T[0-9:.]+(?:Z|[+-]\d{2}:\d{2})?)?/g, '0')
@@ -140,6 +141,10 @@ function stripLiterals(text) {
     .replace(/\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?[A-Za-z]?\b/g, '0');
 }
 
+// A name followed by a bracket is called, not read: a function (`year(`), a transformation (`groupby(`), an operator before a
+// bracketed operand (`not (`, `in (`), or the lambda at the end of a path (`Lines/any(`).
+const calledAt = (text, match) => /^\s*\(/.test(text.slice(match.index + match[0].length));
+
 /** The field paths an expression names (`Region/Name`, `Total`), leaving out literals, keywords and functions, the names the
  *  expression gives its own results (`as Revenue`) and the variables of a lambda. */
 export function fieldPaths(expression) {
@@ -147,12 +152,49 @@ export function fieldPaths(expression) {
   const given = new Set([...text.matchAll(/\bas\s+([A-Za-z_][A-Za-z0-9_]*)/g)].map(match => match[1]));
   const lambda = new Set([...text.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)\s*:/g)].map(match => match[1]));
   const found = [];
-  for (const [path] of text.matchAll(/[A-Za-z_][A-Za-z0-9_]*(?:\/[A-Za-z_][A-Za-z0-9_]*)*/g)) {
+  for (const match of text.matchAll(/[A-Za-z_][A-Za-z0-9_]*(?:\/[A-Za-z_][A-Za-z0-9_]*)*/g)) {
+    let path = match[0];
+    if (calledAt(text, match)) {
+      const slash = path.lastIndexOf('/');
+      if (slash < 0) continue; // a function or an operator: expressionProblem judges the name
+      path = path.slice(0, slash); // the collection a lambda walks
+    }
     const first = path.split('/')[0];
     if (WORDS.has(first) || given.has(first) || lambda.has(first)) continue;
     if (!found.includes(path)) found.push(path);
   }
   return found;
+}
+
+// What the server's expressions take, as the model is told when it reaches for something else. (On the host's OData `toString(`
+// and `format(` are unknown functions, and `*` and `+` are not operators: arithmetic is written in words.)
+const FUNCTIONS_TOLD =
+  'year, month, day, hour, minute, second, date, time, now, concat, substring, tolower, toupper, trim, length, indexof, contains, startswith, endswith, round, floor, ceiling and cast (cast(year(Date),Edm.String))';
+
+/** Undefined when the expressions of a read call only what OData has; otherwise what to tell the model. Not a permission stop:
+ *  the model wrote something the server does not have, and can write it again. */
+export function expressionProblem(query) {
+  for (const expression of [query.apply, query.filter, query.orderby]) {
+    if (typeof expression !== 'string') continue;
+    const text = stripLiterals(expression);
+    const date = /\byear\(\s*([A-Za-z_][A-Za-z0-9_/]*)\s*\)/.exec(text)?.[1] ?? 'Date';
+    const monthKey = `compute(year(${date}) mul 100 add month(${date}) as YM) gives one number per month (202611) to group and order by`;
+    for (const match of text.matchAll(/(?<![A-Za-z0-9_/.])[A-Za-z_][A-Za-z0-9_]*/g)) {
+      if (!calledAt(text, match) || WORDS.has(match[0])) continue;
+      return {
+        rule: 'function',
+        name: match[0],
+        message: `${match[0]} is not a function this server has. Expressions use the OData functions ${FUNCTIONS_TOLD}, and write arithmetic in words: add, sub, mul, div, mod. ${monthKey}.`,
+      };
+    }
+    const symbol = /[*+]/.exec(text)?.[0];
+    if (symbol)
+      return {
+        rule: 'operator',
+        message: `"${symbol}" is not an OData operator: arithmetic is written in words — add, sub, mul, div, mod — as in year(${date}) mul 100 add month(${date}). ${monthKey}.`,
+      };
+  }
+  return undefined;
 }
 
 // An entity the host lists as not readable is not one the person can use (the host lists it only when asked to show what is locked).

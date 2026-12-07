@@ -6,6 +6,27 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A name followed by a bracket in a read's expression is no longer checked as a field. An unknown function (`toString(`, `format(`)
+  used to stop the turn as "not a field you can read", with fields offered whose names happened to share letters with the function;
+  it is now refused before the read is sent as a function the server does not have, with the OData functions listed, and the
+  assistant tries again. Arithmetic written with `*` or `+` is refused the same way, with the OData words (`add`, `sub`, `mul`,
+  `div`, `mod`). A type name in `cast(…, Edm.String)` and the collection before a lambda (`Lines/any(…)`) are no longer read as
+  fields either.
+- On a board that has no `data` section yet (every new board), adding one entry (`/data/<name>`) is applied as adding the section
+  with that entry, instead of being refused because there is nothing at `/data`. The same holds for the other optional sections of
+  a board (`variables`, `presets`, `statuses`, `symbols`, `elements`).
+- Two adds of the same path in one edit, where the second would replace what the first added, are refused for that reason before
+  the board check runs. The board check used to report only the consequence (a layout naming a part that was overwritten).
+
+### Changed
+
+- A refused board edit gets one more try when the second refusal is for a different reason than the first; a second refusal for
+  the same reason, or a third refusal, still ends the turn with nothing saved.
+- The assistant is told how to put one value per month on an axis — `compute(year(Date) mul 100 add month(Date) as YM)` — and
+  that OData writes arithmetic in words and has no `toString` or `format`.
+
 ## [0.1.2] - 2026-11-28
 
 ### Changed

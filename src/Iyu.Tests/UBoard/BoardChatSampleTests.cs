@@ -159,6 +159,26 @@ public sealed class BoardChatSampleTests(BoardChatSampleHost host) : IClassFixtu
     }
 
     [Fact]
+    public async Task One_number_per_month_is_computed_with_the_words_the_assistant_is_told_and_the_symbols_are_refused()
+    {
+        // The board assistant tells the model to key months as year mul 100 add month, and that + and * are not operators here.
+        var byKey = await Json("/$data/Orders?$apply=compute(year(OrderDate) mul 100 add month(OrderDate) as YM)/groupby((YM),aggregate($count as N))&$orderby=YM");
+        var byPair = await Json("/$data/Orders?$apply=compute(year(OrderDate) as Y, month(OrderDate) as M)/groupby((Y,M),aggregate($count as N))");
+
+        var keys = byKey["value"]!.AsArray().Select(row => (int)row!["YM"]!).ToList();
+        Assert.Equal(12, keys.Count);
+        Assert.Equal(keys.Order().ToList(), keys);
+        Assert.All(keys, key => Assert.InRange(key % 100, 1, 12));
+        Assert.Equal(byPair["value"]!.AsArray().Sum(row => (int)row!["N"]!), byKey["value"]!.AsArray().Sum(row => (int)row!["N"]!));
+
+        foreach (var refused in new[] { "compute(year(OrderDate)*100 as YM)/groupby((YM),aggregate($count as N))", "compute(toString(year(OrderDate)) as YM)/groupby((YM),aggregate($count as N))" })
+        {
+            using var response = await host.Client.GetAsync("/$data/Orders?$apply=" + Uri.EscapeDataString(refused));
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        }
+    }
+
+    [Fact]
     public async Task The_analyst_may_not_read_the_margin_any_way_and_the_finance_user_may()
     {
         foreach (var url in new[]
