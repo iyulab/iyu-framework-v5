@@ -50,6 +50,8 @@ public class NotifUnreachedRow : INotificationUnreachedRow
 
     public string? Detail { get; set; }
 
+    public string? Payload { get; set; }
+
     public DateTimeOffset OccurredAt { get; set; }
 }
 
@@ -205,7 +207,7 @@ public abstract class EFNotificationStoresContract : IDisposable
         using var provider = Start();
         await Seed(provider, db => db.Targets.Add(new NotifTargetRow { EventKey = "work-order.delayed", TargetKind = "department", TargetValue = "welding" }));
 
-        var result = await InScope(provider, sp => sp.GetRequiredService<IyuNotificationService>().RaiseAsync("work-order.delayed"));
+        var result = await InScope(provider, sp => sp.GetRequiredService<IyuNotificationService>().RaiseAsync("work-order.delayed", "{\"workOrder\":\"WO-7\"}"));
         var listed = await InScope(provider, sp => sp.GetRequiredService<IyuNotificationService>().UnreachedAsync());
 
         Assert.False(result.Reached);
@@ -214,6 +216,10 @@ public abstract class EFNotificationStoresContract : IDisposable
         Assert.Equal("department", row.Detail);
         Assert.Equal(_time.GetUtcNow(), row.OccurredAt);
         Assert.Equal(row.EventKey, Assert.Single(listed).EventKey);
+        // Which occurrence reached nobody, not only which event: the payload is kept as the raise gave it.
+        Assert.Equal("{\"workOrder\":\"WO-7\"}", row.Payload);
+        Assert.Equal(row.Payload, listed[0].Payload);
+        Assert.Equal(row.Payload, Assert.Single(result.Unreached).Payload);
         Assert.Empty(await Read(provider, db => db.Inbox));
     }
 

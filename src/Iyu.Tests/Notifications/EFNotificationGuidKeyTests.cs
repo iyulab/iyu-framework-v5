@@ -54,6 +54,8 @@ public class NotifGuidUnreachedRow : INotificationUnreachedRow
 
     public string? Detail { get; set; }
 
+    public string? Payload { get; set; }
+
     public DateTimeOffset OccurredAt { get; set; }
 }
 

@@ -146,6 +146,7 @@ public sealed class EFNotificationUnreachedLog<TContext, TRow>(TContext context)
             EventKey = entry.EventKey,
             Reason = entry.Reason,
             Detail = entry.Detail,
+            Payload = entry.Payload,
             OccurredAt = entry.OccurredAt,
         }));
         await context.SaveChangesAsync(cancellationToken);
@@ -156,7 +157,7 @@ public sealed class EFNotificationUnreachedLog<TContext, TRow>(TContext context)
     {
         var rows = await context.Set<TRow>().AsNoTracking().OrderByDescending(r => r.OccurredAt)
             .Take(Math.Max(take, 0)).ToListAsync(cancellationToken);
-        return rows.Select(r => new UnreachedNotification(r.EventKey, r.Reason, r.Detail, r.OccurredAt)).ToList();
+        return rows.Select(r => new UnreachedNotification(r.EventKey, r.Reason, r.Detail, r.OccurredAt) { Payload = r.Payload }).ToList();
     }
 }
 

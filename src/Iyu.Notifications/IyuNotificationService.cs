@@ -72,7 +72,7 @@ public sealed class IyuNotificationService(
 
         var wanted = await targets.TargetsAsync(declared.Key, cancellationToken);
         if (wanted.Count == 0)
-            unreached.Add(new UnreachedNotification(declared.Key, NotificationUnreachedReason.NoTargets, null, now));
+            unreached.Add(new UnreachedNotification(declared.Key, NotificationUnreachedReason.NoTargets, null, now) { Payload = payload });
 
         foreach (var target in wanted)
         {
@@ -81,7 +81,7 @@ public sealed class IyuNotificationService(
             if (resolver is null)
             {
                 // The kind is the application's own vocabulary, so it can be named; the target's value is not repeated.
-                unreached.Add(new UnreachedNotification(declared.Key, NotificationUnreachedReason.UnknownTargetKind, target.Kind, now));
+                unreached.Add(new UnreachedNotification(declared.Key, NotificationUnreachedReason.UnknownTargetKind, target.Kind, now) { Payload = payload });
                 continue;
             }
 
@@ -90,7 +90,7 @@ public sealed class IyuNotificationService(
         }
 
         if (recipients.Count == 0 && wanted.Count > 0 && unreached.Count == 0)
-            unreached.Add(new UnreachedNotification(declared.Key, NotificationUnreachedReason.NoActiveRecipient, null, now));
+            unreached.Add(new UnreachedNotification(declared.Key, NotificationUnreachedReason.NoActiveRecipient, null, now) { Payload = payload });
 
         var items = recipients
             .Select(user => new NotificationItem(

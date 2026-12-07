@@ -13,6 +13,11 @@ minimum version of this package, which its own release notes state.
 
 ## [Unreleased]
 
+### Added
+
+- **The record of an event that reached nobody keeps the payload.** `UnreachedNotification.Payload` is what the raise attached,
+  unchanged, so the record says which occurrence reached nobody and not only which event. It is never logged.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

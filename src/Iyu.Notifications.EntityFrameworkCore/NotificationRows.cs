@@ -61,6 +61,9 @@ public interface INotificationUnreachedRow
     /// <summary>For an unknown target kind, the kind nobody handles; otherwise null.</summary>
     string? Detail { get; set; }
 
+    /// <summary>What the raise attached, stored and returned unchanged; null when it attached nothing.</summary>
+    string? Payload { get; set; }
+
     /// <summary>When the event was raised.</summary>
     DateTimeOffset OccurredAt { get; set; }
 }

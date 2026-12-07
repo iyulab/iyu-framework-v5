@@ -2674,7 +2674,9 @@ their migrations are yours, and the packages state only the columns they need. E
 transaction you began on the same context an item is committed or rolled back with the change that raised it.
 
 - **Nothing is dropped silently.** An event with no targets, a target kind nobody resolves, or targets that resolve to no active
-  user is recorded in the unreached table (the kind is named; the target's value is not) and returned to the caller.
+  user is recorded in the unreached table (the kind is named; the target's value is not) and returned to the caller, with the
+  payload the raise attached — so the record says which occurrence reached nobody, not only which event. The payload goes to that
+  table and never to a log; the table has no clean-up.
 - **The host does not start** if an event is declared twice or with a blank or too long key or name, if a port is not registered,
   or if the target table (or the switch table) names an event nothing declares. Keys are compared exactly, including case.
   A declaration is only a name: it registers no service. A module that is switched off in this installation still declares its

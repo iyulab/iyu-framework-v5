@@ -31,7 +31,7 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.Notifications.EntityFrameworkCore`.
+**Packages affected:** `Iyu.Notifications.EntityFrameworkCore` (needs the next `Iyu.Notifications`).
 
 ### Fixed
 
@@ -41,6 +41,12 @@ onward; earlier entries state the same consequence in prose where it applies.
   compare a `Guid` column with a string. The stores now compare those two members in the type the context maps them as
   (`string`, `Guid`, `int` or `long`), so another spelling of the same `Guid` finds the row too, and the host does not start when
   any other member the stores filter or order by is mapped as a type the contract does not give it.
+
+### Changed — breaking
+
+- **`INotificationUnreachedRow.Payload`.** The record of an event that reached nobody keeps what the raise attached
+  (`UnreachedNotification.Payload`), so it says which occurrence reached nobody. Add the column (nullable text); the host does not
+  start until the row maps it.
 
 ## [0.53.0] - 2026-12-07
 

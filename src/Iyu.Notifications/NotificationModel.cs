@@ -100,7 +100,15 @@ public enum NotificationUnreachedReason
 /// <param name="Reason">Why.</param>
 /// <param name="Detail">For <see cref="NotificationUnreachedReason.UnknownTargetKind"/>, the kind nobody handles; otherwise null. Never a payload value.</param>
 /// <param name="OccurredAt">When the event was raised.</param>
-public sealed record UnreachedNotification(string EventKey, NotificationUnreachedReason Reason, string? Detail, DateTimeOffset OccurredAt);
+public sealed record UnreachedNotification(string EventKey, NotificationUnreachedReason Reason, string? Detail, DateTimeOffset OccurredAt)
+{
+    /// <summary>
+    /// What the raise attached, unchanged, so the record says which occurrence reached nobody (a work order, a measurement) and
+    /// not only which event; null when the raise attached nothing. Opaque to this package, kept where the application keeps the
+    /// record, and never written to a log.
+    /// </summary>
+    public string? Payload { get; init; }
+}
 
 /// <summary>What raising an event did.</summary>
 /// <param name="EventKey">The event that was raised.</param>
