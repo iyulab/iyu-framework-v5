@@ -90,13 +90,15 @@ internal sealed class EFNotificationModelCheck : IHostedService
         var model = ((DbContext)scope.ServiceProvider.GetRequiredService(context)).Model;
         var problems = new List<string>();
 
-        var tables = new List<(Type Entity, string Role, string? Key)>
+        var tables = new List<(Type Entity, Type Contract, string Role, string? Key)>
         {
-            (inbox, "the inbox", "Id"), (unreached, "the unreached-event record", "Id"), (target, "the target table", null),
+            (inbox, typeof(INotificationInboxRow), "the inbox", "Id"),
+            (unreached, typeof(INotificationUnreachedRow), "the unreached-event record", "Id"),
+            (target, typeof(INotificationTargetRow), "the target table", null),
         };
-        if (switches is not null) tables.Add((switches, "the event switches", "EventKey"));
+        if (switches is not null) tables.Add((switches, typeof(INotificationEventSwitchRow), "the event switches", "EventKey"));
 
-        foreach (var (entity, role, keyName) in tables)
+        foreach (var (entity, contract, role, keyName) in tables)
         {
             var mapped = model.FindEntityType(entity);
             if (mapped is null)
@@ -111,11 +113,35 @@ internal sealed class EFNotificationModelCheck : IHostedService
                 if (key is null || key.Properties.Count != 1 || key.Properties[0].Name != keyName)
                     problems.Add($"give {entity.Name} ({role}) a single-column key on {keyName}");
             }
+
+            // The stores filter and order by the contract's member names, which the database answers through the mapped property
+            // of the same name. A member implemented over a property of another type (or over none) would be compared as something
+            // the column is not, and answer with nothing rather than an error — so it stops the start instead.
+            foreach (var member in contract.GetProperties())
+            {
+                var property = mapped.FindProperty(member.Name);
+                if (property is null)
+                    problems.Add($"map {entity.Name}.{member.Name} ({role})");
+                else if (property.ClrType != member.PropertyType
+                         && !(KeyMembers.Contains(member.Name) && RowKeys.Supported.Contains(property.ClrType)))
+                    problems.Add($"map {entity.Name}.{member.Name} ({role}) as {Describe(member.PropertyType, member.Name)}, not {property.ClrType.Name}");
+            }
         }
 
         if (problems.Count == 0) return;
         throw new InvalidOperationException("AddIyuNotifications needs the host to " + string.Join("; and to ", problems) + ".");
     }
+
+    // The members a row may keep in its own key type and implement as a string over it.
+    private static readonly IReadOnlySet<string> KeyMembers = new HashSet<string>(StringComparer.Ordinal)
+    {
+        nameof(INotificationInboxRow.Id), nameof(INotificationInboxRow.RecipientId),
+    };
+
+    private static string Describe(Type type, string member) =>
+        KeyMembers.Contains(member)
+            ? string.Join(", ", RowKeys.Supported.Select(t => t.Name))
+            : Nullable.GetUnderlyingType(type) is { } inner ? inner.Name + "?" : type.Name;
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 

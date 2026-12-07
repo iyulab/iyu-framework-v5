@@ -31,6 +31,17 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.Notifications.EntityFrameworkCore`.
+
+### Fixed
+
+- **`Iyu.Notifications.EntityFrameworkCore`: an inbox row with `Guid` keys is found.** A row that keeps `Guid` keys and
+  implements the contract's string `Id` and `RecipientId` over them — as the README advised — was listed as empty, could not be
+  marked read or handled, and raised no error: the stores compared through the string members, so the database was asked to
+  compare a `Guid` column with a string. The stores now compare those two members in the type the context maps them as
+  (`string`, `Guid`, `int` or `long`), so another spelling of the same `Guid` finds the row too, and the host does not start when
+  any other member the stores filter or order by is mapped as a type the contract does not give it.
+
 ## [0.53.0] - 2026-12-07
 
 **Packages affected:** `Iyu.Server.OData`, `Iyu.MainServer`, `Iyu.Notifications.EntityFrameworkCore` (needs `Iyu.Notifications` 0.2.0).

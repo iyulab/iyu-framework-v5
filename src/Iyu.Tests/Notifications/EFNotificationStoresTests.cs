@@ -134,9 +134,10 @@ public abstract class EFNotificationStoresContract : IDisposable
 
     public void Dispose() => DropDatabase();
 
-    private ServiceProvider Start(bool switches = false)
+    private ServiceProvider Start(bool switches = false, Action<IServiceCollection>? more = null)
     {
         var services = new ServiceCollection();
+        more?.Invoke(services);
         services.AddLogging();
         services.AddSingleton<TimeProvider>(_time);
         services.AddDbContext<NotifTestDb>(UseDatabase);
@@ -338,6 +339,23 @@ public abstract class EFNotificationStoresContract : IDisposable
         });
 
         await StartHostedServices(provider);
+    }
+
+    [Fact]
+    public async Task A_module_that_is_switched_off_declares_its_events_on_its_own_and_the_rows_set_up_for_it_keep_the_host_starting()
+    {
+        // The module adds none of its services in this installation, only its declaration — before or after AddIyuNotifications.
+        using var provider = Start(more: services =>
+            services.Configure<IyuNotificationsOptions>(o => o.Event("maintenance.due", NotificationKind.ActionRequest)));
+        await Seed(provider, db =>
+        {
+            db.Targets.Add(new NotifTargetRow { EventKey = "maintenance.due", TargetKind = "role", TargetValue = "maintenance" });
+            db.Targets.Add(new NotifTargetRow { EventKey = "quality.hold", TargetKind = "role", TargetValue = "quality" });
+        });
+
+        await StartHostedServices(provider);
+        var declared = provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<IyuNotificationsOptions>>().Value.Events.Select(e => e.Key);
+        Assert.Equal(["maintenance.due", "work-order.delayed", "quality.hold"], declared.ToArray());
     }
 
     [Fact]

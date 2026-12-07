@@ -2677,6 +2677,9 @@ transaction you began on the same context an item is committed or rolled back wi
   user is recorded in the unreached table (the kind is named; the target's value is not) and returned to the caller.
 - **The host does not start** if an event is declared twice or with a blank or too long key or name, if a port is not registered,
   or if the target table (or the switch table) names an event nothing declares. Keys are compared exactly, including case.
+  A declaration is only a name: it registers no service. A module that is switched off in this installation still declares its
+  events — with its own `services.Configure<IyuNotificationsOptions>(o => o.Event(...))` beside the services it does not add — so
+  the rows an administrator set up for it stay and the host starts; nothing raises them while the module is off.
 - **Payloads are opaque.** What you attach is stored and returned unchanged; the package never reads it.
 - **Withdrawing what no longer holds.** Raise with a `correlation` — what names the occurrence, a record's id say — and when it
   stops being true (a measurement back inside its limits, a hold lifted) call `WithdrawAsync(eventKey, correlation)`. Its items
@@ -2694,7 +2697,15 @@ transaction you began on the same context an item is committed or rolled back wi
   stands, whatever the cut-off.
 - **`Guid` keys.** The row contracts are in strings. An entity with a `Guid` key implements the members that differ explicitly —
   `string INotificationInboxRow.Id { get => Id.ToString("N"); set => Id = Guid.Parse(value); }` — and keeps its own typed
-  property; the ids this package makes are `Guid`s in that form.
+  property; the ids this package makes are `Guid`s in that form. The stores compare `Id` and `RecipientId` in the type the
+  context maps them as (`string`, `Guid`, `int` or `long`), so a user id in another spelling of the same `Guid` finds its items.
+  Every other member must be mapped as the type the contract gives it; a context that maps one some other way does not start
+  (the check names the row, the member and the type), where it would otherwise compare a column with what it is not and find
+  nothing.
+  <!-- pinned-by: EFNotificationGuidKeyTests.Rows_with_guid_keys_are_listed_read_handled_and_withdrawn, EFNotificationGuidKeyTests.A_row_that_maps_a_member_the_stores_filter_by_as_another_type_does_not_start -->
+- **Saving.** The Entity Framework stores call `SaveChangesAsync` on your context, so outside a transaction they also save
+  whatever else you had added to it. To raise or withdraw inside a unit of work that saves once at its end, begin a transaction on
+  the same context first: the notification rows and your changes then commit or roll back together.
 - **Delivery by mail or push** is an extension point (`INotificationDelivery`) this package only calls after the inbox write; a
   delivery that fails is logged and never undoes the item.
 - **SQLite** cannot order or compare a `DateTimeOffset` column in SQL, which the inbox listing and the clean-up do: map those

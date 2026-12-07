@@ -8,7 +8,10 @@ namespace Iyu.Notifications.EntityFrameworkCore;
 /// <remarks>
 /// The contract is in strings. An application whose generated entities have <c>Guid</c> keys implements the members that differ
 /// explicitly — <c>string INotificationInboxRow.Id { get => Id.ToString("N"); set => Id = Guid.Parse(value); }</c> — and keeps
-/// its own typed properties; the ids this package makes are <c>Guid</c>s in that form.
+/// its own typed properties; the ids this package makes are <c>Guid</c>s in that form. The stores compare <see cref="Id"/> and
+/// <see cref="RecipientId"/> in the type the mapped property has (<c>string</c>, <c>Guid</c>, <c>int</c> or <c>long</c>), so a
+/// value given in another spelling of the same <c>Guid</c> finds the row; every other member is mapped as the type it has here.
+/// The host does not start when the context maps a member some other way.
 /// </remarks>
 public interface INotificationInboxRow
 {

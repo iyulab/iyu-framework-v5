@@ -41,7 +41,7 @@ public sealed class EFNotificationInbox<TContext, TRow>(TContext context) : INot
         ArgumentException.ThrowIfNullOrWhiteSpace(recipientId);
         ArgumentNullException.ThrowIfNull(filter);
 
-        var query = context.Set<TRow>().AsNoTracking().Where(r => r.RecipientId == recipientId);
+        var query = context.Set<TRow>().AsNoTracking().WhereKey(context, nameof(INotificationInboxRow.RecipientId), recipientId);
         if (filter.UnreadOnly) query = query.Where(r => r.ReadAt == null);
         if (filter.OpenActionRequestsOnly) query = query.Where(r => r.Kind == NotificationKind.ActionRequest && r.HandledAt == null && r.WithdrawnAt == null);
 
@@ -52,15 +52,14 @@ public sealed class EFNotificationInbox<TContext, TRow>(TContext context) : INot
     /// <inheritdoc />
     public async Task<NotificationItem?> FindAsync(string itemId, string recipientId, CancellationToken cancellationToken = default)
     {
-        var row = await context.Set<TRow>().AsNoTracking()
-            .FirstOrDefaultAsync(r => r.Id == itemId && r.RecipientId == recipientId, cancellationToken);
+        var row = await Mine(context.Set<TRow>().AsNoTracking(), itemId, recipientId).FirstOrDefaultAsync(cancellationToken);
         return row is null ? null : ToItem(row);
     }
 
     /// <inheritdoc />
     public async Task<bool> MarkReadAsync(string itemId, string recipientId, DateTimeOffset at, CancellationToken cancellationToken = default)
     {
-        var row = await context.Set<TRow>().FirstOrDefaultAsync(r => r.Id == itemId && r.RecipientId == recipientId, cancellationToken);
+        var row = await Mine(context.Set<TRow>(), itemId, recipientId).FirstOrDefaultAsync(cancellationToken);
         if (row is null) return false;
         if (row.ReadAt is null)
         {
@@ -74,7 +73,7 @@ public sealed class EFNotificationInbox<TContext, TRow>(TContext context) : INot
     /// <inheritdoc />
     public async Task<bool> MarkHandledAsync(string itemId, string recipientId, DateTimeOffset at, CancellationToken cancellationToken = default)
     {
-        var row = await context.Set<TRow>().FirstOrDefaultAsync(r => r.Id == itemId && r.RecipientId == recipientId, cancellationToken);
+        var row = await Mine(context.Set<TRow>(), itemId, recipientId).FirstOrDefaultAsync(cancellationToken);
         if (row is null) return false;
         if (row.HandledAt is null || row.ReadAt is null)
         {
@@ -116,6 +115,12 @@ public sealed class EFNotificationInbox<TContext, TRow>(TContext context) : INot
                         || (r.Kind == NotificationKind.ActionRequest && r.HandledAt != null && r.HandledAt < cutoff)
                         || (r.Kind == NotificationKind.ActionRequest && r.HandledAt == null && r.WithdrawnAt != null && r.WithdrawnAt < cutoff))
             .ExecuteDeleteAsync(cancellationToken);
+
+    // The item and the user are compared as the mapped properties hold them: an application whose rows keep Guid keys implements the
+    // string members over them, and a comparison through those members would send a string to a Guid column.
+    private IQueryable<TRow> Mine(IQueryable<TRow> rows, string itemId, string recipientId) =>
+        rows.WhereKey(context, nameof(INotificationInboxRow.Id), itemId)
+            .WhereKey(context, nameof(INotificationInboxRow.RecipientId), recipientId);
 
     private static NotificationItem ToItem(TRow row) =>
         new(row.Id, row.RecipientId, row.EventKey, row.Kind, row.Payload, row.CreatedAt, row.ReadAt, row.HandledAt,
