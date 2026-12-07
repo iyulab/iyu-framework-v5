@@ -234,7 +234,7 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.Lowline` | `AddIyuLowline` — runs the [Lowline](https://github.com/iyulab/lowline) engine in the host over two ports the host registers for keeping its records; assumes no storage technology (Alpine images: the engine carries a musl build, and this package's tests pass on an x64 Alpine image) |
 | `Iyu.Lowline.EntityFrameworkCore` | `AddIyuLowline<TContext, TRecord, TTuning>` — the two ports over the application's own Entity Framework tables. Reference it only if the records live in your `DbContext` |
 | `Iyu.Notifications` | `AddIyuNotifications` — host-neutral notification routing: events declared in code, recipients resolved from users and roles (and from kinds the application resolves itself), an inbox with read and handled state, and a record of events nobody could be reached for; assumes no storage technology (see «Telling people what happened») |
-| `Iyu.Notifications.EntityFrameworkCore` | `AddIyuNotifications<TContext, TInbox, TUnreached, TTarget>` — the inbox, the unreached record and the administrators' target table over the application's own Entity Framework tables. Reference it only if they live in your `DbContext` |
+| `Iyu.Notifications.EntityFrameworkCore` | `AddIyuNotifications<TContext, TInbox, TUnreached, TTarget>` — the inbox, the unreached record and the administrators' target table over the application's own Entity Framework tables (and, with a fifth type, their per-event switches). Reference it only if they live in your `DbContext` |
 | `Iyu.UBoard` | `AddIyuUBoard(o => o.Boards().Screen())` — host-neutral board storage and the screen that manages boards: boards as opaque JSON documents, an append-only revision history, saves that name the revision they worked from, a publication pointer with a history to fall back through, access rules the application owns, a port for an assistant's chat, and a list-and-editor screen the package carries; assumes no storage technology (see «Keeping boards and their history») |
 | `Iyu.UBoard.EntityFrameworkCore` | `AddIyuUBoard<TContext, TBoard, TRevision, TPublication>` — the boards, their revisions and their publication history over the application's own `DbContext` tables |
 | `Iyu.UBoard.IronHive` | `AddIyuUBoardIronHive` — fills the board assistant's port with `IronHive.Agent` and IronProw: a board's chat answered by any OpenAI-compatible model service the host names |
@@ -2666,10 +2666,25 @@ transaction you began on the same context an item is committed or rolled back wi
 - **Nothing is dropped silently.** An event with no targets, a target kind nobody resolves, or targets that resolve to no active
   user is recorded in the unreached table (the kind is named; the target's value is not) and returned to the caller.
 - **The host does not start** if an event is declared twice or with a blank or too long key or name, if a port is not registered,
-  or if the target table names an event nothing declares. Keys are compared exactly, including case.
+  or if the target table (or the switch table) names an event nothing declares. Keys are compared exactly, including case.
 - **Payloads are opaque.** What you attach is stored and returned unchanged; the package never reads it.
+- **Withdrawing what no longer holds.** Raise with a `correlation` — what names the occurrence, a record's id say — and when it
+  stops being true (a measurement back inside its limits, a hold lifted) call `WithdrawAsync(eventKey, correlation)`. Its items
+  are marked withdrawn, not removed: they stay as the record of what each person was told, an action request among them is no
+  longer open (`OpenActionRequestsOnly`, `IsOpenActionRequest`), and handling one answers `Withdrawn`. It finds the items the same
+  unit of work raised. The inbox table needs the two columns (`Correlation`, `WithdrawnAt`) and an index over
+  (`EventKey`, `Correlation`).
+- **Switching an event off.** `INotificationTargetSource.IsEnabledAsync` says whether an administrator switched an event off; a
+  switched-off event writes nothing — no item, and no unreached record, which is for what needs fixing — and the result says
+  `Disabled`. Its targets stay for when it is switched back on. Over Entity Framework, the five-type
+  `AddIyuNotifications<TContext, TInbox, TUnreached, TTarget, TSwitch>` reads the switches from a table of yours
+  (`INotificationEventSwitchRow`, keyed on `EventKey`; an event with no row is on); the four-type form has every event on.
 - **Clean-up** runs only when you give a retention. A notice is removed by its creation time and a handled request by the time it
-  was handled; an action request nobody has handled is never removed, whatever the cut-off.
+  was handled, a withdrawn one by the time it was withdrawn; an action request nobody has handled is never removed while it
+  stands, whatever the cut-off.
+- **`Guid` keys.** The row contracts are in strings. An entity with a `Guid` key implements the members that differ explicitly —
+  `string INotificationInboxRow.Id { get => Id.ToString("N"); set => Id = Guid.Parse(value); }` — and keeps its own typed
+  property; the ids this package makes are `Guid`s in that form.
 - **Delivery by mail or push** is an extension point (`INotificationDelivery`) this package only calls after the inbox write; a
   delivery that fails is logged and never undoes the item.
 - **SQLite** cannot order or compare a `DateTimeOffset` column in SQL, which the inbox listing and the clean-up do: map those

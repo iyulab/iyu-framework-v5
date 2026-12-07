@@ -208,11 +208,11 @@ public sealed class AddIyuNotificationsTests
         var now = new DateTimeOffset(2026, 11, 15, 9, 0, 0, TimeSpan.Zero);
         var old = now - TimeSpan.FromDays(400);
         inbox.Items.AddRange([
-            new NotificationItem("old-notice", "ana", "n", NotificationKind.Notice, null, old, null, null),
-            new NotificationItem("new-notice", "ana", "n", NotificationKind.Notice, null, now - TimeSpan.FromDays(2), null, null),
-            new NotificationItem("old-open-request", "ana", "a", NotificationKind.ActionRequest, null, old, old, null),
-            new NotificationItem("old-handled-request", "ana", "a", NotificationKind.ActionRequest, null, old, old, old),
-            new NotificationItem("recently-handled-request", "ana", "a", NotificationKind.ActionRequest, null, old, old, now - TimeSpan.FromDays(1)),
+            new NotificationItem("old-notice", "ana", "n", NotificationKind.Notice, null, old, null, null, null, null),
+            new NotificationItem("new-notice", "ana", "n", NotificationKind.Notice, null, now - TimeSpan.FromDays(2), null, null, null, null),
+            new NotificationItem("old-open-request", "ana", "a", NotificationKind.ActionRequest, null, old, old, null, null, null),
+            new NotificationItem("old-handled-request", "ana", "a", NotificationKind.ActionRequest, null, old, old, old, null, null),
+            new NotificationItem("recently-handled-request", "ana", "a", NotificationKind.ActionRequest, null, old, old, now - TimeSpan.FromDays(1), null, null),
         ]);
         var time = new FakeTimeProvider(now);
         var services = new ServiceCollection();
@@ -241,7 +241,7 @@ public sealed class AddIyuNotificationsTests
     {
         var inbox = new MemoryInbox();
         var now = new DateTimeOffset(2026, 11, 15, 9, 0, 0, TimeSpan.Zero);
-        inbox.Items.Add(new NotificationItem("ancient", "ana", "n", NotificationKind.Notice, null, now - TimeSpan.FromDays(9000), null, null));
+        inbox.Items.Add(new NotificationItem("ancient", "ana", "n", NotificationKind.Notice, null, now - TimeSpan.FromDays(9000), null, null, null, null));
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<TimeProvider>(new FakeTimeProvider(now));

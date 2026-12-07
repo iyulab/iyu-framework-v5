@@ -28,6 +28,8 @@ public sealed class EFNotificationInbox<TContext, TRow>(TContext context) : INot
             CreatedAt = item.CreatedAt,
             ReadAt = item.ReadAt,
             HandledAt = item.HandledAt,
+            Correlation = item.Correlation,
+            WithdrawnAt = item.WithdrawnAt,
         }));
         await context.SaveChangesAsync(cancellationToken);
     }
@@ -41,7 +43,7 @@ public sealed class EFNotificationInbox<TContext, TRow>(TContext context) : INot
 
         var query = context.Set<TRow>().AsNoTracking().Where(r => r.RecipientId == recipientId);
         if (filter.UnreadOnly) query = query.Where(r => r.ReadAt == null);
-        if (filter.OpenActionRequestsOnly) query = query.Where(r => r.Kind == NotificationKind.ActionRequest && r.HandledAt == null);
+        if (filter.OpenActionRequestsOnly) query = query.Where(r => r.Kind == NotificationKind.ActionRequest && r.HandledAt == null && r.WithdrawnAt == null);
 
         var rows = await query.OrderByDescending(r => r.CreatedAt).Take(Math.Max(filter.Take, 0)).ToListAsync(cancellationToken);
         return rows.Select(ToItem).ToList();
@@ -86,17 +88,38 @@ public sealed class EFNotificationInbox<TContext, TRow>(TContext context) : INot
 
     /// <inheritdoc />
     /// <remarks>
-    /// A notice goes by its creation time and an action request by the time it was handled; a request with no handling time is open
-    /// and matches neither condition, so no cut-off can reach it.
+    /// Tracked rows are changed and saved, so inside a transaction the host began on the same context the withdrawal is committed
+    /// or rolled back with the change that made it — and it finds the items the same unit of work raised.
+    /// </remarks>
+    public async Task<int> WithdrawAsync(string eventKey, string correlation, DateTimeOffset at, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(eventKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(correlation);
+
+        var rows = await context.Set<TRow>()
+            .Where(r => r.EventKey == eventKey && r.Correlation == correlation && r.WithdrawnAt == null)
+            .ToListAsync(cancellationToken);
+        if (rows.Count == 0) return 0;
+        foreach (var row in rows) row.WithdrawnAt = at;
+        await context.SaveChangesAsync(cancellationToken);
+        return rows.Count;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// A notice goes by its creation time and an action request by the time it was handled, else withdrawn; a request with neither is
+    /// open and matches no condition, so no cut-off can reach it.
     /// </remarks>
     public Task<int> PurgeAsync(DateTimeOffset cutoff, CancellationToken cancellationToken = default) =>
         context.Set<TRow>()
             .Where(r => (r.Kind == NotificationKind.Notice && r.CreatedAt < cutoff)
-                        || (r.Kind == NotificationKind.ActionRequest && r.HandledAt != null && r.HandledAt < cutoff))
+                        || (r.Kind == NotificationKind.ActionRequest && r.HandledAt != null && r.HandledAt < cutoff)
+                        || (r.Kind == NotificationKind.ActionRequest && r.HandledAt == null && r.WithdrawnAt != null && r.WithdrawnAt < cutoff))
             .ExecuteDeleteAsync(cancellationToken);
 
     private static NotificationItem ToItem(TRow row) =>
-        new(row.Id, row.RecipientId, row.EventKey, row.Kind, row.Payload, row.CreatedAt, row.ReadAt, row.HandledAt);
+        new(row.Id, row.RecipientId, row.EventKey, row.Kind, row.Payload, row.CreatedAt, row.ReadAt, row.HandledAt,
+            row.Correlation, row.WithdrawnAt);
 }
 
 /// <summary>The record of events that reached nobody, over the application's own table.</summary>
@@ -132,13 +155,16 @@ public sealed class EFNotificationUnreachedLog<TContext, TRow>(TContext context)
     }
 }
 
-/// <summary>The administrators' target table, read from the application's own table.</summary>
+/// <summary>The administrators' target table, read from the application's own table, with no switches: every event is on.</summary>
 /// <typeparam name="TContext">The application's <c>DbContext</c>.</typeparam>
 /// <typeparam name="TRow">The entity of the table.</typeparam>
 public sealed class EFNotificationTargetSource<TContext, TRow>(TContext context) : INotificationTargetSource
     where TContext : DbContext
     where TRow : class, INotificationTargetRow, new()
 {
+    /// <inheritdoc />
+    public Task<bool> IsEnabledAsync(string eventKey, CancellationToken cancellationToken = default) => Task.FromResult(true);
+
     /// <inheritdoc />
     public async Task<IReadOnlyList<NotificationTarget>> TargetsAsync(string eventKey, CancellationToken cancellationToken = default)
     {
@@ -149,4 +175,34 @@ public sealed class EFNotificationTargetSource<TContext, TRow>(TContext context)
     /// <inheritdoc />
     public async Task<IReadOnlyList<string>> EventKeysAsync(CancellationToken cancellationToken = default) =>
         await context.Set<TRow>().AsNoTracking().Select(r => r.EventKey).Distinct().ToListAsync(cancellationToken);
+}
+
+/// <summary>
+/// The administrators' target table and their per-event switches, read from the application's own tables. An event with no switch
+/// row is on.
+/// </summary>
+/// <typeparam name="TContext">The application's <c>DbContext</c>.</typeparam>
+/// <typeparam name="TRow">The entity of the target table.</typeparam>
+/// <typeparam name="TSwitch">The entity of the switch table.</typeparam>
+public sealed class EFNotificationTargetSource<TContext, TRow, TSwitch>(TContext context) : INotificationTargetSource
+    where TContext : DbContext
+    where TRow : class, INotificationTargetRow, new()
+    where TSwitch : class, INotificationEventSwitchRow, new()
+{
+    private readonly EFNotificationTargetSource<TContext, TRow> _targets = new(context);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<NotificationTarget>> TargetsAsync(string eventKey, CancellationToken cancellationToken = default) =>
+        _targets.TargetsAsync(eventKey, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<bool> IsEnabledAsync(string eventKey, CancellationToken cancellationToken = default) =>
+        !await context.Set<TSwitch>().AsNoTracking().AnyAsync(s => s.EventKey == eventKey && !s.Enabled, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<string>> EventKeysAsync(CancellationToken cancellationToken = default)
+    {
+        var switched = await context.Set<TSwitch>().AsNoTracking().Select(s => s.EventKey).ToListAsync(cancellationToken);
+        return (await _targets.EventKeysAsync(cancellationToken)).Concat(switched).Distinct(StringComparer.Ordinal).ToList();
+    }
 }

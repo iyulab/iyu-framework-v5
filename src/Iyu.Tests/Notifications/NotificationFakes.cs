@@ -42,10 +42,23 @@ internal sealed class MemoryInbox : INotificationInbox
         return Task.FromResult(true);
     }
 
+    public Task<int> WithdrawAsync(string eventKey, string correlation, DateTimeOffset at, CancellationToken cancellationToken = default)
+    {
+        var count = 0;
+        for (var index = 0; index < Items.Count; index++)
+        {
+            var item = Items[index];
+            if (item.EventKey != eventKey || item.Correlation != correlation || item.WithdrawnAt is not null) continue;
+            Items[index] = item with { WithdrawnAt = at };
+            count++;
+        }
+        return Task.FromResult(count);
+    }
+
     public Task<int> PurgeAsync(DateTimeOffset cutoff, CancellationToken cancellationToken = default) =>
         Task.FromResult(Items.RemoveAll(i => i.Kind == NotificationKind.Notice
             ? i.CreatedAt < cutoff
-            : i.HandledAt is { } handled && handled < cutoff));
+            : (i.HandledAt ?? i.WithdrawnAt) is { } closed && closed < cutoff));
 }
 
 internal sealed class MemoryTargets : INotificationTargetSource
@@ -59,8 +72,13 @@ internal sealed class MemoryTargets : INotificationTargetSource
         return this;
     }
 
+    public HashSet<string> SwitchedOff { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     public Task<IReadOnlyList<NotificationTarget>> TargetsAsync(string eventKey, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<NotificationTarget>>(ByEvent.TryGetValue(eventKey, out var list) ? list : []);
+
+    public Task<bool> IsEnabledAsync(string eventKey, CancellationToken cancellationToken = default) =>
+        Task.FromResult(!SwitchedOff.Contains(eventKey));
 
     public Task<IReadOnlyList<string>> EventKeysAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<string>>(ByEvent.Where(e => e.Value.Count > 0).Select(e => e.Key).ToList());

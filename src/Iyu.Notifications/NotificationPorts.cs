@@ -12,7 +12,16 @@ public interface INotificationTargetSource
     Task<IReadOnlyList<NotificationTarget>> TargetsAsync(string eventKey, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// The distinct event keys the table names, declared or not. The host's start compares them with the declared events, so a
+    /// Whether <paramref name="eventKey"/> is switched on. An administrator who switches an event off means nobody is to hear of
+    /// it: raising it then writes nothing — no inbox item and no unreached record, which would otherwise say «nobody was set up» —
+    /// and the targets stay as they were for when it is switched back on. A source with no switch answers true.
+    /// </summary>
+    /// <param name="eventKey">A declared event.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    Task<bool> IsEnabledAsync(string eventKey, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The distinct event keys the table names — its targets and its switches — declared or not. The host's start compares them with the declared events, so a
     /// row that names an event nothing declares (a typo, a removed event) stops the host instead of silently never matching.
     /// </summary>
     /// <param name="cancellationToken">Cancels the read.</param>
@@ -97,8 +106,18 @@ public interface INotificationInbox
     Task<bool> MarkHandledAsync(string itemId, string recipientId, DateTimeOffset at, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Removes what is older than <paramref name="cutoff"/>: notices created before it, and action requests handled before it.
-    /// An action request that is still open is never removed, however old. Returns how many items were removed.
+    /// Marks withdrawn every item of <paramref name="eventKey"/> raised with <paramref name="correlation"/> that is not withdrawn
+    /// yet, keeping the items. Returns how many were marked.
+    /// </summary>
+    /// <param name="eventKey">The event the items were raised for.</param>
+    /// <param name="correlation">What the raise named the occurrence by.</param>
+    /// <param name="at">When.</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    Task<int> WithdrawAsync(string eventKey, string correlation, DateTimeOffset at, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Removes what is older than <paramref name="cutoff"/>: notices created before it, and action requests handled or withdrawn
+    /// before it. An action request that is still open is never removed, however old. Returns how many items were removed.
     /// </summary>
     /// <param name="cutoff">The moment before which items may go.</param>
     /// <param name="cancellationToken">Cancels the clean-up.</param>

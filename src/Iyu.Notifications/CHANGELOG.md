@@ -13,6 +13,24 @@ minimum version of this package, which its own release notes state.
 
 ## [Unreleased]
 
+### Added
+
+- **Withdrawing an occurrence that no longer holds.** `RaiseAsync` takes a `correlation` — what names the occurrence, opaque to
+  this package — and `WithdrawAsync(eventKey, correlation)` marks that occurrence's items withdrawn (`NotificationItem.WithdrawnAt`)
+  and returns how many. The items stay as the record of what each person was told; a withdrawn action request is not open
+  (`IsOpenActionRequest`, `OpenActionRequestsOnly`), handling it answers `NotificationHandleResult.Withdrawn`, and the clean-up
+  removes it by the time it was withdrawn.
+- **Switching an event off.** `INotificationTargetSource.IsEnabledAsync(eventKey)`: a switched-off event writes no inbox item and
+  no unreached record — that record is for what nobody set up — and `NotificationRaiseResult.Disabled` says so. Its targets stay.
+
+### Changed — breaking
+
+- **`RaiseAsync(eventKey, payload, correlation, cancellationToken)`.** A call that passed a cancellation token third no longer
+  compiles: name it (`cancellationToken: ct`).
+- **`NotificationItem` has two more positional members** (`Correlation`, `WithdrawnAt`), **`INotificationInbox` has
+  `WithdrawAsync`** and **`INotificationTargetSource` has `IsEnabledAsync`.** An application that implements a port itself adds
+  the member; a target source with no switch answers `true`.
+
 ## [0.1.0] - 2026-11-22
 
 ### Added

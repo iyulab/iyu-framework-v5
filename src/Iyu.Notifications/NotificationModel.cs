@@ -45,6 +45,14 @@ public static class NotificationTargetKinds
 /// <param name="CreatedAt">When it was raised.</param>
 /// <param name="ReadAt">When the recipient first read it; null while unread. Handling an action request counts as reading it.</param>
 /// <param name="HandledAt">When the recipient handled the action request; always null for a notice.</param>
+/// <param name="Correlation">
+/// What the code that raised the event named the occurrence by (a record's id, say), so it can withdraw the items later; opaque
+/// to this package. Null when none was given.
+/// </param>
+/// <param name="WithdrawnAt">
+/// When the occurrence was withdrawn (<see cref="IyuNotificationService.WithdrawAsync"/>): what happened no longer holds, so there
+/// is nothing left to do about it. The item stays, as the record of what the recipient was told. Null while it stands.
+/// </param>
 public sealed record NotificationItem(
     string Id,
     string RecipientId,
@@ -53,10 +61,12 @@ public sealed record NotificationItem(
     string? Payload,
     DateTimeOffset CreatedAt,
     DateTimeOffset? ReadAt,
-    DateTimeOffset? HandledAt)
+    DateTimeOffset? HandledAt,
+    string? Correlation,
+    DateTimeOffset? WithdrawnAt)
 {
-    /// <summary>Whether this is an action request nobody has handled yet.</summary>
-    public bool IsOpenActionRequest => Kind == NotificationKind.ActionRequest && HandledAt is null;
+    /// <summary>Whether this is an action request nobody has handled yet and that was not withdrawn.</summary>
+    public bool IsOpenActionRequest => Kind == NotificationKind.ActionRequest && HandledAt is null && WithdrawnAt is null;
 }
 
 /// <summary>Which of a recipient's items to list.</summary>
@@ -65,7 +75,7 @@ public sealed record NotificationInboxFilter
     /// <summary>Only items not read yet.</summary>
     public bool UnreadOnly { get; init; }
 
-    /// <summary>Only action requests not handled yet.</summary>
+    /// <summary>Only action requests not handled yet and not withdrawn.</summary>
     public bool OpenActionRequestsOnly { get; init; }
 
     /// <summary>At most this many items, newest first.</summary>
@@ -105,6 +115,12 @@ public sealed record NotificationRaiseResult(
 {
     /// <summary>Whether at least one person was reached.</summary>
     public bool Reached => Recipients.Count > 0;
+
+    /// <summary>
+    /// Whether the event is switched off (<see cref="INotificationTargetSource.IsEnabledAsync"/>): nothing was written and nobody
+    /// was reached, deliberately — unlike an event that reached nobody, it is not recorded as unreached.
+    /// </summary>
+    public bool Disabled { get; init; }
 }
 
 /// <summary>What marking an item handled did.</summary>
@@ -118,4 +134,7 @@ public enum NotificationHandleResult
 
     /// <summary>The item is a notice. A notice is read, never handled.</summary>
     NotAnActionRequest = 2,
+
+    /// <summary>The action request was withdrawn: what it asked about no longer holds, and there is nothing to handle.</summary>
+    Withdrawn = 3,
 }

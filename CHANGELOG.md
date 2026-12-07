@@ -31,7 +31,7 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.Server.OData`, `Iyu.MainServer`.
+**Packages affected:** `Iyu.Server.OData`, `Iyu.MainServer`, `Iyu.Notifications.EntityFrameworkCore` (needs `Iyu.Notifications` 0.2.0).
 
 ### Added
 
@@ -43,6 +43,13 @@ onward; earlier entries state the same consequence in prose where it applies.
   `Iyu-Search-Excluded` — before the rest of the apply runs. A `search(…)` after a grouping or an aggregation is refused
   with `400 InvalidQuery`. The host's authorization holds it to what it holds `$search` to: a caller refused a search by a
   property read policy of the searched set is refused it here too.
+
+- **`Iyu.Notifications.EntityFrameworkCore`: withdrawn items and per-event switches** — what `Iyu.Notifications` 0.2.0 adds, over
+  your own tables. `INotificationInboxRow` has two more members, `Correlation` and `WithdrawnAt` (**breaking**: add the two
+  columns, and an index over `EventKey`, `Correlation`). `AddIyuNotifications<TContext, TInbox, TUnreached, TTarget, TSwitch>` reads
+  the administrators' switches from a table of yours (`INotificationEventSwitchRow`, keyed on `EventKey`; an event with no row is
+  on); the host does not start when it is not mapped with that key or names an event nothing declares. The four-type form is
+  unchanged and has every event on.
 
 ### Documentation
 

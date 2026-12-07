@@ -2,8 +2,14 @@ namespace Iyu.Notifications.EntityFrameworkCore;
 
 /// <summary>
 /// One notification in one recipient's inbox, as the application's own table holds it. The table needs a key on
-/// <see cref="Id"/> and an index over (<see cref="RecipientId"/>, <see cref="CreatedAt"/>) for the inbox listing.
+/// <see cref="Id"/>, an index over (<see cref="RecipientId"/>, <see cref="CreatedAt"/>) for the inbox listing, and one over
+/// (<see cref="EventKey"/>, <see cref="Correlation"/>) for withdrawing an occurrence.
 /// </summary>
+/// <remarks>
+/// The contract is in strings. An application whose generated entities have <c>Guid</c> keys implements the members that differ
+/// explicitly — <c>string INotificationInboxRow.Id { get => Id.ToString("N"); set => Id = Guid.Parse(value); }</c> — and keeps
+/// its own typed properties; the ids this package makes are <c>Guid</c>s in that form.
+/// </remarks>
 public interface INotificationInboxRow
 {
     /// <summary>The item's id; the table's key.</summary>
@@ -29,6 +35,12 @@ public interface INotificationInboxRow
 
     /// <summary>When the recipient handled the action request; null while open, and always null for a notice.</summary>
     DateTimeOffset? HandledAt { get; set; }
+
+    /// <summary>What the raise named the occurrence by, to withdraw it later; null when none was given.</summary>
+    string? Correlation { get; set; }
+
+    /// <summary>When the occurrence was withdrawn; null while it stands.</summary>
+    DateTimeOffset? WithdrawnAt { get; set; }
 }
 
 /// <summary>An event that reached nobody, as the application's own table holds it. The table needs a key on <see cref="Id"/>.</summary>
@@ -48,6 +60,19 @@ public interface INotificationUnreachedRow
 
     /// <summary>When the event was raised.</summary>
     DateTimeOffset OccurredAt { get; set; }
+}
+
+/// <summary>
+/// The administrators' switch for one event, in the application's own table: an event whose row says <see cref="Enabled"/> false
+/// writes nothing when it is raised. An event with no row is on. The table needs a key on <see cref="EventKey"/>.
+/// </summary>
+public interface INotificationEventSwitchRow
+{
+    /// <summary>The declared event.</summary>
+    string EventKey { get; set; }
+
+    /// <summary>Whether the event reaches its targets; false switches it off and keeps its targets.</summary>
+    bool Enabled { get; set; }
 }
 
 /// <summary>

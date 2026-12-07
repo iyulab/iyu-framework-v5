@@ -35,10 +35,45 @@ public static class IyuNotificationsEntityFrameworkCoreExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configure);
 
+        services.AddScoped<INotificationTargetSource, EFNotificationTargetSource<TContext, TTarget>>();
+        return services.AddStores<TContext, TInbox, TUnreached>(configure, typeof(TTarget), null);
+    }
+
+    /// <summary>
+    /// As <see cref="AddIyuNotifications{TContext, TInbox, TUnreached, TTarget}"/>, with the administrators' per-event switches in a
+    /// fourth table: an event whose switch row says it is off writes nothing when it is raised, and keeps its targets.
+    /// </summary>
+    /// <typeparam name="TContext">The application's <c>DbContext</c>, which holds the four tables.</typeparam>
+    /// <typeparam name="TInbox">The entity of the inbox table.</typeparam>
+    /// <typeparam name="TUnreached">The entity of the table of events that reached nobody.</typeparam>
+    /// <typeparam name="TTarget">The entity of the administrators' target table.</typeparam>
+    /// <typeparam name="TSwitch">The entity of the switch table, keyed on <c>EventKey</c>. An event with no row is on.</typeparam>
+    public static IServiceCollection AddIyuNotifications<TContext, TInbox, TUnreached, TTarget, TSwitch>(
+        this IServiceCollection services,
+        Action<IyuNotificationsOptions> configure)
+        where TContext : DbContext
+        where TInbox : class, INotificationInboxRow, new()
+        where TUnreached : class, INotificationUnreachedRow, new()
+        where TTarget : class, INotificationTargetRow, new()
+        where TSwitch : class, INotificationEventSwitchRow, new()
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configure);
+
+        services.AddScoped<INotificationTargetSource, EFNotificationTargetSource<TContext, TTarget, TSwitch>>();
+        return services.AddStores<TContext, TInbox, TUnreached>(configure, typeof(TTarget), typeof(TSwitch));
+    }
+
+    private static IServiceCollection AddStores<TContext, TInbox, TUnreached>(
+        this IServiceCollection services, Action<IyuNotificationsOptions> configure, Type target, Type? switches)
+        where TContext : DbContext
+        where TInbox : class, INotificationInboxRow, new()
+        where TUnreached : class, INotificationUnreachedRow, new()
+    {
         services.AddScoped<INotificationInbox, EFNotificationInbox<TContext, TInbox>>();
         services.AddScoped<INotificationUnreachedLog, EFNotificationUnreachedLog<TContext, TUnreached>>();
-        services.AddScoped<INotificationTargetSource, EFNotificationTargetSource<TContext, TTarget>>();
-        services.AddHostedService(provider => new EFNotificationModelCheck(provider, typeof(TContext), typeof(TInbox), typeof(TUnreached), typeof(TTarget)));
+        services.AddHostedService(provider => new EFNotificationModelCheck(
+            provider, typeof(TContext), typeof(TInbox), typeof(TUnreached), target, switches));
         return services.AddIyuNotifications(configure);
     }
 }
@@ -49,13 +84,19 @@ public static class IyuNotificationsEntityFrameworkCoreExtensions
 /// </summary>
 internal sealed class EFNotificationModelCheck : IHostedService
 {
-    public EFNotificationModelCheck(IServiceProvider services, Type context, Type inbox, Type unreached, Type target)
+    public EFNotificationModelCheck(IServiceProvider services, Type context, Type inbox, Type unreached, Type target, Type? switches)
     {
         using var scope = services.CreateScope();
         var model = ((DbContext)scope.ServiceProvider.GetRequiredService(context)).Model;
         var problems = new List<string>();
 
-        foreach (var (entity, role, needsKey) in new[] { (inbox, "the inbox", true), (unreached, "the unreached-event record", true), (target, "the target table", false) })
+        var tables = new List<(Type Entity, string Role, string? Key)>
+        {
+            (inbox, "the inbox", "Id"), (unreached, "the unreached-event record", "Id"), (target, "the target table", null),
+        };
+        if (switches is not null) tables.Add((switches, "the event switches", "EventKey"));
+
+        foreach (var (entity, role, keyName) in tables)
         {
             var mapped = model.FindEntityType(entity);
             if (mapped is null)
@@ -64,11 +105,11 @@ internal sealed class EFNotificationModelCheck : IHostedService
                 continue;
             }
 
-            if (needsKey)
+            if (keyName is not null)
             {
                 var key = mapped.FindPrimaryKey();
-                if (key is null || key.Properties.Count != 1 || key.Properties[0].Name != "Id")
-                    problems.Add($"give {entity.Name} ({role}) a single-column key on Id");
+                if (key is null || key.Properties.Count != 1 || key.Properties[0].Name != keyName)
+                    problems.Add($"give {entity.Name} ({role}) a single-column key on {keyName}");
             }
         }
 

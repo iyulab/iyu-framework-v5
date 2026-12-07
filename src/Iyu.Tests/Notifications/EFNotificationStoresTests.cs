@@ -27,6 +27,17 @@ public class NotifInboxRow : INotificationInboxRow
     public DateTimeOffset? ReadAt { get; set; }
 
     public DateTimeOffset? HandledAt { get; set; }
+
+    public string? Correlation { get; set; }
+
+    public DateTimeOffset? WithdrawnAt { get; set; }
+}
+
+public class NotifSwitchRow : INotificationEventSwitchRow
+{
+    public string EventKey { get; set; } = "";
+
+    public bool Enabled { get; set; }
 }
 
 public class NotifUnreachedRow : INotificationUnreachedRow
@@ -60,6 +71,11 @@ public class NotifTestDb(DbContextOptions<NotifTestDb> options) : DbContext(opti
     public DbSet<NotifUnreachedRow> Unreached => Set<NotifUnreachedRow>();
 
     public DbSet<NotifTargetRow> Targets => Set<NotifTargetRow>();
+
+    public DbSet<NotifSwitchRow> Switches => Set<NotifSwitchRow>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<NotifSwitchRow>().HasKey(s => s.EventKey);
 
     // A table of the application's own, in the same context: the routing's writes ride the same unit of work.
     public DbSet<WorkOrderRow> WorkOrders => Set<WorkOrderRow>();
@@ -118,18 +134,20 @@ public abstract class EFNotificationStoresContract : IDisposable
 
     public void Dispose() => DropDatabase();
 
-    private ServiceProvider Start()
+    private ServiceProvider Start(bool switches = false)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<TimeProvider>(_time);
         services.AddDbContext<NotifTestDb>(UseDatabase);
         services.AddSingleton<INotificationIdentityDirectory>(_directory);
-        services.AddIyuNotifications<NotifTestDb, NotifInboxRow, NotifUnreachedRow, NotifTargetRow>(o =>
+        void Events(IyuNotificationsOptions o)
         {
             o.Event("work-order.delayed", NotificationKind.Notice);
             o.Event("quality.hold", NotificationKind.ActionRequest);
-        });
+        }
+        if (switches) services.AddIyuNotifications<NotifTestDb, NotifInboxRow, NotifUnreachedRow, NotifTargetRow, NotifSwitchRow>(Events);
+        else services.AddIyuNotifications<NotifTestDb, NotifInboxRow, NotifUnreachedRow, NotifTargetRow>(Events);
         var provider = services.BuildServiceProvider(validateScopes: true);
         using var scope = provider.CreateScope();
         scope.ServiceProvider.GetRequiredService<NotifTestDb>().Database.EnsureCreated();
@@ -356,6 +374,108 @@ public abstract class EFNotificationStoresContract : IDisposable
         Assert.Contains("NotifInboxRow in NotifBareDb", failure.Message);
         Assert.Contains("NotifUnreachedRow in NotifBareDb", failure.Message);
         Assert.Contains("NotifTargetRow in NotifBareDb", failure.Message);
+    }
+
+    // ---- withdrawing an occurrence, and switching an event off ----
+
+    [Fact]
+    public async Task A_withdrawn_occurrence_keeps_its_items_and_its_requests_are_no_longer_open_or_handleable()
+    {
+        _directory.User("ana").User("bo");
+        using var provider = Start();
+        await Seed(provider, db =>
+        {
+            db.Targets.Add(new NotifTargetRow { EventKey = "quality.hold", TargetKind = "user", TargetValue = "ana" });
+            db.Targets.Add(new NotifTargetRow { EventKey = "quality.hold", TargetKind = "user", TargetValue = "bo" });
+        });
+
+        // Raised and withdrawn in one unit of work, inside the transaction of the change that decided both.
+        var withdrawn = await InScope(provider, async sp =>
+        {
+            var db = sp.GetRequiredService<NotifTestDb>();
+            var service = sp.GetRequiredService<IyuNotificationService>();
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            await service.RaiseAsync("quality.hold", correlation: "lot-7");
+            await service.RaiseAsync("quality.hold", correlation: "lot-8");
+            var count = await service.WithdrawAsync("quality.hold", "lot-7");
+            await transaction.CommitAsync();
+            return count;
+        });
+
+        Assert.Equal(2, withdrawn);
+        var rows = await Read(provider, db => db.Inbox);
+        Assert.Equal(4, rows.Count); // nothing removed: the record of what each person was told stays
+        Assert.All(rows.Where(r => r.Correlation == "lot-7"), r => Assert.Equal(_time.GetUtcNow(), r.WithdrawnAt));
+        Assert.All(rows.Where(r => r.Correlation == "lot-8"), r => Assert.Null(r.WithdrawnAt));
+
+        var open = await InScope(provider, sp => sp.GetRequiredService<IyuNotificationService>()
+            .ListAsync("ana", new NotificationInboxFilter { OpenActionRequestsOnly = true }));
+        Assert.Equal(["lot-8"], open.Select(i => i.Correlation ?? "").ToArray());
+        Assert.All(open, i => Assert.True(i.IsOpenActionRequest));
+
+        var withdrawnItem = rows.First(r => r.Correlation == "lot-7" && r.RecipientId == "ana");
+        Assert.Equal(NotificationHandleResult.Withdrawn, await InScope(provider, sp =>
+            sp.GetRequiredService<IyuNotificationService>().MarkHandledAsync(withdrawnItem.Id, "ana")));
+
+        // Already withdrawn: nothing more to mark.
+        Assert.Equal(0, await InScope(provider, sp => sp.GetRequiredService<IyuNotificationService>().WithdrawAsync("quality.hold", "lot-7")));
+    }
+
+    [Fact]
+    public async Task A_withdrawn_request_is_purged_by_when_it_was_withdrawn()
+    {
+        using var provider = Start();
+        var now = _time.GetUtcNow();
+        var old = now - TimeSpan.FromDays(400);
+        await Seed(provider, db => db.Inbox.AddRange(
+            new NotifInboxRow { Id = "old-withdrawn", RecipientId = "ana", EventKey = "e", Kind = NotificationKind.ActionRequest, CreatedAt = old, WithdrawnAt = old },
+            new NotifInboxRow { Id = "recently-withdrawn", RecipientId = "ana", EventKey = "e", Kind = NotificationKind.ActionRequest, CreatedAt = old, WithdrawnAt = now },
+            Row("old-open-request", "ana", NotificationKind.ActionRequest, old)));
+
+        Assert.Equal(1, await InScope(provider, sp => sp.GetRequiredService<INotificationInbox>().PurgeAsync(now - TimeSpan.FromDays(365))));
+        Assert.Equal(["old-open-request", "recently-withdrawn"], (await Read(provider, db => db.Inbox)).Select(r => r.Id).Order().ToArray());
+    }
+
+    [Fact]
+    public async Task An_event_switched_off_writes_nothing_and_keeps_its_targets_for_when_it_is_switched_back_on()
+    {
+        _directory.User("ana");
+        using var provider = Start(switches: true);
+        await Seed(provider, db =>
+        {
+            db.Targets.Add(new NotifTargetRow { EventKey = "quality.hold", TargetKind = "user", TargetValue = "ana" });
+            db.Switches.Add(new NotifSwitchRow { EventKey = "quality.hold", Enabled = false });
+            // Switched off with no targets: still nothing to record as unreached.
+            db.Switches.Add(new NotifSwitchRow { EventKey = "work-order.delayed", Enabled = false });
+        });
+        var service = (IServiceProvider sp) => sp.GetRequiredService<IyuNotificationService>();
+
+        var off = await InScope(provider, sp => service(sp).RaiseAsync("quality.hold"));
+        var offWithoutTargets = await InScope(provider, sp => service(sp).RaiseAsync("work-order.delayed"));
+
+        Assert.True(off.Disabled);
+        Assert.True(offWithoutTargets.Disabled);
+        Assert.Empty(off.Recipients);
+        Assert.Empty(offWithoutTargets.Unreached);
+        Assert.Empty(await Read(provider, db => db.Inbox));
+        Assert.Empty(await Read(provider, db => db.Unreached));
+
+        await Seed(provider, db => db.Switches.Single(s => s.EventKey == "quality.hold").Enabled = true);
+        var on = await InScope(provider, sp => service(sp).RaiseAsync("quality.hold"));
+
+        Assert.False(on.Disabled);
+        Assert.Equal(["ana"], on.Recipients.ToArray());
+    }
+
+    [Fact]
+    public async Task A_host_does_not_start_when_a_switch_names_an_event_nothing_declares()
+    {
+        using var provider = Start(switches: true);
+        await Seed(provider, db => db.Switches.Add(new NotifSwitchRow { EventKey = "quality.hodl", Enabled = false }));
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => StartHostedServices(provider));
+
+        Assert.Contains("'quality.hodl'", failure.Message);
     }
 
     private static NotifInboxRow Row(

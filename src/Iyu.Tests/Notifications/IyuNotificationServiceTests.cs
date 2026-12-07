@@ -51,6 +51,44 @@ public sealed class IyuNotificationServiceTests
     }
 
     [Fact]
+    public async Task An_event_switched_off_reaches_nobody_records_nothing_and_says_so()
+    {
+        _directory.User("ana");
+        _targets.Add("quality.hold", "user", "ana");
+        _targets.SwitchedOff.Add("quality.hold");
+        var delivered = new CountingDelivery();
+        _deliveries.Add(delivered);
+        using var provider = Start();
+
+        var result = await InScope(provider, s => s.RaiseAsync("quality.hold"));
+
+        Assert.True(result.Disabled);
+        Assert.False(result.Reached);
+        Assert.Empty(result.Unreached);
+        Assert.Empty(_inbox.Items);
+        Assert.Empty(_unreached.Entries);
+        Assert.Equal(0, delivered.Delivered);
+    }
+
+    [Fact]
+    public async Task Withdrawing_marks_only_the_occurrence_named_and_an_undeclared_event_is_refused()
+    {
+        _directory.User("ana");
+        _targets.Add("quality.hold", "user", "ana").Add("work-order.delayed", "user", "ana");
+        using var provider = Start();
+        await InScope(provider, s => s.RaiseAsync("quality.hold", correlation: "lot-7"));
+        await InScope(provider, s => s.RaiseAsync("quality.hold", correlation: "lot-8"));
+        await InScope(provider, s => s.RaiseAsync("work-order.delayed", correlation: "lot-7"));
+
+        Assert.Equal(1, await InScope(provider, s => s.WithdrawAsync("QUALITY.HOLD", "lot-7")));
+
+        Assert.Equal(
+            ["quality.hold/lot-7/withdrawn", "quality.hold/lot-8/open", "work-order.delayed/lot-7/open"],
+            _inbox.Items.Select(i => $"{i.EventKey}/{i.Correlation}/{(i.WithdrawnAt is null ? "open" : "withdrawn")}").Order().ToArray());
+        await Assert.ThrowsAsync<UndeclaredNotificationEventException>(() => InScope(provider, s => s.WithdrawAsync("quality.hodl", "lot-7")));
+    }
+
+    [Fact]
     public async Task A_role_and_a_user_target_put_one_item_in_each_active_recipients_inbox_once()
     {
         _directory.User("ana", true, "planner").User("bo", true, "planner").User("cy", false, "planner").User("di");

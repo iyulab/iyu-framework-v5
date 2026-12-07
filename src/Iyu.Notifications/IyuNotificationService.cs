@@ -50,14 +50,21 @@ public sealed class IyuNotificationService(
     /// </summary>
     /// <param name="eventKey">A declared event.</param>
     /// <param name="payload">What the application wants the recipient's screen to have, opaque to this package; null for none.</param>
+    /// <param name="correlation">
+    /// What names this occurrence, for <see cref="WithdrawAsync"/> to find its items when it no longer holds — a record's id, say;
+    /// opaque to this package. Null when the occurrence will never be withdrawn.
+    /// </param>
     /// <param name="cancellationToken">Cancels the raise.</param>
     /// <exception cref="UndeclaredNotificationEventException">The key was never declared.</exception>
     public async Task<NotificationRaiseResult> RaiseAsync(
-        string eventKey, string? payload = null, CancellationToken cancellationToken = default)
+        string eventKey, string? payload = null, string? correlation = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(eventKey);
-        var declared = options.Value.Events.FirstOrDefault(e => string.Equals(e.Key, eventKey, StringComparison.OrdinalIgnoreCase))
-            ?? throw new UndeclaredNotificationEventException(eventKey);
+        var declared = Declared(eventKey);
+
+        // Switched off by an administrator: nobody is to hear of it, and it is not «unreached» — that record is for what needs fixing.
+        if (!await targets.IsEnabledAsync(declared.Key, cancellationToken))
+            return new NotificationRaiseResult(declared.Key, declared.Kind, [], []) { Disabled = true };
 
         var now = time.GetUtcNow();
         var unreached = new List<UnreachedNotification>();
@@ -87,7 +94,8 @@ public sealed class IyuNotificationService(
 
         var items = recipients
             .Select(user => new NotificationItem(
-                Guid.CreateVersion7(now).ToString("N"), user, declared.Key, declared.Kind, payload, now, ReadAt: null, HandledAt: null))
+                Guid.CreateVersion7(now).ToString("N"), user, declared.Key, declared.Kind, payload, now, ReadAt: null, HandledAt: null,
+                correlation, WithdrawnAt: null))
             .ToList();
         if (items.Count > 0) await inbox.AddAsync(items, cancellationToken);
         if (unreached.Count > 0)
@@ -100,6 +108,23 @@ public sealed class IyuNotificationService(
 
         await DeliverAsync(items, cancellationToken);
         return new NotificationRaiseResult(declared.Key, declared.Kind, items.Select(i => i.RecipientId).ToList(), unreached);
+    }
+
+    /// <summary>
+    /// Withdraws the occurrence of <paramref name="eventKey"/> raised with <paramref name="correlation"/>: what happened no longer
+    /// holds (a measurement came back inside its limits, a hold was lifted), so its items are marked withdrawn. They stay in the
+    /// inboxes as the record of what each recipient was told; an action request among them is no longer open and cannot be
+    /// handled. Returns how many items were withdrawn — zero when none were raised with it, or all were withdrawn already.
+    /// </summary>
+    /// <param name="eventKey">A declared event.</param>
+    /// <param name="correlation">What the raise named the occurrence by.</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    /// <exception cref="UndeclaredNotificationEventException">The key was never declared.</exception>
+    public Task<int> WithdrawAsync(string eventKey, string correlation, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(eventKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(correlation);
+        return inbox.WithdrawAsync(Declared(eventKey).Key, correlation, time.GetUtcNow(), cancellationToken);
     }
 
     /// <summary>The recipient's items, newest first.</summary>
@@ -126,7 +151,7 @@ public sealed class IyuNotificationService(
 
     /// <summary>
     /// Marks one of the recipient's action requests handled. A notice cannot be handled — it is read — so asking is refused with
-    /// <see cref="NotificationHandleResult.NotAnActionRequest"/> instead of silently succeeding.
+    /// <see cref="NotificationHandleResult.NotAnActionRequest"/> instead of silently succeeding, and so is a withdrawn one (<see cref="NotificationHandleResult.Withdrawn"/>) — unless it was handled before it was withdrawn.
     /// </summary>
     /// <param name="itemId">The item.</param>
     /// <param name="recipientId">The user.</param>
@@ -140,6 +165,7 @@ public sealed class IyuNotificationService(
         var item = await inbox.FindAsync(itemId, recipientId, cancellationToken);
         if (item is null) return NotificationHandleResult.NotFound;
         if (item.Kind != NotificationKind.ActionRequest) return NotificationHandleResult.NotAnActionRequest;
+        if (item.WithdrawnAt is not null && item.HandledAt is null) return NotificationHandleResult.Withdrawn;
 
         return await inbox.MarkHandledAsync(itemId, recipientId, time.GetUtcNow(), cancellationToken)
             ? NotificationHandleResult.Handled
@@ -151,6 +177,10 @@ public sealed class IyuNotificationService(
     /// <param name="cancellationToken">Cancels the read.</param>
     public Task<IReadOnlyList<UnreachedNotification>> UnreachedAsync(int take = 100, CancellationToken cancellationToken = default) =>
         unreachedLog.ListAsync(take, cancellationToken);
+
+    private NotificationEventDefinition Declared(string eventKey) =>
+        options.Value.Events.FirstOrDefault(e => string.Equals(e.Key, eventKey, StringComparison.OrdinalIgnoreCase))
+        ?? throw new UndeclaredNotificationEventException(eventKey);
 
     private async Task DeliverAsync(IReadOnlyList<NotificationItem> items, CancellationToken cancellationToken)
     {
