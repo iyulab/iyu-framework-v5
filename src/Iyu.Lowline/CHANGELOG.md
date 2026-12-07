@@ -15,6 +15,8 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-07
+
 ### Added
 
 - **A form hook makes the engine's values and names its choices, so a form needs no propose route of its own.**

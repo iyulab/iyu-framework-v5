@@ -6,6 +6,8 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-07
+
 ### Fixed
 
 - A name followed by a bracket in a read's expression is no longer checked as a field. An unknown function (`toString(`, `format(`)

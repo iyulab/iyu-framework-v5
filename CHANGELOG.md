@@ -31,6 +31,8 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-07
+
 **Packages affected:** `Iyu.Server.OData`, `Iyu.MainServer`, `Iyu.Notifications.EntityFrameworkCore` (needs `Iyu.Notifications` 0.2.0).
 
 ### Added

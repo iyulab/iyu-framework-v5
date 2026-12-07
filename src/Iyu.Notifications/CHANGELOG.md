@@ -13,6 +13,8 @@ minimum version of this package, which its own release notes state.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
 ### Added
 
 - **Withdrawing an occurrence that no longer holds.** `RaiseAsync` takes a `correlation` — what names the occurrence, opaque to
