@@ -30,6 +30,21 @@ public sealed class IyuLowlineOptions
     /// </summary>
     public string? Policy { get; set; }
 
+    /// <summary>
+    /// A form's own authorization policy, by form name, required on top of <see cref="Policy"/> — for forms whose callers
+    /// need different permissions. The routes judge it before reading the body or asking the form's hook, for the caller
+    /// <see cref="Policy"/> already admitted and with the form's name as the resource (so one policy can tell forms apart),
+    /// and a caller it refuses is answered by the host's <c>IAuthorizationMiddlewareResultHandler</c>, as for any other
+    /// policy. It only narrows: it never signs the caller in again, so a policy here that names authentication schemes is
+    /// refused when a request reaches it (name the schemes on <see cref="Policy"/>). A form left out needs only
+    /// <see cref="Policy"/>. A policy named for a form that is not defined stops the host from starting.
+    /// </summary>
+    /// <remarks>
+    /// It guards the routes <c>MapIyuLowline</c> maps. A host that calls <see cref="IyuLowlineProposeService"/> or
+    /// <see cref="IyuLowlineSettleService"/> from its own route authorizes that route itself, as before.
+    /// </remarks>
+    public IDictionary<string, string> FormPolicies { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
     /// <summary>The largest request body an endpoint reads, in bytes. A larger one is refused with 413. Defaults to 256 KiB.</summary>
     public int MaxRequestBytes { get; set; } = 256 * 1024;
 
@@ -128,6 +143,20 @@ internal sealed class IyuLowlineOptionsValidator : IValidateOptions<IyuLowlineOp
                 "AddIyuLowline was called but no form is defined. Define at least one with "
                 + $"{nameof(IyuLowlineOptions)}.{nameof(IyuLowlineOptions.Engine)}.{nameof(LowlineOptions.Form)}(name, definition), "
                 + "or do not call AddIyuLowline.");
+        }
+
+        foreach (var (form, policy) in options.FormPolicies)
+        {
+            if (!options.Engine.Forms.ContainsKey(form))
+            {
+                return ValidateOptionsResult.Fail(
+                    $"{nameof(IyuLowlineOptions)}.{nameof(IyuLowlineOptions.FormPolicies)} names the form '{form}', which is not defined.");
+            }
+            if (string.IsNullOrWhiteSpace(policy))
+            {
+                return ValidateOptionsResult.Fail(
+                    $"{nameof(IyuLowlineOptions)}.{nameof(IyuLowlineOptions.FormPolicies)} gives the form '{form}' no policy name.");
+            }
         }
 
         if (options.Settler.Salt is { } salt && salt.Length < IyuLowlineSettlerOptions.MinSaltLength)

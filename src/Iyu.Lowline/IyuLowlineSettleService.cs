@@ -28,15 +28,35 @@ public enum IyuLowlineSettleStatus
     Refused,
 }
 
+/// <summary>Why a settle was refused (<see cref="IyuLowlineSettleStatus.Refused"/>).</summary>
+public enum IyuLowlineSettleRefusal
+{
+    /// <summary>The caller carries no account id claim to name the settler by (the host names settlers).</summary>
+    AccountIdMissing,
+
+    /// <summary>No record id was given.</summary>
+    RecordIdMissing,
+
+    /// <summary>The draft is longer than <see cref="IyuLowlineOptions.MaxDraftLength"/>.</summary>
+    DraftTooLarge,
+
+    /// <summary>
+    /// The engine refused the stored record or the draft and learned nothing. The record stays as the application saved it.
+    /// </summary>
+    NotLearned,
+}
+
 /// <summary>The result of <see cref="IyuLowlineSettleService.SettleAsync"/>.</summary>
 /// <param name="Status">How the request ended.</param>
 /// <param name="Detail">For <see cref="IyuLowlineSettleStatus.Refused"/>: why, in the engine's or this service's words.
 /// For the host's log — it can quote stored values, so it is not for the response body.</param>
 /// <param name="SettledAt">For <see cref="IyuLowlineSettleStatus.Settled"/>: when the engine stamped the record.</param>
+/// <param name="Refusal">For <see cref="IyuLowlineSettleStatus.Refused"/>: why.</param>
 public sealed record IyuLowlineSettleOutcome(
     IyuLowlineSettleStatus Status,
     string? Detail = null,
-    DateTimeOffset? SettledAt = null)
+    DateTimeOffset? SettledAt = null,
+    IyuLowlineSettleRefusal? Refusal = null)
 {
     /// <summary>Whether the record was settled.</summary>
     public bool Settled => Status == IyuLowlineSettleStatus.Settled;
@@ -94,7 +114,8 @@ public sealed class IyuLowlineSettleService(
 
         var settler = IyuLowlineSettlerIdentity.Resolve(settings.Settler, user, out var accountMissing);
         if (accountMissing)
-            return new(IyuLowlineSettleStatus.Refused, "the signed-in caller carries no account id claim to name the settler by");
+            return new(IyuLowlineSettleStatus.Refused, "the signed-in caller carries no account id claim to name the settler by",
+                Refusal: IyuLowlineSettleRefusal.AccountIdMissing);
 
         if (string.IsNullOrEmpty(form) || !settings.Engine.Forms.ContainsKey(form))
             return new(IyuLowlineSettleStatus.FormUnknown);
@@ -103,9 +124,9 @@ public sealed class IyuLowlineSettleService(
             return new(IyuLowlineSettleStatus.FormUnknown);
 
         if (string.IsNullOrWhiteSpace(recordId))
-            return new(IyuLowlineSettleStatus.Refused, "a record id is required");
+            return new(IyuLowlineSettleStatus.Refused, "a record id is required", Refusal: IyuLowlineSettleRefusal.RecordIdMissing);
         if (draft is not null && draft.Length > settings.MaxDraftLength)
-            return new(IyuLowlineSettleStatus.Refused, "the draft is larger than the host allows");
+            return new(IyuLowlineSettleStatus.Refused, "the draft is larger than the host allows", Refusal: IyuLowlineSettleRefusal.DraftTooLarge);
 
         var saved = await hook.ReadSavedAsync(recordId, user, cancellationToken);
         if (saved is null)
@@ -143,7 +164,7 @@ public sealed class IyuLowlineSettleService(
             // The engine refused the stored values or the draft and learned nothing. Logged without its message:
             // that message can quote a stored value.
             logger.LogWarning("Lowline refused to settle a record of form {Form}.", form);
-            return new(IyuLowlineSettleStatus.Refused, refusal.Message);
+            return new(IyuLowlineSettleStatus.Refused, refusal.Message, Refusal: IyuLowlineSettleRefusal.NotLearned);
         }
 
         return new(IyuLowlineSettleStatus.Settled, SettledAt: settled.SettledAt);

@@ -15,6 +15,22 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+### Added
+
+- **A form's own authorization policy** — `IyuLowlineOptions.FormPolicies` (form name → policy name), required on top of
+  `Policy`. The routes judge it before reading the body or asking the form's hook, for the caller `Policy` already admitted
+  and with the form's name as the resource, and a caller it refuses is answered by the host's
+  `IAuthorizationMiddlewareResultHandler` like any other policy's. It never signs the caller in again — a form policy that
+  names authentication schemes is refused. A policy named for a form that is not defined stops the host from starting.
+- **`ILowlineRouteRefusals`** — one optional service that answers the routes' refusals in the application's own shape. Each
+  refusal comes as a `LowlineRouteRefusal` (route, form, `LowlineRefusalKind`, the status the route would answer with, and
+  the retry delay of a full backlog; a settle's refusal never carries the engine's words); returning `null`, or registering
+  none, keeps the responses as they were. Successful answers, cross-site requests and policy refusals do not pass through it.
+  Keep the status code: the form element reads it.
+- **`IyuLowlineSettleOutcome.Refusal`** (`IyuLowlineSettleRefusal`) says why a settle was refused — no account id claim, no
+  record id, a draft too long, or the engine refusing the saved record (`NotLearned`: the record stays saved, nothing was
+  learned).
+
 ### Changed
 
 - **The engine is `Lowline` 0.13.0** (from 0.12.2). Nothing in this package's surface changes. Before deploying, two facts

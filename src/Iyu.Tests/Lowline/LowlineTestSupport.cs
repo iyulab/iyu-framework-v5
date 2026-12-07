@@ -55,8 +55,13 @@ public sealed class OrderHook : ILowlineFormHook
 
     public int ValuesMade { get; private set; }
 
-    public Task<LowlineFormContext?> OpenAsync(string recordId, ClaimsPrincipal user, CancellationToken cancellationToken) =>
-        Task.FromResult(Closed.Contains(recordId) ? null : new LowlineFormContext("plant-a", Choices: Choices));
+    public int Opens { get; private set; }
+
+    public Task<LowlineFormContext?> OpenAsync(string recordId, ClaimsPrincipal user, CancellationToken cancellationToken)
+    {
+        Opens++;
+        return Task.FromResult(Closed.Contains(recordId) ? null : new LowlineFormContext("plant-a", Choices: Choices));
+    }
 
     public Task<IReadOnlyDictionary<string, FieldValue>> ValuesAsync(
         string recordId, IReadOnlyDictionary<string, FieldValue> requested, LowlineFormContext context, ClaimsPrincipal user,

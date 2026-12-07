@@ -2540,6 +2540,23 @@ cannot act with the caller's cookie. A form that is not defined, a form with no 
 return for the caller are all 404; a refused settle is 400 without the engine's words, which can quote a stored value.
 The package now references the ASP.NET Core shared framework.
 
+**A form's own permission, and refusals in your shape.** Forms whose callers need different permissions name a policy each
+in `IyuLowlineOptions.FormPolicies` (form → policy name), required on top of `Policy`. The routes judge it before the body
+is read or the hook asked, for the caller `Policy` already admitted and with the form's name as the resource, so one policy
+can also tell forms apart; a caller it refuses gets the host's answer from its `IAuthorizationMiddlewareResultHandler`, the
+same as any other 403. It only narrows and never signs the caller in again: a form policy that names authentication schemes
+is refused when a request reaches it (name the schemes on `Policy`). A policy named for a form that is not defined stops the
+host from starting. An application whose API refuses in one shape of its own (its codes, its language) registers one
+`ILowlineRouteRefusals`: every refusal the routes make comes to it as a `LowlineRouteRefusal` — the route, the form, the
+status the route would answer with and a `LowlineRefusalKind` (`BodyUnreadable`, `BodyTooLarge`, `NotJson`, `FormUnknown`,
+`RecordNotFound`, `InputRefused`, `CheckBacklog`, `Unauthenticated`, `MachineCaller`, `AccountIdMissing`, `DraftTooLarge`,
+`NotLearned`) — and what it returns is the response; `null` keeps the route's own. `NotLearned` is the settle a person should
+hear about: the record stays saved, the engine learned nothing from it. A settle's refusal never carries the engine's
+words, which can quote a stored value. Successful answers, a request from
+another site and a policy's refusal do not pass through it. Keep the status code: the form element reads a failed call's
+status, and `detail` from a Problem Details body. Callers of `IyuLowlineSettleService` get the same distinction from
+`IyuLowlineSettleOutcome.Refusal`.
+
 **Who settled a record.** The engine tells one person's settlements from another's by an opaque id, never a name. Set
 `IyuLowlineOptions.Settler.Salt` (at least 32 characters, kept with your other secrets) and each record carries
 `HMAC-SHA256` of the signed-in caller's account id — the claim named by `Settler.AccountClaimType`, `NameIdentifier` by

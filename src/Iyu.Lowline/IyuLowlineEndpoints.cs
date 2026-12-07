@@ -3,6 +3,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Lowline;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -30,12 +32,17 @@ public static class IyuLowlineEndpoints
     /// request</b> — see <see cref="IyuLowlineSettleService"/>.
     /// </para>
     /// <para>
-    /// The routes require a signed-in caller (or <see cref="IyuLowlineOptions.Policy"/>); there is no anonymous mode. A
+    /// The routes require a signed-in caller (or <see cref="IyuLowlineOptions.Policy"/>); there is no anonymous mode, and a
+    /// form can require a policy of its own on top (<see cref="IyuLowlineOptions.FormPolicies"/>). A
     /// request must be JSON, within <see cref="IyuLowlineOptions.MaxRequestBytes"/>, and same-origin: a browser's
     /// <c>Sec-Fetch-Site</c> other than <c>same-origin</c>, or an <c>Origin</c> that is not this host, is refused with 403,
     /// so a page on another site cannot act with the caller's cookie. A form that is not defined, a record the hook does not
     /// return for the caller and a form with no hook are all 404. A refused settle is 400 without the engine's words, which
     /// can quote a stored value.
+    /// </para>
+    /// <para>
+    /// An application that answers refusals in a shape of its own registers one <see cref="ILowlineRouteRefusals"/>; the
+    /// routes hand it each refusal they make and answer as above where it gives none.
     /// </para>
     /// </remarks>
     public static RouteGroupBuilder MapIyuLowline(this IEndpointRouteBuilder endpoints, string prefix = "/lowline")
@@ -47,10 +54,17 @@ public static class IyuLowlineEndpoints
         if (settings.Policy is { } policy) group.RequireAuthorization(policy);
         else group.RequireAuthorization();
         group.AddEndpointFilter(SameOriginJson);
-        group.MapPost("{form}/propose", ProposeAsync);
-        group.MapPost("{form}/settle", SettleAsync);
+        group.AddEndpointFilter(FormPolicy);
+        group.MapPost("{form}/propose", ProposeAsync).WithMetadata(new LowlineRoute(ProposeRoute));
+        group.MapPost("{form}/settle", SettleAsync).WithMetadata(new LowlineRoute(SettleRoute));
         return group;
     }
+
+    private const string ProposeRoute = "propose";
+    private const string SettleRoute = "settle";
+
+    /// <summary>Which of the two routes an endpoint is, for the refusals its filters make.</summary>
+    private sealed record LowlineRoute(string Name);
 
     private static async ValueTask<object?> SameOriginJson(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
     {
@@ -66,10 +80,76 @@ public static class IyuLowlineEndpoints
 
         // A form post (a request another site can send without asking) is not JSON.
         if (!request.HasJsonContentType())
-            return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        {
+            return Refuse(invocation.HttpContext, LowlineRefusalKind.NotJson, StatusCodes.Status415UnsupportedMediaType,
+                Results.StatusCode(StatusCodes.Status415UnsupportedMediaType));
+        }
 
         return await next(invocation);
     }
+
+    /// <summary>
+    /// The form's own policy — before the body is read or the hook asked — judged for the caller the route group already
+    /// admitted, with the form's name as the resource; a refusal is the host's to answer, as for any other policy.
+    /// </summary>
+    /// <remarks>
+    /// It narrows the group's requirement and never re-authenticates: a policy that names its own authentication schemes would
+    /// put another principal in front of the hook than the one the group admitted, so such a policy is refused outright.
+    /// </remarks>
+    private static async ValueTask<object?> FormPolicy(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
+    {
+        var http = invocation.HttpContext;
+        var settings = http.RequestServices.GetRequiredService<IOptions<IyuLowlineOptions>>().Value;
+        if (http.GetRouteValue("form") is not string form || !settings.FormPolicies.TryGetValue(form, out var name))
+            return await next(invocation);
+
+        var policy = await http.RequestServices.GetRequiredService<IAuthorizationPolicyProvider>().GetPolicyAsync(name)
+            ?? throw new InvalidOperationException(
+                $"The authorization policy '{name}' that {nameof(IyuLowlineOptions)}.{nameof(IyuLowlineOptions.FormPolicies)} "
+                + $"names for the form '{form}' was not found.");
+        if (policy.AuthenticationSchemes.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"The authorization policy '{name}' that {nameof(IyuLowlineOptions)}.{nameof(IyuLowlineOptions.FormPolicies)} "
+                + $"names for the form '{form}' names authentication schemes. A form's policy is judged for the caller the "
+                + $"routes already signed in; name the schemes on {nameof(IyuLowlineOptions)}.{nameof(IyuLowlineOptions.Policy)}.");
+        }
+
+        var result = await http.RequestServices.GetRequiredService<IAuthorizationService>().AuthorizeAsync(http.User, form, policy);
+        if (result.Succeeded)
+            return await next(invocation);
+
+        // As the policy evaluator decides it: a caller who is not signed in is challenged, one who is is forbidden.
+        var authorized = http.User.Identity?.IsAuthenticated == true
+            ? PolicyAuthorizationResult.Forbid(result.Failure)
+            : PolicyAuthorizationResult.Challenge();
+        await http.RequestServices.GetRequiredService<IAuthorizationMiddlewareResultHandler>()
+            .HandleAsync(static _ => Task.CompletedTask, http, policy, authorized);
+        return Results.Empty;
+    }
+
+    /// <summary>The application's answer to a refusal (<see cref="ILowlineRouteRefusals"/>), or the route's own.</summary>
+    private static IResult Refuse(
+        HttpContext http,
+        LowlineRefusalKind kind,
+        int status,
+        IResult own,
+        string? detail = null,
+        TimeSpan? retryAfter = null)
+    {
+        if (http.RequestServices.GetService<ILowlineRouteRefusals>() is not { } refusals)
+            return own;
+        var route = http.GetEndpoint()?.Metadata.GetMetadata<LowlineRoute>()?.Name ?? string.Empty;
+        var form = http.GetRouteValue("form") as string ?? string.Empty;
+        return refusals.Refuse(new LowlineRouteRefusal(route, form, kind, status, detail, retryAfter), http) ?? own;
+    }
+
+    private static IResult Unreadable(HttpContext http) =>
+        Refuse(http, LowlineRefusalKind.BodyUnreadable, StatusCodes.Status400BadRequest,
+            Results.Problem("The request body does not read.", statusCode: StatusCodes.Status400BadRequest));
+
+    private static IResult NotFound(HttpContext http, LowlineRefusalKind kind) =>
+        Refuse(http, kind, StatusCodes.Status404NotFound, Results.NotFound());
 
     private static async Task<IResult> ProposeAsync(
         string form,
@@ -80,11 +160,11 @@ public static class IyuLowlineEndpoints
     {
         var settings = options.Value;
         if (!settings.Engine.Forms.ContainsKey(form) || Hook(hooks, form) is null)
-            return Results.NotFound();
+            return NotFound(http, LowlineRefusalKind.FormUnknown);
 
         var (request, refusal) = await ReadAsync<ProposeRequest>(http, settings.MaxRequestBytes);
         if (request is null || string.IsNullOrWhiteSpace(request.Id) || request.Values is null)
-            return refusal ?? Results.Problem("The request body does not read.", statusCode: StatusCodes.Status400BadRequest);
+            return refusal ?? Unreadable(http);
 
         // The form's hook makes the engine's values from what the request carried (by default, those values unchanged).
         var outcome = await service.ProposeRequestedAsync(form, request.Id, request.Values, http.User, http.RequestAborted);
@@ -98,18 +178,25 @@ public static class IyuLowlineEndpoints
                     : Results.Json(outcome.Proposals, Web);
 
             case IyuLowlineProposeStatus.Refused:
-                // The input here is the caller's own, so the engine's words about it go back to them.
-                return Results.Problem(outcome.Detail, statusCode: StatusCodes.Status400BadRequest);
+                // The service words a refusal so that it may go back to the caller: the engine's words only about the
+                // caller's own values, a sentence that quotes none where the hook made them.
+                return Refuse(http, LowlineRefusalKind.InputRefused, StatusCodes.Status400BadRequest,
+                    Results.Problem(outcome.Detail, statusCode: StatusCodes.Status400BadRequest), detail: outcome.Detail);
 
             case IyuLowlineProposeStatus.CheckBacklog:
                 http.Response.Headers.RetryAfter = ((int)Math.Ceiling((outcome.RetryAfter ?? TimeSpan.Zero).TotalSeconds))
                     .ToString(System.Globalization.CultureInfo.InvariantCulture);
-                return Results.Problem(
-                    "Too many records are awaiting settlement. Settle them, or wait for the oldest to lapse.",
-                    statusCode: StatusCodes.Status429TooManyRequests);
+                return Refuse(http, LowlineRefusalKind.CheckBacklog, StatusCodes.Status429TooManyRequests,
+                    Results.Problem(
+                        "Too many records are awaiting settlement. Settle them, or wait for the oldest to lapse.",
+                        statusCode: StatusCodes.Status429TooManyRequests),
+                    retryAfter: outcome.RetryAfter);
+
+            case IyuLowlineProposeStatus.FormUnknown:
+                return NotFound(http, LowlineRefusalKind.FormUnknown);
 
             default:
-                return Results.NotFound();
+                return NotFound(http, LowlineRefusalKind.RecordNotFound);
         }
     }
 
@@ -122,7 +209,7 @@ public static class IyuLowlineEndpoints
         var settings = options.Value;
         var (request, refusal) = await ReadAsync<SettleRequest>(http, settings.MaxRequestBytes);
         if (request is null || string.IsNullOrWhiteSpace(request.Id))
-            return refusal ?? Results.Problem("The request body does not read.", statusCode: StatusCodes.Status400BadRequest);
+            return refusal ?? Unreadable(http);
 
         var draft = request.Draft is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) } kept
             ? kept.GetRawText()
@@ -133,12 +220,26 @@ public static class IyuLowlineEndpoints
         {
             IyuLowlineSettleStatus.Settled => Results.Json(
                 new SettleResponse(request.Id, outcome.SettledAt!.Value), Web),
-            IyuLowlineSettleStatus.Unauthenticated => Results.Unauthorized(),
-            IyuLowlineSettleStatus.Forbidden => Results.StatusCode(StatusCodes.Status403Forbidden),
-            IyuLowlineSettleStatus.FormUnknown or IyuLowlineSettleStatus.RecordNotFound => Results.NotFound(),
-            _ => Results.Problem("The record was refused.", statusCode: StatusCodes.Status400BadRequest),
+            IyuLowlineSettleStatus.Unauthenticated => Refuse(http, LowlineRefusalKind.Unauthenticated,
+                StatusCodes.Status401Unauthorized, Results.Unauthorized()),
+            IyuLowlineSettleStatus.Forbidden => Refuse(http, LowlineRefusalKind.MachineCaller,
+                StatusCodes.Status403Forbidden, Results.StatusCode(StatusCodes.Status403Forbidden)),
+            IyuLowlineSettleStatus.FormUnknown => NotFound(http, LowlineRefusalKind.FormUnknown),
+            IyuLowlineSettleStatus.RecordNotFound => NotFound(http, LowlineRefusalKind.RecordNotFound),
+            // Never the engine's words, here or to the refusal place: they can quote a stored value.
+            _ => Refuse(http, SettleRefusal(outcome.Refusal), StatusCodes.Status400BadRequest,
+                Results.Problem("The record was refused.", statusCode: StatusCodes.Status400BadRequest)),
         };
     }
+
+    private static LowlineRefusalKind SettleRefusal(IyuLowlineSettleRefusal? refusal) => refusal switch
+    {
+        IyuLowlineSettleRefusal.AccountIdMissing => LowlineRefusalKind.AccountIdMissing,
+        IyuLowlineSettleRefusal.DraftTooLarge => LowlineRefusalKind.DraftTooLarge,
+        // The route refuses a request with no record id before the service sees it.
+        IyuLowlineSettleRefusal.RecordIdMissing => LowlineRefusalKind.BodyUnreadable,
+        _ => LowlineRefusalKind.NotLearned,
+    };
 
     /// <summary>
     /// The proposals, each whose suggestion is a choice in use with <c>"choice": { "key", "name" }</c> added. A suggestion that
@@ -170,7 +271,7 @@ public static class IyuLowlineEndpoints
         where T : class
     {
         if (http.Request.ContentLength > limit)
-            return (null, Results.StatusCode(StatusCodes.Status413PayloadTooLarge));
+            return (null, TooLarge(http));
 
         // A body without a declared length (chunked) is cut off at the limit the same way.
         using var buffer = new MemoryStream();
@@ -179,7 +280,7 @@ public static class IyuLowlineEndpoints
         while ((read = await http.Request.Body.ReadAsync(chunk, http.RequestAborted)) > 0)
         {
             if (buffer.Length + read > limit)
-                return (null, Results.StatusCode(StatusCodes.Status413PayloadTooLarge));
+                return (null, TooLarge(http));
             buffer.Write(chunk, 0, read);
         }
 
@@ -193,6 +294,10 @@ public static class IyuLowlineEndpoints
             return (null, null);
         }
     }
+
+    private static IResult TooLarge(HttpContext http) =>
+        Refuse(http, LowlineRefusalKind.BodyTooLarge, StatusCodes.Status413PayloadTooLarge,
+            Results.StatusCode(StatusCodes.Status413PayloadTooLarge));
 
     private sealed record ProposeRequest(
         [property: JsonPropertyName("id")] string Id,
