@@ -13,6 +13,8 @@ minimum version of this package, which its own release notes state.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
 ### Added
 
 - **The record of an event that reached nobody keeps the payload.** `UnreachedNotification.Payload` is what the raise attached,

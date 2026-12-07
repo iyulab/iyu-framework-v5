@@ -31,6 +31,8 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-08
+
 **Packages affected:** `Iyu.Notifications.EntityFrameworkCore` (needs the next `Iyu.Notifications`).
 
 ### Fixed

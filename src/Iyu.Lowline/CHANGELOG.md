@@ -15,6 +15,8 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-08
+
 ### Added
 
 - **A form's own authorization policy** — `IyuLowlineOptions.FormPolicies` (form name → policy name), required on top of
