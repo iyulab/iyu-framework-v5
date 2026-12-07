@@ -48,6 +48,12 @@ onward; earlier entries state the same consequence in prose where it applies.
   (`UnreachedNotification.Payload`), so it says which occurrence reached nobody. Add the column (nullable text); the host does not
   start until the row maps it.
 
+### Documentation
+
+- `docs/design-principles.md`: the rules that hold across every module — what belongs here and what belongs to the generator,
+  why this library knows nothing upstream yet documents how the stack's parts meet, opt-in modules, refusing early rather than
+  succeeding silently, the read/write pair, and the shared version line.
+
 ## [0.53.0] - 2026-12-07
 
 **Packages affected:** `Iyu.Server.OData`, `Iyu.MainServer`, `Iyu.Notifications.EntityFrameworkCore` (needs `Iyu.Notifications` 0.2.0).

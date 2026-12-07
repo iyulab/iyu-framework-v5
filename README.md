@@ -20,6 +20,9 @@ matter what the model looks like (extension points, cross-cutting mechanisms, wi
 consumer app doesn't reimplement them per project; mdd-booster owns the parts that depend on
 the model itself. Neither side assumes anything about which app is consuming it.
 
+Why the library is shaped this way — the few rules that hold across every module — is in
+[docs/design-principles.md](docs/design-principles.md).
+
 ## What this stack does and does not do
 
 The stack covers an application's **data layer and the server surface in front of it**: you describe your
