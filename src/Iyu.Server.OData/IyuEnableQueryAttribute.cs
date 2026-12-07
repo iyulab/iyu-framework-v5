@@ -43,6 +43,18 @@ public class IyuEnableQueryAttribute : EnableQueryAttribute
         actionExecutedContext.Result = Relabel(actionExecutedContext.Result);
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// A <c>search(…)</c> lifted out of <c>$apply</c> (<see cref="IyuApplySearchAttribute"/>) narrows the rows first, by
+    /// the set's search binder; every option then applies as the stock attribute applies it.
+    /// </remarks>
+    public override IQueryable ApplyQuery(IQueryable queryable, ODataQueryOptions queryOptions)
+    {
+        ArgumentNullException.ThrowIfNull(queryOptions);
+        var settings = new ODataQuerySettings { HandleNullPropagation = HandleNullPropagation };
+        return base.ApplyQuery(IyuApplySearchAttribute.ApplyLifted(queryable, queryOptions, settings), queryOptions);
+    }
+
     private static IActionResult? Relabel(IActionResult? result) => result switch
     {
         BadRequestObjectResult { Value: SerializableError serializable } => QueryRefusal(serializable.CreateODataError()),

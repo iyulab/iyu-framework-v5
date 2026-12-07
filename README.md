@@ -221,7 +221,7 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.Core` | `IyuEntity` base class, marker attributes (`[Lookup]`, `[Rollup]`, `[Computed]`, `[Reference]`), value objects (`PhoneNumber`, `EmailAddress`, `WebUrl`), identity contracts, and the attachment contracts (`IAttachmentStorage`, `FileAccessToken`, `FileAccessTokenService`) |
 | `Iyu.Data` | `IyuDbContext` base + `IyuTimestampInterceptor` (automatic `CreatedAt`/`UpdatedAt`) + `IyuDateTimeOffsetNormalizationInterceptor` (normalizes every saved `DateTimeOffset` to UTC) + EF Core `ValueConverter`s for the value objects |
 | `Iyu.Data.SqlServer` | `AddIyuSqlServerErrors` — names SQL Server's error numbers by their SQLSTATE, so a failed write is classified on SQL Server (see «Write failure responses»). Reference it only on SQL Server |
-| `Iyu.Server.OData` | `IyuEdmModelBuilder.AddEntityPair<TRead,TWrite>(setName)` + generic `IyuODataController<TRead,TWrite>` (CRUD), `$search` binder (searches `[Searchable]` properties when a type declares any, otherwise every string property; a `[Searchable]` reference navigation searches the referenced type's text, one step), `$filter` binder (`in` accepts `[EnumMember]` wire values like `eq`) |
+| `Iyu.Server.OData` | `IyuEdmModelBuilder.AddEntityPair<TRead,TWrite>(setName)` + generic `IyuODataController<TRead,TWrite>` (CRUD), `$search` binder (searches `[Searchable]` properties when a type declares any, otherwise every string property; a `[Searchable]` reference navigation searches the referenced type's text, one step; `$apply=search(…)` applies the same search before the rest of an apply), `$filter` binder (`in` accepts `[EnumMember]` wire values like `eq`) |
 | `Iyu.Server.GraphQL` | `IyuGraphQLSchemaBuilder.AddEntityPair<TRead,TWrite>(queryName, mutationPrefix)` (HotChocolate-based) |
 | `Iyu.MainServer` | Composite — `AddIyuMainServer` / `UseIyuMainServer`; also `AddIyuIdentity` / `MapIyuIdentity` (cookie + JWT bearer sessions; service clients, local credentials and refresh tokens each turned on by their own call). Serves OData; carries no GraphQL dependency |
 | `Iyu.MainServer.GraphQL` | The GraphQL surface for `AddIyuMainServer` — `options.GraphQL`, `/graphql`. Reference it only if the host serves GraphQL (below) |
@@ -1285,6 +1285,20 @@ server's declaration, so refusing would take search away from everyone outside t
 which references were left out in an `Iyu-Search-Excluded` header, so a client does not mistake a narrower search
 for an empty result.
 <!-- pinned-by: SearchableReferenceTests.A_caller_who_may_not_gets_no_match_through_it_and_is_told_which_reference_was_left_out, SearchableReferenceTests.The_dollar_less_search_option_is_held_to_the_same_policy -->
+
+**A total over the rows a search shows — `$apply=search(…)`.** `$apply` is evaluated before every other query option,
+so `$search` next to an aggregating `$apply` searches the aggregated rows and finds nothing. The `search(…)` transformation
+narrows the entity's rows first, by the same rule as `$search` — the searched properties, the step into a searchable
+reference, a reference the caller may not read left out and named in `Iyu-Search-Excluded`:
+
+```
+GET /$data/Orders?$apply=search("late")/filter(Status ne 'Void')/aggregate(Total with sum as total,$count as n)
+```
+
+It is taken among the leading steps — together with any `filter(…)` steps the apply starts with, which select rows the same
+way. After a `groupby` or an `aggregate` it would search their results, which is not served: `400 InvalidQuery`. A caller
+refused a `$search` (a property read policy on the searched set) is refused the same search inside `$apply`.
+<!-- pinned-by: ApplySearchEndToEndTests.A_total_counts_the_rows_the_list_shows_for_the_same_search, ApplySearchEndToEndTests.A_caller_refused_a_search_by_a_property_read_policy_is_refused_it_inside_apply_too, ApplySearchEndToEndTests.A_search_that_is_not_a_leading_step_or_not_a_search_is_refused_as_an_invalid_query -->
 
 **The same search outside OData — `IyuSearch`.** An endpoint that starts from «the rows the list shows for this
 search» — an export, a template download, a report, a bulk action — takes the search text the list sends and asks the

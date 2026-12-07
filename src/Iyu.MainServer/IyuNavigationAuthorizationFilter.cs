@@ -136,7 +136,9 @@ internal sealed class IyuNavigationAuthorizationFilter(string setName) : IAsyncR
         }
 
         // Published before any policy is evaluated: a refused request is a record of what was tried.
-        if (OptionValues(request, "search").Count > 0) reach.Searched.Add(setName);
+        // A search lifted out of $apply (IyuApplySearchAttribute) tests the same properties a $search does.
+        if (OptionValues(request, "search").Count > 0 || context.HttpContext.Items.ContainsKey(IyuApplySearchAttribute.SearchItem))
+            reach.Searched.Add(setName);
         context.HttpContext.Features.Set<IIyuODataReachFeature>(new IyuODataReachFeature(
             setName, PublishedReach(registry, setName, reach, searchAllowed)));
 

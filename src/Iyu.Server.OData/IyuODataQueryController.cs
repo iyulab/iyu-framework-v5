@@ -18,6 +18,7 @@ namespace Iyu.Server.OData;
 /// (<see cref="IyuODataController{TRead,TWrite}"/>) or read-only (<see cref="IyuODataReadOnlyController{TRead}"/>),
 /// and both read through here so a query option, the ETag header and a missing key answer the same way on each.
 /// </remarks>
+[IyuApplySearch]
 public abstract class IyuODataQueryController<TRead> : ODataController
     where TRead : class, IKeyed
 {

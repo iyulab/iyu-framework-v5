@@ -31,7 +31,18 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.MainServer` (a code comment only — no behaviour changes).
+**Packages affected:** `Iyu.Server.OData`, `Iyu.MainServer`.
+
+### Added
+
+- **`$apply=search(…)` — a total over the rows a list shows for a search.** `$apply` is evaluated before every other query
+  option, so `$search` next to `$apply=aggregate(…)` searched the aggregated rows and answered an empty result, and the
+  `search(…)` transformation the aggregation convention provides for this was refused with `400`. It is now taken among the
+  leading steps of `$apply` (with any `filter(…)` steps there) and narrows the entity's rows by the same rule as `$search` —
+  searched properties, searchable references, a reference the caller may not read left out and named in
+  `Iyu-Search-Excluded` — before the rest of the apply runs. A `search(…)` after a grouping or an aggregation is refused
+  with `400 InvalidQuery`. The host's authorization holds it to what it holds `$search` to: a caller refused a search by a
+  property read policy of the searched set is refused it here too.
 
 ### Documentation
 
