@@ -34,6 +34,29 @@ public interface ILowlineFormHook
         Task.FromResult<IReadOnlySet<string>?>(null);
 
     /// <summary>
+    /// The values the engine proposes from, made from what the screen sent — for the <c>propose</c> route only. A form whose
+    /// evidence the server derives (from a catalogue, a parent record, the caller) or whose screen holds keys of its own rather
+    /// than the engine's codes makes them here, so it needs no route of its own. Called after <see cref="OpenAsync"/> admitted
+    /// the caller, with what it answered. The default hands the requested values over unchanged.
+    /// </summary>
+    /// <remarks>
+    /// A host that calls <see cref="IyuLowlineProposeService.ProposeAsync"/> itself has made its values already; this is not
+    /// called then.
+    /// </remarks>
+    /// <param name="recordId">The id the form element uses for the record.</param>
+    /// <param name="requested">The values the request carried, by field.</param>
+    /// <param name="context">What <see cref="OpenAsync"/> answered for this caller and record.</param>
+    /// <param name="user">The signed-in caller.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    Task<IReadOnlyDictionary<string, FieldValue>> ValuesAsync(
+        string recordId,
+        IReadOnlyDictionary<string, FieldValue> requested,
+        LowlineFormContext context,
+        ClaimsPrincipal user,
+        CancellationToken cancellationToken) =>
+        Task.FromResult(requested);
+
+    /// <summary>
     /// Reads the saved record <paramref name="recordId"/> as the application stored it, or <c>null</c> when there is no
     /// such record <em>that <paramref name="user"/> may settle</em>. Answering <c>null</c> for a record the caller may not
     /// see is how the hook keeps one person from settling another's record; the caller cannot tell the two apart.
@@ -46,9 +69,44 @@ public interface ILowlineFormHook
 /// signed-in caller, never from anything the request says of itself.</param>
 /// <param name="Allowed">The choices the caller may pick now, by field — their permissions and active filters; a value
 /// outside them is never suggested. <c>null</c>, or a field left out, allows any value.</param>
+/// <param name="Choices">
+/// A decided field's choices as the screen shows them, by field: the engine's code, the screen's key and name, and whether the
+/// choice is in use. For a field listed here, what may be suggested is the codes in use — narrowed further by
+/// <paramref name="Allowed"/> when it names the field too — and the <c>propose</c> route adds the screen's key and name of the
+/// suggestion to its answer (<c>"choice": { "key", "name" }</c>). <c>null</c>, or a field left out, changes nothing.
+/// </param>
 public sealed record LowlineFormContext(
     string Space,
-    IReadOnlyDictionary<string, IReadOnlyList<string>>? Allowed = null);
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? Allowed = null,
+    IReadOnlyDictionary<string, IReadOnlyList<LowlineChoice>>? Choices = null)
+{
+    /// <summary>
+    /// What may be suggested, by field: <see cref="Allowed"/>, with each field that has <see cref="Choices"/> narrowed to the
+    /// codes in use. <c>null</c> when neither names a field.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>>? Pickable()
+    {
+        if (Choices is not { Count: > 0 }) return Allowed;
+
+        var pickable = Allowed is null
+            ? new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
+            : new Dictionary<string, IReadOnlyList<string>>(Allowed, StringComparer.Ordinal);
+        foreach (var (field, choices) in Choices)
+        {
+            var inUse = choices.Where(c => c.InUse).Select(c => c.Code);
+            pickable[field] = (pickable.TryGetValue(field, out var allowed) ? inUse.Intersect(allowed, StringComparer.Ordinal) : inUse)
+                .Distinct(StringComparer.Ordinal).ToList();
+        }
+        return pickable;
+    }
+}
+
+/// <summary>One choice of a decided field, as the engine and the screen each call it.</summary>
+/// <param name="Code">The value the engine learns and suggests — the same in every installation.</param>
+/// <param name="Key">What the screen holds for it — a row's id, say.</param>
+/// <param name="Name">What a person reads.</param>
+/// <param name="InUse">Whether it may be picked now; a choice out of use is never suggested and its name never sent.</param>
+public sealed record LowlineChoice(string Code, string Key, string Name, bool InUse = true);
 
 /// <summary>A saved record, as the engine needs it: the memory space it belongs to and its decided fields' values.</summary>
 /// <param name="Space">Which records learn together — a workplace, a team, whatever the host keeps apart. Decided by the

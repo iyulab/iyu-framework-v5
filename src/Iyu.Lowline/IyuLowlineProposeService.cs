@@ -34,13 +34,18 @@ public enum IyuLowlineProposeStatus
 /// <param name="Proposals">For <see cref="IyuLowlineProposeStatus.Proposed"/>: what to show, with the answers held back for a
 /// check already left out.</param>
 /// <param name="Detail">For <see cref="IyuLowlineProposeStatus.Refused"/>: why, in the engine's or this service's words — the
-/// values are the caller's own, so they may go back to the caller.</param>
+/// values are the caller's own, so they may go back to the caller. When a form's hook made the values
+/// (<see cref="IyuLowlineProposeService.ProposeRequestedAsync"/>), a sentence that quotes none of them: they may hold what the
+/// application read.</param>
 /// <param name="RetryAfter">For <see cref="IyuLowlineProposeStatus.CheckBacklog"/>: how long until the oldest waiting draw lapses.</param>
+/// <param name="Choices">For <see cref="IyuLowlineProposeStatus.Proposed"/>: the choices the hook gave
+/// (<see cref="LowlineFormContext.Choices"/>), so the caller can show a suggestion by the screen's key and name.</param>
 public sealed record IyuLowlineProposeOutcome(
     IyuLowlineProposeStatus Status,
     IReadOnlyList<Proposal>? Proposals = null,
     string? Detail = null,
-    TimeSpan? RetryAfter = null)
+    TimeSpan? RetryAfter = null,
+    IReadOnlyDictionary<string, IReadOnlyList<LowlineChoice>>? Choices = null)
 {
     /// <summary>Whether the engine proposed.</summary>
     public bool Proposed => Status == IyuLowlineProposeStatus.Proposed;
@@ -78,7 +83,7 @@ public sealed class IyuLowlineProposeService(
     /// <param name="user">The signed-in caller; handed to the hook so it can refuse a record the caller may not work on, and
     /// the settler the check is kept under when the host names settlers.</param>
     /// <param name="cancellationToken">Cancels the hook, the engine and the cache.</param>
-    public async Task<IyuLowlineProposeOutcome> ProposeAsync(
+    public Task<IyuLowlineProposeOutcome> ProposeAsync(
         string form,
         string recordId,
         IReadOnlyDictionary<string, FieldValue> values,
@@ -87,6 +92,42 @@ public sealed class IyuLowlineProposeService(
     {
         ArgumentNullException.ThrowIfNull(values);
         ArgumentNullException.ThrowIfNull(user);
+        return ProposeCoreAsync(form, recordId, null, (_, _) => Task.FromResult(values), user, cancellationToken);
+    }
+
+    /// <summary>
+    /// Proposes for the record <paramref name="recordId"/> of form <paramref name="form"/> from what a screen sent: the form's
+    /// hook makes the engine's values from <paramref name="requested"/> (<see cref="ILowlineFormHook.ValuesAsync"/>) once it
+    /// has admitted the caller. What the <c>propose</c> route calls.
+    /// </summary>
+    /// <param name="form">The form's name, as defined in <c>Engine.Form</c>.</param>
+    /// <param name="recordId">The id the form element uses for the record; it may not be saved yet.</param>
+    /// <param name="requested">The values the request carried, by field.</param>
+    /// <param name="user">The signed-in caller.</param>
+    /// <param name="cancellationToken">Cancels the hook, the engine and the cache.</param>
+    public Task<IyuLowlineProposeOutcome> ProposeRequestedAsync(
+        string form,
+        string recordId,
+        IReadOnlyDictionary<string, FieldValue> requested,
+        ClaimsPrincipal user,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(requested);
+        ArgumentNullException.ThrowIfNull(user);
+        return ProposeCoreAsync(
+            form, recordId, requested,
+            (hook, context) => hook.ValuesAsync(recordId, requested, context, user, cancellationToken),
+            user, cancellationToken);
+    }
+
+    private async Task<IyuLowlineProposeOutcome> ProposeCoreAsync(
+        string form,
+        string recordId,
+        IReadOnlyDictionary<string, FieldValue>? requested,
+        Func<ILowlineFormHook, LowlineFormContext, Task<IReadOnlyDictionary<string, FieldValue>>> makeValues,
+        ClaimsPrincipal user,
+        CancellationToken cancellationToken)
+    {
 
         var settings = options.Value;
         if (string.IsNullOrEmpty(form) || !settings.Engine.Forms.ContainsKey(form))
@@ -102,10 +143,17 @@ public sealed class IyuLowlineProposeService(
         if (context is null)
             return new(IyuLowlineProposeStatus.RecordNotFound);
 
+        // Made only now: a record the caller may not work on never has the application's tables read for it. Outside the
+        // refusal below: the hook is the application's code, and what it throws is its failure, not words for the caller.
+        var values = await makeValues(hook, context);
+        // The engine's words quote the values it was given. They go back to the caller only when those are the caller's own;
+        // values a hook made may hold what the application read for them.
+        var callersOwn = requested is null || ReferenceEquals(values, requested);
+
         try
         {
             var scope = new LowlineScope(form, context.Space);
-            var shown = await forms.ProposeAsync(scope, recordId, values, context.Allowed, cancellationToken);
+            var shown = await forms.ProposeAsync(scope, recordId, values, context.Pickable(), cancellationToken);
 
             // With a settler id (a salt) the server holds some answers back to check the values people then settle; a machine
             // is not checked, and a caller with no account id has no settler to keep the draw under.
@@ -116,11 +164,12 @@ public sealed class IyuLowlineProposeService(
                 shown = await recheck.ApplyAsync(scope, recordId, settler, values, shown, cancellationToken);
             }
 
-            return new(IyuLowlineProposeStatus.Proposed, shown);
+            return new(IyuLowlineProposeStatus.Proposed, shown, Choices: context.Choices);
         }
         catch (ArgumentException refused)
         {
-            return new(IyuLowlineProposeStatus.Refused, Detail: refused.Message);
+            return new(IyuLowlineProposeStatus.Refused,
+                Detail: callersOwn ? refused.Message : "The engine refused the values the form's hook made for this request.");
         }
         catch (IyuLowlineCheckBacklogException backlog)
         {

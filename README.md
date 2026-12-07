@@ -2505,9 +2505,19 @@ tables for a caller, or answers `null` for one that does not exist *or that call
   `Detail` is for your log and can quote a stored value, so it does not belong in a response.
   <!-- pinned-by: IyuLowlineEndpointTests.Values_in_a_settle_request_are_not_read_the_stored_row_is_what_is_learned, IyuLowlineEndpointTests.A_forged_draft_over_http_does_not_sign_the_record, IyuLowlineEndpointTests.A_draft_sent_as_a_string_holding_json_is_refused_and_nothing_is_stored_while_an_object_settles, IyuLowlineEndpointTests.Propose_takes_its_memory_space_from_the_hook_not_the_request, IyuLowlineSettleServiceTests.A_draft_cannot_sign_the_record_name_a_batch_or_claim_a_check, IyuLowlineSettleServiceTests.A_draft_over_the_limit_is_refused_before_the_hook_reads_anything -->
 
-**Proposing without the route.** `IyuLowlineProposeService.ProposeAsync(form, recordId, values, user)` (scoped) is what the
-`propose` route calls, for a host whose proposals rest on values it derives itself — from a catalogue, a parent record, a
-rule of its own domain — rather than on what a request carried. The values are the ones you hand over; the service reads
+**Values the server makes, and choices the screen names its own way.** A form whose evidence the server derives — from a
+catalogue, a parent record, the caller — or whose screen holds keys of its own (a row's id) rather than the engine's codes does
+not need a route of its own. Its hook's `ValuesAsync(recordId, requested, context, user, ct)` makes the engine's values from
+what the screen sent; it is called only after `OpenAsync` admitted the caller, and by default hands the values over unchanged.
+`OpenAsync` can answer `Choices` beside `Allowed`: by decided field, each `LowlineChoice(Code, Key, Name, InUse)`. A field
+with choices may be suggested only its codes in use (narrowed by `Allowed` when that names the field too), and the `propose`
+route adds `"choice": { "key", "name" }` to a proposal whose suggestion is one of them — beside the engine's own fields, which
+stay as the engine's host writes them. A choice out of use is never named.
+<!-- pinned-by: IyuLowlineEndpointTests.Propose_takes_the_values_the_hook_makes_and_names_the_suggestion_by_the_screens_key_and_name, IyuLowlineEndpointTests.A_choice_out_of_use_is_never_suggested_and_never_named, IyuLowlineEndpointTests.The_values_are_not_made_for_a_record_the_hook_does_not_open -->
+
+**Proposing without the route.** `IyuLowlineProposeService.ProposeAsync(form, recordId, values, user)` (scoped) is for a host
+that calls the engine from a route of its own, with values it derived itself; the route calls `ProposeRequestedAsync`, which is
+the same with the hook's `ValuesAsync` in front. The values are the ones you hand over; the service reads
 nothing else. It asks the hook's `OpenAsync` for the memory space and the choices the caller may pick, has the engine
 propose, and — when `Settler.Salt` is set and the caller is a person with an account id — holds some answers back and keeps
 the draw for the settle (below), within the same `MaxPendingChecks` limit as the route. The outcome is a status

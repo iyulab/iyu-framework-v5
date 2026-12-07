@@ -325,6 +325,106 @@ public sealed class IyuLowlineEndpointTests : IAsyncLifetime
         Assert.Equal("red", colour.GetProperty("suggestion").GetProperty("value").GetString());
     }
 
+    private async Task SettleRedForAcme()
+    {
+        for (var i = 0; i < 40; i++)
+        {
+            _hook.Save($"r{i}", "alice", "plant-a", "acme", "red");
+            await _client.SendAsync(Post("/lowline/order/settle", $$"""{"id":"r{{i}}","draft":null}"""));
+        }
+        await _app.Services.GetRequiredService<LowlineForms>().WhenTunedAsync(new LowlineScope("order", "plant-a"));
+    }
+
+    private static readonly Dictionary<string, IReadOnlyList<LowlineChoice>> ColourChoices = new()
+    {
+        ["colour"] = [new LowlineChoice("red", "row-17", "빨강"), new LowlineChoice("blue", "row-18", "파랑")],
+    };
+
+    /// <summary>
+    /// The screen holds its own keys; the hook makes the engine's codes from them, and the answer names the suggestion the way
+    /// the screen does — beside the engine's own fields, which stay as the engine's host writes them.
+    /// </summary>
+    [Fact]
+    public async Task Propose_takes_the_values_the_hook_makes_and_names_the_suggestion_by_the_screens_key_and_name()
+    {
+        await SettleRedForAcme();
+        _hook.Choices = ColourChoices;
+        _hook.MakeValues = requested => new Dictionary<string, FieldValue>
+        {
+            ["customer"] = requested["customer"].Text == "row-3" ? "acme" : "globex",
+        };
+
+        var response = await _client.SendAsync(Post("/lowline/order/propose", """{"id":"new","values":{"customer":"row-3"}}"""));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var shown = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var colour = shown.EnumerateArray().Single(p => p.GetProperty("field").GetString() == "colour");
+        Assert.Equal("red", colour.GetProperty("suggestion").GetProperty("value").GetString());
+        Assert.Equal("row-17", colour.GetProperty("choice").GetProperty("key").GetString());
+        Assert.Equal("빨강", colour.GetProperty("choice").GetProperty("name").GetString());
+        Assert.Equal(1, _hook.ValuesMade);
+    }
+
+    [Fact]
+    public async Task A_choice_out_of_use_is_never_suggested_and_never_named()
+    {
+        await SettleRedForAcme();
+        _hook.Choices = new() { ["colour"] = [new LowlineChoice("red", "row-17", "빨강", InUse: false), new LowlineChoice("blue", "row-18", "파랑")] };
+
+        var response = await _client.SendAsync(Post("/lowline/order/propose", """{"id":"new","values":{"customer":"acme"}}"""));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        var colour = JsonDocument.Parse(body).RootElement.EnumerateArray().Single(p => p.GetProperty("field").GetString() == "colour");
+        Assert.NotEqual("red", colour.TryGetProperty("suggestion", out var s) && s.ValueKind == JsonValueKind.Object
+            ? s.GetProperty("value").GetString() : null);
+        Assert.DoesNotContain("빨강", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("row-17", body, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The hook is the application's code: what it throws is its own failure, not a refusal of the caller's values, so its
+    /// words never come back as a refusal's detail — they may hold what the application read.
+    /// </summary>
+    [Fact]
+    public async Task What_the_hook_throws_while_making_values_is_not_turned_into_a_refusal_for_the_caller()
+    {
+        _hook.MakeValues = _ => throw new ArgumentException("row server-held-7 has no code");
+        using var scope = _app.Services.CreateScope();
+
+        var thrown = await Assert.ThrowsAsync<ArgumentException>(() => scope.ServiceProvider.GetRequiredService<IyuLowlineProposeService>()
+            .ProposeRequestedAsync(
+                "order", "new", new Dictionary<string, FieldValue> { ["customer"] = "acme" },
+                new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "alice")], "Test"))));
+
+        Assert.Contains("server-held-7", thrown.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The values are made only for a caller the hook admitted: the application's tables are not read for a record they may not see.</summary>
+    [Fact]
+    public async Task The_values_are_not_made_for_a_record_the_hook_does_not_open()
+    {
+        _hook.Closed.Add("theirs");
+
+        var response = await _client.SendAsync(Post("/lowline/order/propose", """{"id":"theirs","values":{"customer":"acme"}}"""));
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(0, _hook.ValuesMade);
+    }
+
+    /// <summary>A host that derives its values and calls the service itself has made them already; the hook is not asked again.</summary>
+    [Fact]
+    public async Task The_service_called_with_values_does_not_ask_the_hook_to_make_them()
+    {
+        using var scope = _app.Services.CreateScope();
+        var outcome = await scope.ServiceProvider.GetRequiredService<IyuLowlineProposeService>().ProposeAsync(
+            "order", "new", new Dictionary<string, FieldValue> { ["customer"] = "acme" },
+            new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "alice")], "Test")));
+
+        Assert.True(outcome.Proposed);
+        Assert.Equal(0, _hook.ValuesMade);
+    }
+
     [Fact]
     public async Task Propose_takes_its_memory_space_from_the_hook_not_the_request()
     {

@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Lowline;
 using Microsoft.AspNetCore.Builder;
@@ -85,14 +86,16 @@ public static class IyuLowlineEndpoints
         if (request is null || string.IsNullOrWhiteSpace(request.Id) || request.Values is null)
             return refusal ?? Results.Problem("The request body does not read.", statusCode: StatusCodes.Status400BadRequest);
 
-        // The route hands the service what the request carried; a host that derives the values itself calls the same service.
-        var outcome = await service.ProposeAsync(form, request.Id, request.Values, http.User, http.RequestAborted);
+        // The form's hook makes the engine's values from what the request carried (by default, those values unchanged).
+        var outcome = await service.ProposeRequestedAsync(form, request.Id, request.Values, http.User, http.RequestAborted);
         switch (outcome.Status)
         {
             case IyuLowlineProposeStatus.Proposed:
                 // The engine's types carry their own wire names and enum spellings, so the default serializer writes them as
-                // the engine's own host does.
-                return Results.Json(outcome.Proposals, Web);
+                // the engine's own host does; the screen's key and name of a suggestion are added beside, never instead.
+                return outcome.Choices is { Count: > 0 } choices
+                    ? Results.Json(Named(outcome.Proposals!, choices), Web)
+                    : Results.Json(outcome.Proposals, Web);
 
             case IyuLowlineProposeStatus.Refused:
                 // The input here is the caller's own, so the engine's words about it go back to them.
@@ -135,6 +138,28 @@ public static class IyuLowlineEndpoints
             IyuLowlineSettleStatus.FormUnknown or IyuLowlineSettleStatus.RecordNotFound => Results.NotFound(),
             _ => Results.Problem("The record was refused.", statusCode: StatusCodes.Status400BadRequest),
         };
+    }
+
+    /// <summary>
+    /// The proposals, each whose suggestion is a choice in use with <c>"choice": { "key", "name" }</c> added. A suggestion that
+    /// is a class a value begins with (<c>fit: prefix</c>) is no choice, and a choice out of use is never named.
+    /// </summary>
+    private static JsonArray Named(IReadOnlyList<Proposal> proposals, IReadOnlyDictionary<string, IReadOnlyList<LowlineChoice>> choices)
+    {
+        var named = new JsonArray();
+        foreach (var proposal in proposals)
+        {
+            var node = JsonSerializer.SerializeToNode(proposal, Web)!.AsObject();
+            if (proposal.Suggestion is { } suggestion
+                && !string.Equals(suggestion.Fit, "prefix", StringComparison.Ordinal)
+                && choices.TryGetValue(proposal.Field, out var fieldChoices)
+                && fieldChoices.FirstOrDefault(c => c.InUse && string.Equals(c.Code, suggestion.Value, StringComparison.Ordinal)) is { } choice)
+            {
+                node["choice"] = new JsonObject { ["key"] = choice.Key, ["name"] = choice.Name };
+            }
+            named.Add(node);
+        }
+        return named;
     }
 
     private static ILowlineFormHook? Hook(IEnumerable<ILowlineFormHook> hooks, string form) =>

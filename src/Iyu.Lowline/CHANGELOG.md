@@ -15,6 +15,18 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+### Added
+
+- **A form hook makes the engine's values and names its choices, so a form needs no propose route of its own.**
+  `ILowlineFormHook.ValuesAsync(recordId, requested, context, user, ct)` makes the values the engine proposes from out of what
+  the screen sent — derived evidence, the screen's keys turned into the engine's codes. It runs after `OpenAsync` admitted the
+  caller, only on the `propose` route (`IyuLowlineProposeService.ProposeRequestedAsync`); `ProposeAsync(values)` still takes
+  the values it is handed and reads nothing else. It has a default — the requested values unchanged — so a hook that does not
+  need it is not touched. `LowlineFormContext.Choices` gives a decided field's choices as `LowlineChoice(Code, Key, Name,
+  InUse)`: a field with choices is suggested only its codes in use (narrowed by `Allowed` when that names the field), and the
+  route adds `"choice": { "key", "name" }` to a proposal whose suggestion is one of them. The response is otherwise the
+  engine's own — still an array of the engine's proposals.
+
 ### Fixed
 
 - **A service the host registers before `AddIyuLowline` is the one resolved.** `IyuLowlineSettleService`,
