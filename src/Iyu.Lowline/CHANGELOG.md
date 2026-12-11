@@ -15,6 +15,8 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+## [0.53.1] - 2026-12-12
+
 ### Fixed
 
 - **A permission policy that lists authentication schemes can be a form's policy.** A policy in

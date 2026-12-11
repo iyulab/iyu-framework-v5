@@ -6,6 +6,8 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-12
+
 ### Fixed
 
 - **Behind a proxy that rewrites the scheme or host, a same-origin request is no longer 403.** A browser's
