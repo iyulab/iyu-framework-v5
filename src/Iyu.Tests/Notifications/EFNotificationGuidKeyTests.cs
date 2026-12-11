@@ -59,12 +59,15 @@ public class NotifGuidUnreachedRow : INotificationUnreachedRow
     public DateTimeOffset OccurredAt { get; set; }
 }
 
-/// <summary>An inbox row that keeps its kind as text and implements the contract's member over it.</summary>
+/// <summary>
+/// An inbox row that keeps its kind as text but writes every kind as the same text, so an action request cannot be told from a
+/// notice once stored.
+/// </summary>
 public class NotifTextKindInboxRow : NotifGuidInboxRow, INotificationInboxRow
 {
     public new string Kind { get; set; } = "";
 
-    NotificationKind INotificationInboxRow.Kind { get => Enum.Parse<NotificationKind>(Kind); set => Kind = value.ToString(); }
+    NotificationKind INotificationInboxRow.Kind { get => NotificationKind.Notice; set => Kind = "notice"; }
 }
 
 public class NotifTextKindDb(DbContextOptions<NotifTextKindDb> options) : DbContext(options)
@@ -155,7 +158,7 @@ public sealed class EFNotificationGuidKeyTests : IDisposable
     }
 
     [Fact]
-    public void A_row_that_maps_a_member_the_stores_filter_by_as_another_type_does_not_start()
+    public void A_row_whose_kind_does_not_come_back_as_written_does_not_start()
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -167,7 +170,7 @@ public sealed class EFNotificationGuidKeyTests : IDisposable
 
         var failure = Assert.Throws<InvalidOperationException>(() => provider.GetServices<IHostedService>().ToList());
 
-        Assert.Contains("NotifTextKindInboxRow.Kind (the inbox) as NotificationKind, not String", failure.Message);
+        Assert.Contains("NotifTextKindInboxRow.Kind (the inbox)", failure.Message);
         Assert.DoesNotContain(".Id ", failure.Message);
         Assert.DoesNotContain("RecipientId", failure.Message);
     }
