@@ -31,6 +31,8 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+## [0.55.1] - 2026-12-11
+
 **Packages affected:** `Iyu.Server.OData` (a GET runs its statements asynchronously).
 
 ### Fixed
