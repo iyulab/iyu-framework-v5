@@ -1,9 +1,23 @@
+using System.Collections;
+using System.Linq.Expressions;
+using System.Reflection;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.AspNetCore.OData.Abstracts;
 using Microsoft.AspNetCore.OData.Extensions;
 using Microsoft.AspNetCore.OData.Query;
+using Microsoft.AspNetCore.OData.Query.Container;
+using Microsoft.AspNetCore.OData.Results;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.OData;
+using Microsoft.OData.Edm;
+using Microsoft.OData.UriParser;
+using Microsoft.OData.ModelBuilder.Config;
 
 namespace Iyu.Server.OData;
 
@@ -20,6 +34,15 @@ namespace Iyu.Server.OData;
 /// relabelled here after it has run: <see cref="ODataErrorCodes.InvalidQuery"/> and
 /// <see cref="ODataErrorCodes.KeyNotFound"/>. The message and, where detailed errors are enabled, the
 /// <c>innererror</c> are the attribute's own.
+/// </para>
+/// <para>
+/// Over an EF Core query, every statement the request needs — the page of a list, an unpaged list, the
+/// <c>$count</c> total, <c>/$count</c> and a single entity — runs asynchronously and carries the request's abort
+/// token, so a request the client has left stops its statement. The stock attribute runs them synchronously, inside
+/// the filter or while the response is written, where the token never reaches the database. The query is composed
+/// by the same <see cref="ODataQueryOptions"/> in the same order; only where it is executed differs. Any other
+/// response value (an in-memory sequence, a materialized entity), and a subclass that overrides <c>ApplyQuery</c> or
+/// <c>OnActionExecuted</c>, go through the stock attribute unchanged.
 /// </para>
 /// <para>
 /// Every option the stock attribute takes applies unchanged. A controller that overrides
@@ -54,6 +77,287 @@ public class IyuEnableQueryAttribute : EnableQueryAttribute
         var settings = new ODataQuerySettings { HandleNullPropagation = HandleNullPropagation };
         return base.ApplyQuery(IyuApplySearchAttribute.ApplyLifted(queryable, queryOptions, settings), queryOptions);
     }
+
+    /// <inheritdoc />
+    public override async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(next);
+
+        OnActionExecuting(context);
+        if (context.Result is not null) return;
+
+        var executed = await next();
+        if (!await TryExecuteAsync(executed)) OnActionExecuted(executed);
+    }
+
+    // TODO(upstream): drop this path once Microsoft.AspNetCore.OData pages, counts and reads a single result
+    // asynchronously; in 9.5.0 it does all three synchronously inside OnActionExecuted.
+    /// <summary>
+    /// Composes and runs the query of an EF Core response asynchronously. Returns <see langword="false"/>, having
+    /// done nothing, for a response the stock attribute should handle — not a success, not an EF Core query, or an
+    /// action declared to return <see cref="IAsyncEnumerable{T}"/>.
+    /// </summary>
+    private async Task<bool> TryExecuteAsync(ActionExecutedContext executed)
+    {
+        if (ComposesItself) return false;
+        if (executed.Exception is not null && !executed.ExceptionHandled) return false;
+        if (!IsSuccess(executed.HttpContext.Response.StatusCode)) return false;
+        if (executed.Result is not ObjectResult objectResult) return false;
+        if (objectResult.StatusCode is { } status && !IsSuccess(status)) return false;
+        if (executed.ActionDescriptor is not ControllerActionDescriptor action) return false;
+        if (DeclaresAsyncEnumerable(action.MethodInfo.ReturnType)) return false;
+
+        var single = objectResult.Value as SingleResult;
+        var source = single is not null ? single.Queryable : objectResult.Value as IQueryable;
+        if (source?.Provider is not IAsyncQueryProvider) return false;
+
+        var request = executed.HttpContext.Request;
+        var aborted = executed.HttpContext.RequestAborted;
+
+        ODataQueryOptions options;
+        ODataQuerySettings settings;
+        IQueryable filtered;
+        try
+        {
+            var model = GetModel(source.ElementType, request, action)
+                ?? throw new InvalidOperationException("The query attribute found no EDM model for this request.");
+            options = CreateAndValidateQueryOptions(request, new ODataQueryContext(model, source.ElementType, request.ODataFeature().Path));
+            // A skip token is built from the last row the serializer writes; that path stays the stock attribute's.
+            if (options.Context.DefaultQueryConfigurations?.EnableSkipToken == true)
+            {
+                OnActionExecuted(executed);
+                return true;
+            }
+            settings = Settings(request);
+
+            if (single is not null)
+            {
+                RefuseCollectionOptions(options);
+                var composed = options.ApplyTo(IyuApplySearchAttribute.ApplyLifted(source, options, settings), settings);
+                var entity = await SingleOrDefaultAsync(composed, action, aborted);
+                if (entity is null) executed.Result = KeyNotFound();
+                else objectResult.Value = entity;
+                return true;
+            }
+
+            // The rows the request selects, before any order or page: what $count counts.
+            filtered = options.ApplyTo(
+                IyuApplySearchAttribute.ApplyLifted(source, options, settings), settings, AfterCounting);
+        }
+        catch (Exception e) when (e is ArgumentOutOfRangeException or NotImplementedException or NotSupportedException or InvalidOperationException)
+        {
+            executed.Result = Relabel(new BadRequestObjectResult(CreateErrorResponse("The query specified in the URI is not valid. " + e.Message, e)));
+            return true;
+        }
+
+        var feature = request.ODataFeature();
+        if (request.IsCountRequest())
+        {
+            objectResult.Value = await CountAsync(filtered, aborted);
+            return true;
+        }
+
+        if (options.Count is { Value: true })
+            feature.TotalCount = await CountAsync(filtered, aborted);
+
+        var configuredPage = settings.PageSize ?? ModelBoundPageSize(options.Context);
+        IQueryable query;
+        try
+        {
+            query = ApplyOrder(filtered, options, settings, configuredPage.HasValue);
+            query = options.ApplyTo(query, settings, BeforeCounting | AllowedQueryOptions.OrderBy);
+        }
+        catch (Exception e) when (e is ArgumentOutOfRangeException or NotImplementedException or NotSupportedException or InvalidOperationException)
+        {
+            executed.Result = Relabel(new BadRequestObjectResult(CreateErrorResponse("The query specified in the URI is not valid. " + e.Message, e)));
+            return true;
+        }
+
+        var pageSize = EffectivePageSize(configuredPage, request);
+        if (pageSize is { } size)
+        {
+            var page = await PageAsync(query, size, settings.EnableConstantParameterization, aborted);
+            // The link the stock serializer writes for a cut page when skip tokens are off: this URL with $skip moved on.
+            if (((ITruncatedCollection)page).IsTruncated && request.GetEncodedUrl() is not null && feature.NextLink is null)
+                feature.NextLink = request.GetNextPageLink(size, null, null);
+            objectResult.Value = ((IEnumerable)page).AsQueryable();
+        }
+        else
+        {
+            // No page bounds the result: the serializer streams it, and does so asynchronously, with the abort
+            // token, only when the declared type is IAsyncEnumerable<T>.
+            objectResult.Value = query;
+            objectResult.DeclaredType = typeof(IAsyncEnumerable<>).MakeGenericType(query.ElementType);
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Whether a subclass composes or post-processes the query itself — by overriding <c>ApplyQuery</c> or
+    /// <c>OnActionExecuted</c>. Those hooks run only on the stock path, so such a subclass keeps it: a hook that narrows
+    /// the rows must not be skipped without a word.
+    /// </summary>
+    private bool ComposesItself => _composesItself.GetOrAdd(GetType(), static type =>
+        type != typeof(IyuEnableQueryAttribute)
+        && (DeclaredBelow(type, nameof(ApplyQuery), typeof(IQueryable), typeof(ODataQueryOptions))
+            || DeclaredBelow(type, nameof(ApplyQuery), typeof(object), typeof(ODataQueryOptions))
+            || DeclaredBelow(type, nameof(OnActionExecuted), typeof(ActionExecutedContext))));
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, bool> _composesItself = new();
+
+    private static bool DeclaredBelow(Type type, string name, params Type[] parameters)
+        => type.GetMethod(name, BindingFlags.Public | BindingFlags.Instance, parameters)?.DeclaringType is { } declaring
+           && declaring != typeof(IyuEnableQueryAttribute)
+           && typeof(IyuEnableQueryAttribute).IsAssignableFrom(declaring);
+
+    /// <summary>The options applied before the rows are counted — $apply, $filter, $search.</summary>
+    private const AllowedQueryOptions BeforeCounting = AllowedQueryOptions.Apply | AllowedQueryOptions.Filter
+        | AllowedQueryOptions.Search | AllowedQueryOptions.Count;
+
+    /// <summary>The options applied after the rows are counted.</summary>
+    private const AllowedQueryOptions AfterCounting = AllowedQueryOptions.OrderBy | AllowedQueryOptions.SkipToken
+        | AllowedQueryOptions.Select | AllowedQueryOptions.Expand | AllowedQueryOptions.Skip | AllowedQueryOptions.Top;
+
+    /// <summary>
+    /// The query settings this attribute composes with — the stock attribute's, less the page size, which is applied
+    /// here asynchronously rather than by <see cref="ODataQueryOptions.ApplyTo(IQueryable, ODataQuerySettings)"/>,
+    /// where it runs the page synchronously.
+    /// </summary>
+    private ODataQuerySettings Settings(HttpRequest request) => new()
+    {
+        EnsureStableOrdering = EnsureStableOrdering,
+        HandleNullPropagation = HandleNullPropagation,
+        EnableConstantParameterization = EnableConstantParameterization,
+        EnableCorrelatedSubqueryBuffering = EnableCorrelatedSubqueryBuffering,
+        HandleReferenceNavigationPropertyExpandFilter = HandleReferenceNavigationPropertyExpandFilter,
+        MaxFunctionCallDepth = MaxFunctionCallDepth,
+        TimeZone = request.GetTimeZoneInfo(),
+        PageSize = PageSize > 0 ? PageSize : null,
+    };
+
+    /// <summary>
+    /// The order <see cref="ODataQueryOptions.ApplyTo(IQueryable, ODataQuerySettings)"/> gives the rows: the
+    /// request's <c>$orderby</c>, made stable by the key when the result is cut — by <c>$skip</c>, <c>$top</c> or a
+    /// page size.
+    /// </summary>
+    private static IQueryable ApplyOrder(IQueryable query, ODataQueryOptions options, ODataQuerySettings settings, bool paged)
+    {
+        var orderBy = settings.EnsureStableOrdering && (options.Skip is not null || options.Top is not null || paged)
+            ? options.GenerateStableOrder()
+            : options.OrderBy;
+        if (orderBy is null) return query;
+        if (options.Compute is not null) orderBy.Compute = options.Compute;
+        return orderBy.ApplyTo(query, settings);
+    }
+
+    /// <summary>The page size the set's model declares, as the stock attribute reads it.</summary>
+    private static int? ModelBoundPageSize(ODataQueryContext context)
+    {
+        var model = context.Model;
+        var typeSettings = context.ElementType is IEdmStructuredType type ? model.GetAnnotationValue<ModelBoundQuerySettings>(type) : null;
+        var target = context.Path?.LastOrDefault(segment => segment is not CountSegment);
+        IEdmProperty? property = target switch
+        {
+            NavigationPropertySegment navigation => navigation.NavigationProperty,
+            PropertySegment structural => structural.Property,
+            _ => null,
+        };
+        var propertySettings = property is null ? null : model.GetAnnotationValue<ModelBoundQuerySettings>(property);
+        return propertySettings?.PageSize ?? typeSettings?.PageSize;
+    }
+
+    /// <summary>
+    /// The page this response is cut to: the configured size, lowered (never raised) by a
+    /// <c>Prefer: odata.maxpagesize</c> the client sent. <see langword="null"/> when nothing bounds it.
+    /// </summary>
+    private static int? EffectivePageSize(int? configured, HttpRequest request)
+    {
+        var size = configured ?? -1;
+        if (PreferredMaxPageSize(request) is { } preferred) size = Math.Min(size, preferred);
+        return size > 0 ? size : null;
+    }
+
+    private static int? PreferredMaxPageSize(HttpRequest request)
+    {
+        if (!request.Headers.TryGetValue("Prefer", out var values)) return null;
+        return PreferenceValue(values, "maxpagesize") ?? PreferenceValue(values, "odata.maxpagesize");
+    }
+
+    // The stock attribute's reading of the preference, kept exactly: the first header value naming it, the digits
+    // after its '='.
+    private static int? PreferenceValue(IEnumerable<string?> values, string name)
+    {
+        var value = values.FirstOrDefault(v => v?.Contains(name, StringComparison.OrdinalIgnoreCase) == true);
+        if (string.IsNullOrEmpty(value)) return null;
+        var at = value.IndexOf(name, StringComparison.OrdinalIgnoreCase) + name.Length;
+        if (at >= value.Length || value[at++] != '=') return null;
+        var end = at;
+        while (end < value.Length && char.IsDigit(value[end])) end++;
+        return int.TryParse(value.AsSpan(at, end - at), out var size) && size > 0 ? size : null;
+    }
+
+    /// <summary>A single entity takes <c>$select</c> and <c>$expand</c> only, as the stock attribute requires.</summary>
+    private static void RefuseCollectionOptions(ODataQueryOptions options)
+    {
+        if (options.Filter is not null || options.Count is not null || options.OrderBy is not null
+            || options.Skip is not null || options.Top is not null)
+            throw new ODataException("The query options $filter, $count, $orderby, $skip and $top apply to a collection, not to a single entity.");
+    }
+
+    private static bool IsSuccess(int status) => status is >= 200 and < 300;
+
+    private static bool DeclaresAsyncEnumerable(Type returnType)
+    {
+        if (returnType.IsGenericType && returnType.GetGenericTypeDefinition() == typeof(Task<>)) returnType = returnType.GetGenericArguments()[0];
+        if (returnType.IsGenericType && returnType.GetGenericTypeDefinition() == typeof(ActionResult<>)) returnType = returnType.GetGenericArguments()[0];
+        return returnType.IsGenericType && returnType.GetGenericTypeDefinition() == typeof(IAsyncEnumerable<>);
+    }
+
+    private static Task<long> CountAsync(IQueryable query, CancellationToken cancellationToken)
+        => (Task<long>)Generic(nameof(CountCoreAsync), query.ElementType).Invoke(null, [query, cancellationToken])!;
+
+    private static Task<long> CountCoreAsync<T>(IQueryable<T> query, CancellationToken cancellationToken)
+        => query.LongCountAsync(cancellationToken);
+
+    private static Task<object> PageAsync(IQueryable query, int pageSize, bool parameterize, CancellationToken cancellationToken)
+        => (Task<object>)Generic(nameof(PageCoreAsync), query.ElementType).Invoke(null, [query, pageSize, parameterize, cancellationToken])!;
+
+    // One row past the page says whether there is a next page; TruncatedCollection drops it and records the cut.
+    private static async Task<object> PageCoreAsync<T>(IQueryable<T> query, int pageSize, bool parameterize, CancellationToken cancellationToken)
+    {
+        var take = pageSize + 1;
+        Expression count = parameterize
+            ? Expression.Property(Expression.Constant(new Boxed(take)), nameof(Boxed.Value))
+            : Expression.Constant(take);
+        var limited = query.Provider.CreateQuery<T>(Expression.Call(TakeMethod.MakeGenericMethod(typeof(T)), query.Expression, count));
+        var rows = await limited.ToListAsync(cancellationToken);
+        return new TruncatedCollection<T>(rows, pageSize);
+    }
+
+    private static Task<object?> SingleOrDefaultAsync(IQueryable query, ControllerActionDescriptor action, CancellationToken cancellationToken)
+        => (Task<object?>)Generic(nameof(SingleOrDefaultCoreAsync), query.ElementType).Invoke(null, [query, action, cancellationToken])!;
+
+    // Read as the stock attribute reads it — the statement as composed, stopping at a second row — so no row limit
+    // without an order is added to it.
+    private static async Task<object?> SingleOrDefaultCoreAsync<T>(IQueryable<T> query, ControllerActionDescriptor action, CancellationToken cancellationToken)
+    {
+        await using var rows = query.AsAsyncEnumerable().GetAsyncEnumerator(cancellationToken);
+        if (!await rows.MoveNextAsync()) return null;
+        var first = rows.Current;
+        if (await rows.MoveNextAsync())
+            throw new InvalidOperationException($"The action '{action.ActionName}' on controller '{action.ControllerName}' returned a SingleResult containing more than one element.");
+        return first;
+    }
+
+    private static readonly MethodInfo TakeMethod = typeof(Queryable).GetMethods()
+        .Single(m => m.Name == nameof(Queryable.Take) && m.GetParameters()[1].ParameterType == typeof(int));
+
+    private static MethodInfo Generic(string name, Type elementType)
+        => typeof(IyuEnableQueryAttribute).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static)!.MakeGenericMethod(elementType);
+
+    // A captured value, so EF Core sends the page size as a parameter — one plan for every page size.
+    private sealed class Boxed(int value) { public int Value { get; } = value; }
 
     private static IActionResult? Relabel(IActionResult? result) => result switch
     {

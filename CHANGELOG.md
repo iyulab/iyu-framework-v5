@@ -31,6 +31,20 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.Server.OData` (a GET runs its statements asynchronously).
+
+### Fixed
+
+- **`Iyu.Server.OData`: a GET runs its statements asynchronously and stops when the client leaves.** The page of a list,
+  an unpaged list, the `$count` total, `/$count` and a single entity ran synchronously — inside the query filter, or while
+  the response was written — so a request the client had abandoned still ran its statement to the end, on a blocked
+  thread. Over an Entity Framework Core query each statement now runs asynchronously with the request's abort token. The
+  query is composed by the same OData options in the same order, so the rows, `@odata.count` and
+  `@odata.nextLink` are unchanged. A response that is not an EF Core query (an in-memory sequence), and a subclass of
+  `IyuEnableQueryAttribute` that overrides `ApplyQuery` or `OnActionExecuted`, take the stock attribute's path as before.
+  Under the error responses `UseIyuMainServer` installs, a request the client has left before its response starts ends as
+  `499` with nothing logged at Warning or above.
+
 ## [0.55.0] - 2026-12-11
 
 **Packages affected:** `Iyu.MainServer` (a patched `Microsoft.Bcl.Cryptography`), `Iyu.Notifications.EntityFrameworkCore` (a row's own kind type), `Iyu.Server.OData` (`$search` text as a parameter), and — Microsoft.\* references from 10.0.14 to 10.0.16 only — `Iyu.Data`, `Iyu.Data.SqlServer`, `Iyu.DocConvert`, `Iyu.Lowline.EntityFrameworkCore`, `Iyu.MainServer.OpenIdConnect`, `Iyu.Report`.
