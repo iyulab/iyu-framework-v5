@@ -1824,6 +1824,45 @@ up means rekeying rows that already exist.
 > registration. That does not change anything above: what reaches this framework is the pair and
 > the declaration, and the write contract is the same either way.
 
+### Reading what changed since last time
+
+A collector, a cache or an offline client that follows a dataset needs the rows changed and removed since it last read,
+without missing a row whose transaction commits late. Turn the change record on for the datasets it follows:
+
+```csharp
+builder.Services.AddIyuChangeFeed<AppDbContext, ChangeRecord>(o => o.Track<Order>("orders"));
+```
+
+`ChangeRecord` is an entity of your own model implementing `IIyuChangeRecord`. Declared in M3L, it is:
+
+```markdown
+## ChangeRecord : Timestampable @internal
+- id: identifier @pk
+- dataset: string(100)
+- key: string(100)
+- removed: boolean
+- at: timestamp
+- seq: writesequence @index
+```
+
+and one line of your own completes it: `public partial class ChangeRecord : IIyuChangeRecord { }`. `writesequence` makes
+`Seq` a column the database writes — a SQL Server `rowversion`, or a PostgreSQL `xid8` defaulting to
+`pg_current_xact_id()` — mapped as a computed `long`. `@internal` keeps the record off the OData and GraphQL surfaces: a set
+over it would let a caller write change rows, or read every dataset's keys past their policies, so the host does not start
+while one is registered on OData. Saving a tracked entity adds a record row in the same transaction. `IIyuChangeFeed.ReadAsync`
+returns the changes after a token in commit order, the next token, and `CaughtUpTo` — every change committed before that
+time has been read. A row is read only once no older transaction can still commit below it, so a late commit is read late,
+never skipped. Take `StartFromNowAsync` before reading a whole dataset, so what changes while you read comes next time. `CaughtUpTo` stays put while any older write transaction is open — on SQL Server
+one writing any `rowversion` table of the database, on PostgreSQL any write transaction of the server, since transaction
+ids are shared by the whole cluster — so a long transaction delays it and never makes it wrong. Read outside a
+transaction.
+
+Set `o.Retention` to keep changes for a while only: older ones are purged, and a token from before them is refused with
+`ChangeFeedTokenExpiredException` — read the dataset again. The record holds keys and kinds only; read the rows through
+the dataset's ordinary read path, under its policies. Every reader the set admits may learn the keys it names, so a
+dataset whose rows a query filter narrows is tracked only with `Track<T>(keysVisibleToEveryReader: true)`. Writes
+that bypass `SaveChanges` (`ExecuteUpdate`, `ExecuteDelete`, raw SQL, a database cascade) are not recorded.
+
 ### Field descriptions
 
 A read type property carrying `[Display(Description = "...")]` — the standard

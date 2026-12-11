@@ -31,8 +31,32 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.VaultAI` (its rule for a request another site started is now source it shares with the
-packages on their own lines; it behaves as before).
+**Packages affected:** `Iyu.Data` (a change record a reader can resume from), `Iyu.MainServer` (attaches and checks it),
+`Iyu.VaultAI` (its rule for a request another site started is now source it shares with the packages on their own lines;
+it behaves as before).
+
+### Added
+
+- **`Iyu.Data`: a dataset's changes, read from where a reader last stood.** `AddIyuChangeFeed<TContext, TRecord>(o =>
+  o.Track<TEntity>())` records every add, change and removal of a tracked entity that `SaveChanges` saves, as a row of the
+  application's own `IIyuChangeRecord` entity written in the same transaction — the key and the kind, never the content.
+  `IIyuChangeFeed.ReadAsync(dataset, token, pageSize)` returns the changes after a token in commit order, the next token,
+  and `CaughtUpTo`: every change committed before that time has been read. Rows are ordered by a sequence the database
+  writes (SQL Server `rowversion`, PostgreSQL `xid8` defaulting to `pg_current_xact_id()`, mapped as a computed `long`) and
+  read only below the lowest sequence an open transaction may still hold, so a transaction that commits late is read late
+  and never skipped; while one holds the bound back, `CaughtUpTo` does not move. On SQL Server the reads skip locked rows,
+  so a reader does not wait on an open write with `READ_COMMITTED_SNAPSHOT` off. `StartFromNowAsync` gives a token with no
+  rows, for a reader about to read the whole dataset. Read outside a transaction; a read inside one is refused. With
+  `o.Retention` set, older changes are purged in batches (hourly at most, by `AddIyuMainServer`) below a floor that is
+  committed first and never lowered, even by two hosts purging at once; a token that stands before the floor is refused
+  with `ChangeFeedTokenExpiredException`, never read past the gap.
+- `AddIyuMainServer` attaches the recording interceptor after the write rules, and the host does not start when the
+  record entity, a tracked entity or the database cannot keep the record whole: a record without a computed, indexed
+  `long` `Seq`, a tracked entity whose key the database generates or that has more than one key column, a global query
+  filter not declared safe for its keys (`Track(keysVisibleToEveryReader: true)`), a database other than SQL
+  Server or PostgreSQL without a `ChangeFeedDialect` set, or an OData set over the record's table. A change to an owned
+  part only is recorded as a change of its owner. Writes that bypass `SaveChanges` — `ExecuteUpdate`,
+  `ExecuteDelete`, raw SQL, a database cascade — are not recorded.
 
 ## [0.55.1] - 2026-12-11
 

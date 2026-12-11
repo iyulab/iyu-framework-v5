@@ -78,7 +78,12 @@ public static class MainServerExtensions
         {
             configureDb(db);
             db.AddInterceptors(sp.GetRequiredService<Iyu.Data.WriteRules.IyuWriteRuleInterceptor>());
+            // After the write rules, so the change record describes the save the rules leave (AddIyuChangeFeed).
+            if (sp.GetService<Iyu.Data.ChangeFeed.IyuChangeFeedInterceptor>() is { } changeFeed)
+                db.AddInterceptors(changeFeed);
         });
+        services.AddHostedService(sp => new ChangeFeedModelCheck(sp));
+        services.AddHostedService<ChangeFeedPurge>();
         // Let the generic OData controller and any other consumer resolve the
         // base class IyuDbContext from DI without knowing the concrete type.
         services.AddScoped<IyuDbContext>(sp => sp.GetRequiredService<TContext>());

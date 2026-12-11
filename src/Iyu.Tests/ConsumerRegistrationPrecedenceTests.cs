@@ -50,6 +50,7 @@ public class ConsumerRegistrationPrecedenceTests
         [typeof(Iyu.Lowline.ILowlineRecordIndex)] = "what the Entity Framework AddIyuLowline is for — the host's own tables",
         [typeof(Iyu.Lowline.EntityFrameworkCore.EFLowlineStore<Iyu.Tests.Lowline.LowlineTestDb, Iyu.Tests.Lowline.LowlineTestRecord, Iyu.Tests.Lowline.LowlineTestTuning>)] =
             "the Entity Framework AddIyuLowline's own store, by its concrete type",
+        [typeof(Iyu.Data.ChangeFeed.ChangeFeedRegistration)] = "built from AddIyuChangeFeed's own type arguments and configure callback",
         [typeof(Iyu.Core.Attachments.IAttachmentStorage)] =
             "what a storage overload of AddIyuFileGateway is for — a host with a backend of its own calls the overload without storage",
     };
@@ -114,6 +115,8 @@ public class ConsumerRegistrationPrecedenceTests
             ["AddIyuNotifications (Entity Framework)"] = s => Iyu.Notifications.EntityFrameworkCore.IyuNotificationsEntityFrameworkCoreExtensions
                 .AddIyuNotifications<Iyu.Tests.Notifications.NotifTestDb, Iyu.Tests.Notifications.NotifInboxRow,
                     Iyu.Tests.Notifications.NotifUnreachedRow, Iyu.Tests.Notifications.NotifTargetRow>(s, _ => { }),
+            ["AddIyuChangeFeed"] = s => Iyu.Data.ChangeFeed.ChangeFeedServiceCollectionExtensions
+                .AddIyuChangeFeed<Iyu.Tests.Data.CfContext, Iyu.Tests.Data.CfRecord>(s, o => o.Track<Iyu.Tests.Data.CfItem>()),
             ["AddIyuML"] = s => Iyu.ML.IyuMLServiceCollectionExtensions.AddIyuML(s, _ => { }),
             ["AddIyuMLEntityFramework"] = s => Iyu.ML.EntityFrameworkCore.IyuMLEntityFrameworkExtensions
                 .AddIyuMLEntityFramework<Iyu.Tests.ML.MLTestDb>(s, ef => ef.Dataset<Iyu.Tests.ML.MLReading>("readings", d => d.Feature(r => r.Temperature))),
