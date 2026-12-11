@@ -15,6 +15,8 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-11
+
 ### Fixed
 
 - **A proposal with a value in the wrong place is a 400, not a 500.** Several values for a field that takes one stopped

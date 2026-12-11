@@ -31,6 +31,10 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-11
+
+**Packages affected:** `Iyu.MainServer` (a patched `Microsoft.Bcl.Cryptography`), `Iyu.Notifications.EntityFrameworkCore` (a row's own kind type), `Iyu.Server.OData` (`$search` text as a parameter), and — Microsoft.\* references from 10.0.14 to 10.0.16 only — `Iyu.Data`, `Iyu.Data.SqlServer`, `Iyu.DocConvert`, `Iyu.Lowline.EntityFrameworkCore`, `Iyu.MainServer.OpenIdConnect`, `Iyu.Report`.
+
 ### Security
 
 - **`Iyu.MainServer` lifts `Microsoft.Bcl.Cryptography` to 10.0.16** (advisory GHSA-jhxf-6qff-p2jg, a denial of service in

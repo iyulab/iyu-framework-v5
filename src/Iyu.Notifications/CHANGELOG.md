@@ -13,6 +13,10 @@ minimum version of this package, which its own release notes state.
 
 ## [Unreleased]
 
+### Changed
+
+- Microsoft.Extensions.\* references move from 10.0.14 to 10.0.16.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
