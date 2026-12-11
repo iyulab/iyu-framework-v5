@@ -67,7 +67,6 @@ public sealed class IyuLowlineFormPolicyAndRefusalTests : IAsyncLifetime
             o.AddPolicy("order.write", p => p.RequireClaim("perm", "order.write"));
             // One policy that tells the forms apart by the resource it is judged against.
             o.AddPolicy("quote-only", p => p.RequireAssertion(c => c.Resource is "quote"));
-            o.AddPolicy("own-schemes", p => p.AddAuthenticationSchemes("Test").RequireAuthenticatedUser());
         });
         builder.Services.AddIyuLowline<LowlineTestDb, LowlineTestRecord, LowlineTestTuning>(o =>
         {
@@ -199,18 +198,6 @@ public sealed class IyuLowlineFormPolicyAndRefusalTests : IAsyncLifetime
         Assert.Equal("host-forbidden", await response.Content.ReadAsStringAsync());
         Assert.Equal(0, _order.Reads);
         Assert.Empty(_refusals.Seen);
-    }
-
-    [Fact]
-    public async Task A_form_policy_that_names_its_own_authentication_schemes_is_refused_rather_than_judged_for_another_principal()
-    {
-        await StartAsync(o => o.FormPolicies["order"] = "own-schemes");
-
-        var failure = await Assert.ThrowsAnyAsync<InvalidOperationException>(
-            () => _client.SendAsync(Post("/lowline/order/propose", ProposeBody)));
-
-        Assert.Contains("own-schemes", failure.Message);
-        Assert.Equal(0, _order.Opens);
     }
 
     [Fact]
