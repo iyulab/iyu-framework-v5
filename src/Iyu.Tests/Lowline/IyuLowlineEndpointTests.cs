@@ -200,6 +200,15 @@ public sealed class IyuLowlineEndpointTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Propose_refuses_several_values_for_a_field_that_takes_one_as_the_callers_mistake()
+    {
+        var response = await _client.SendAsync(Post("/lowline/order/propose", """{"id":"new","values":{"customer":["a","b"]}}"""));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("customer", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task A_refused_settle_is_400_and_does_not_repeat_the_stored_value()
     {
         _hook.Save("r1", "alice", "plant-a", "acme", "stored-secret-value");

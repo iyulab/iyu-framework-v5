@@ -296,6 +296,34 @@ public sealed class IyuLowlineFormPolicyAndRefusalTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_proposal_the_engine_refuses_for_the_callers_own_values_carries_the_engines_words()
+    {
+        await StartAsync(refusals: true);
+
+        var response = await _client.SendAsync(Post("/lowline/order/propose", """{"id":"new","values":{"customer":["a","b"]}}"""));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var seen = Assert.Single(_refusals.Seen);
+        Assert.Equal((LowlineRefusalKind.InputRefused, 400), (seen.Kind, seen.StatusCode));
+        Assert.Contains("customer", seen.Detail);
+    }
+
+    [Fact]
+    public async Task A_proposal_the_engine_refuses_for_values_the_hook_made_quotes_none_of_them()
+    {
+        await StartAsync(refusals: true);
+        _order.MakeValues = _ => new Dictionary<string, FieldValue> { ["customer"] = FieldValue.Many(["server-made-1", "server-made-2"]) };
+
+        var response = await _client.SendAsync(Post("/lowline/order/propose", ProposeBody));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var seen = Assert.Single(_refusals.Seen);
+        Assert.Equal(LowlineRefusalKind.InputRefused, seen.Kind);
+        Assert.DoesNotContain("server-made", seen.Detail);
+        Assert.DoesNotContain("server-made", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task A_settle_the_engine_refuses_is_told_as_not_learned_without_the_engines_words()
     {
         await StartAsync(refusals: true);

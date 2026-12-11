@@ -15,6 +15,15 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+### Fixed
+
+- **A proposal with a value in the wrong place is a 400, not a 500.** Several values for a field that takes one stopped
+  the engine instead of being refused, so `propose` answered 500. The engine is now
+  `Lowline` 0.14.0 (from 0.13.0), which refuses them as input: the route answers 400 and an `ILowlineRouteRefusals` is told
+  `InputRefused`, with the engine's sentence in `Detail` when the values were the caller's own and a sentence that quotes
+  none when the form's hook made them. Nothing in this package's surface changes; 0.14.0 adds an optional constructor
+  parameter to `LowlineForms`, which this package does not call.
+
 ## [0.52.0] - 2026-12-08
 
 ### Added
