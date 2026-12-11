@@ -19,8 +19,12 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.14" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.23.0" />
+    <!-- TODO(upstream: Microsoft.IdentityModel.Tokens): raises a transitive dependency past security advisory
+         GHSA-jhxf-6qff-p2jg — IdentityModel 8.23.0 (and 8.25.0) bring Microsoft.Bcl.Cryptography 10.0.2 (affected).
+         Remove once IdentityModel carries a patched one. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>

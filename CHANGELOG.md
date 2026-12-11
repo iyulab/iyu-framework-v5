@@ -31,6 +31,18 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+### Security
+
+- **`Iyu.MainServer` lifts `Microsoft.Bcl.Cryptography` to 10.0.16** (advisory GHSA-jhxf-6qff-p2jg, a denial of service in
+  .NET). `Microsoft.IdentityModel.Tokens` — reached through `Microsoft.AspNetCore.Authentication.JwtBearer` and
+  `System.IdentityModel.Tokens.Jwt` — still asks for 10.0.2, which is affected, so a host restoring with NuGet audit as an
+  error stopped at `NU1903`. `Iyu.MainServer` now references the patched version directly; a host that pinned it itself can
+  drop the pin.
+
+### Changed
+
+- Microsoft.AspNetCore.\*, Microsoft.EntityFrameworkCore.\* and Microsoft.Extensions.\* references move from 10.0.14 to 10.0.16.
+
 ## [0.54.0] - 2026-12-08
 
 **Packages affected:** `Iyu.Notifications.EntityFrameworkCore` (needs the next `Iyu.Notifications`).
