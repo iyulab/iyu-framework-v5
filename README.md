@@ -2722,10 +2722,16 @@ transaction you began on the same context an item is committed or rolled back wi
   `string INotificationInboxRow.Id { get => Id.ToString("N"); set => Id = Guid.Parse(value); }` — and keeps its own typed
   property; the ids this package makes are `Guid`s in that form. The stores compare `Id` and `RecipientId` in the type the
   context maps them as (`string`, `Guid`, `int` or `long`), so a user id in another spelling of the same `Guid` finds its items.
+- **A kind of your own.** A generated entity whose `Kind` (inbox) or `Reason` (unreached record) is an enum of the application's
+  own — other names, other numbers — or text implements the contract's member over it the same way:
+  `NotificationKind INotificationInboxRow.Kind { get => Kind == AppKind.action ? NotificationKind.ActionRequest : NotificationKind.Notice; set => … }`.
+  The stores compare the mapped column with what your implementation writes for each contract value, so the inbox filter and
+  the clean-up work on it. At start every contract value is written through your member and read back; if one comes back as
+  something else, two are written alike, or one is written as `null`, the host does not start and the message says which.
   Every other member must be mapped as the type the contract gives it; a context that maps one some other way does not start
   (the check names the row, the member and the type), where it would otherwise compare a column with what it is not and find
   nothing.
-  <!-- pinned-by: EFNotificationGuidKeyTests.Rows_with_guid_keys_are_listed_read_handled_and_withdrawn, EFNotificationGuidKeyTests.A_row_that_maps_a_member_the_stores_filter_by_as_another_type_does_not_start -->
+  <!-- pinned-by: EFNotificationGuidKeyTests.Rows_with_guid_keys_are_listed_read_handled_and_withdrawn, EFNotificationGuidKeyTests.A_row_whose_kind_does_not_come_back_as_written_does_not_start, EFNotificationOwnKindTests.A_kind_of_the_applications_own_enum_is_written_filtered_and_read_through_the_rows_correspondence, EFNotificationOwnKindTests.The_purge_tells_a_notice_from_an_open_action_request_in_the_applications_own_kind, EFNotificationOwnKindTests.A_kind_kept_as_text_is_filtered_through_the_rows_correspondence, EFNotificationOwnKindTests.An_unreached_reason_of_the_applications_own_enum_is_written_and_read_back -->
 - **Saving.** The Entity Framework stores call `SaveChangesAsync` on your context, so outside a transaction they also save
   whatever else you had added to it. To raise or withdraw inside a unit of work that saves once at its end, begin a transaction on
   the same context first: the notification rows and your changes then commit or roll back together.

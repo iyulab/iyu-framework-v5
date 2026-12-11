@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 
 namespace Iyu.Notifications.EntityFrameworkCore;
@@ -43,7 +44,9 @@ public sealed class EFNotificationInbox<TContext, TRow>(TContext context) : INot
 
         var query = context.Set<TRow>().AsNoTracking().WhereKey(context, nameof(INotificationInboxRow.RecipientId), recipientId);
         if (filter.UnreadOnly) query = query.Where(r => r.ReadAt == null);
-        if (filter.OpenActionRequestsOnly) query = query.Where(r => r.Kind == NotificationKind.ActionRequest && r.HandledAt == null && r.WithdrawnAt == null);
+        if (filter.OpenActionRequestsOnly)
+            query = query.Where(RowValues.Is<TRow>(context, nameof(INotificationInboxRow.Kind), NotificationKind.ActionRequest))
+                .Where(r => r.HandledAt == null && r.WithdrawnAt == null);
 
         var rows = await query.OrderByDescending(r => r.CreatedAt).Take(Math.Max(filter.Take, 0)).ToListAsync(cancellationToken);
         return rows.Select(ToItem).ToList();
@@ -111,10 +114,17 @@ public sealed class EFNotificationInbox<TContext, TRow>(TContext context) : INot
     /// </remarks>
     public Task<int> PurgeAsync(DateTimeOffset cutoff, CancellationToken cancellationToken = default) =>
         context.Set<TRow>()
-            .Where(r => (r.Kind == NotificationKind.Notice && r.CreatedAt < cutoff)
-                        || (r.Kind == NotificationKind.ActionRequest && r.HandledAt != null && r.HandledAt < cutoff)
-                        || (r.Kind == NotificationKind.ActionRequest && r.HandledAt == null && r.WithdrawnAt != null && r.WithdrawnAt < cutoff))
+            .Where(Notice.And(r => r.CreatedAt < cutoff)
+                .Or(ActionRequest.And(r => r.HandledAt != null && r.HandledAt < cutoff))
+                .Or(ActionRequest.And(r => r.HandledAt == null && r.WithdrawnAt != null && r.WithdrawnAt < cutoff)))
             .ExecuteDeleteAsync(cancellationToken);
+
+    // The kind is compared as the mapped property holds it: an application whose rows keep a kind of their own implements the
+    // contract's member over it, and a comparison through that member would compare one enum with a column of another.
+    private Expression<Func<TRow, bool>> Notice => RowValues.Is<TRow>(context, nameof(INotificationInboxRow.Kind), NotificationKind.Notice);
+
+    private Expression<Func<TRow, bool>> ActionRequest =>
+        RowValues.Is<TRow>(context, nameof(INotificationInboxRow.Kind), NotificationKind.ActionRequest);
 
     // The item and the user are compared as the mapped properties hold them: an application whose rows keep Guid keys implements the
     // string members over them, and a comparison through those members would send a string to a Guid column.

@@ -39,6 +39,14 @@ onward; earlier entries state the same consequence in prose where it applies.
   error stopped at `NU1903`. `Iyu.MainServer` now references the patched version directly; a host that pinned it itself can
   drop the pin.
 
+### Fixed
+
+- **`Iyu.Notifications.EntityFrameworkCore`: a row may keep its kind in the application's own type.** An inbox row whose `Kind`
+  — or an unreached row whose `Reason` — is an enum the application generated (other names, other numbers) or text, with the
+  contract's member implemented over it, stopped the host at start, so a generated entity could not serve as a row at all.
+  The stores now compare those columns with what the row's own implementation writes for each contract value, and the start
+  check accepts such a member when every contract value is written as a value of its own and read back as itself.
+
 ### Changed
 
 - Microsoft.AspNetCore.\*, Microsoft.EntityFrameworkCore.\* and Microsoft.Extensions.\* references move from 10.0.14 to 10.0.16.

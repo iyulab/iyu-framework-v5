@@ -122,8 +122,16 @@ internal sealed class EFNotificationModelCheck : IHostedService
                 var property = mapped.FindProperty(member.Name);
                 if (property is null)
                     problems.Add($"map {entity.Name}.{member.Name} ({role})");
-                else if (property.ClrType != member.PropertyType
-                         && !(KeyMembers.Contains(member.Name) && RowKeys.Supported.Contains(property.ClrType)))
+                else if (property.ClrType == member.PropertyType)
+                    continue;
+                else if (RowValues.Members.Contains(member.Name))
+                {
+                    // A kind of the application's own (its enum, or text) stands for the contract's when the row's implementation
+                    // writes each contract value as a value of its own and reads it back as itself.
+                    if (RowValues.Problem(entity, property, member) is { } why)
+                        problems.Add($"implement {entity.Name}.{member.Name} ({role}) over its {property.ClrType.Name} so that {why}");
+                }
+                else if (!(KeyMembers.Contains(member.Name) && RowKeys.Supported.Contains(property.ClrType)))
                     problems.Add($"map {entity.Name}.{member.Name} ({role}) as {Describe(member.PropertyType, member.Name)}, not {property.ClrType.Name}");
             }
         }
