@@ -2535,8 +2535,10 @@ to either: `propose` takes `{ "id", "values" }` and answers what to show for eac
 records belong to and which choices they may pick; a request cannot name its own space, and `settle` takes no values
 from the request at all. The routes require a signed-in caller (or `IyuLowlineOptions.Policy`) — there is no anonymous
 mode — and a request must be JSON within `IyuLowlineOptions.MaxRequestBytes` (256 KiB by default) and same-origin: a
-`Sec-Fetch-Site` other than `same-origin`, or an `Origin` that is not this host, is 403, so a page on another site
-cannot act with the caller's cookie. A form that is not defined, a form with no hook, and a record the hook does not
+`Sec-Fetch-Site` other than `same-origin` is 403 — or, from a client that does not send it, an `Origin` (failing that a
+`Referer`) that is not this host — so a page on another site cannot act with the caller's cookie. The browser's
+`Sec-Fetch-Site` decides when it is sent, so a proxy in front of the host that rewrites its scheme or host does not turn
+the page's own requests away. A form that is not defined, a form with no hook, and a record the hook does not
 return for the caller are all 404; a refused settle is 400 without the engine's words, which can quote a stored value.
 The package now references the ASP.NET Core shared framework.
 
@@ -2544,9 +2546,11 @@ The package now references the ASP.NET Core shared framework.
 in `IyuLowlineOptions.FormPolicies` (form → policy name), required on top of `Policy`. The routes judge it before the body
 is read or the hook asked, for the caller `Policy` already admitted and with the form's name as the resource, so one policy
 can also tell forms apart; a caller it refuses gets the host's answer from its `IAuthorizationMiddlewareResultHandler`, the
-same as any other 403. It only narrows and never signs the caller in again: a form policy that names authentication schemes
-is refused when a request reaches it (name the schemes on `Policy`). A policy named for a form that is not defined stops the
-host from starting. An application whose API refuses in one shape of its own (its codes, its language) registers one
+same as any other 403. It only narrows and never signs the caller in again: only the policy's requirements are judged, for
+the caller already admitted, so the authentication schemes a policy lists take no part — the permission policies
+`AddIyuIdentity` makes are named here as they are, an implied permission meeting them as it does elsewhere. A requirement
+that reads the request rather than the caller (the session-cookie policy) is met by nobody here. A policy named for a form
+that is not defined, and a policy name — `Policy`'s or a form's — that nobody defined, stop the host from starting. An application whose API refuses in one shape of its own (its codes, its language) registers one
 `ILowlineRouteRefusals`: every refusal the routes make comes to it as a `LowlineRouteRefusal` — the route, the form, the
 status the route would answer with and a `LowlineRefusalKind` (`BodyUnreadable`, `BodyTooLarge`, `NotJson`, `FormUnknown`,
 `RecordNotFound`, `InputRefused`, `CheckBacklog`, `Unauthenticated`, `MachineCaller`, `AccountIdMissing`, `DraftTooLarge`,

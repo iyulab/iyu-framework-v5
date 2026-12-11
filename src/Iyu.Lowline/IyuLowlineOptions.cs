@@ -35,9 +35,12 @@ public sealed class IyuLowlineOptions
     /// need different permissions. The routes judge it before reading the body or asking the form's hook, for the caller
     /// <see cref="Policy"/> already admitted and with the form's name as the resource (so one policy can tell forms apart),
     /// and a caller it refuses is answered by the host's <c>IAuthorizationMiddlewareResultHandler</c>, as for any other
-    /// policy. It only narrows: it never signs the caller in again, so a policy here that names authentication schemes is
-    /// refused when a request reaches it (name the schemes on <see cref="Policy"/>). A form left out needs only
-    /// <see cref="Policy"/>. A policy named for a form that is not defined stops the host from starting.
+    /// policy. It only narrows: it never signs the caller in again — only the policy's requirements are judged, so the
+    /// authentication schemes a policy names take no part, and a permission policy that lists them (as every permission
+    /// policy of the framework's identity module does) can be named here as it is. A requirement that reads the request
+    /// rather than the caller is judged with the form's name as its resource and is met by nobody. A form left out needs only
+    /// <see cref="Policy"/>. A policy named for a form that is not defined, or a policy name nobody defined, stops the host
+    /// from starting.
     /// </summary>
     /// <remarks>
     /// It guards the routes <c>MapIyuLowline</c> maps. A host that calls <see cref="IyuLowlineProposeService"/> or

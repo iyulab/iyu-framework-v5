@@ -1,3 +1,4 @@
+using Iyu.Shared;
 using Microsoft.AspNetCore.Http;
 
 namespace Iyu.UBoard;
@@ -7,19 +8,16 @@ internal static class IyuUBoardRequestRules
 {
     /// <summary>
     /// Browsers say where a request came from; anything but this origin is another site acting with the caller's cookie, so a
-    /// <c>Sec-Fetch-Site</c> other than <c>same-origin</c> (or <c>none</c>, a typed address), or an <c>Origin</c> that is not this
-    /// host, is refused with 403 — except a person arriving at a page of the screen from another site (see <see cref="IsPageNavigation"/>).
-    /// A request that carries neither header is let through: browsers send <c>Sec-Fetch-*</c> only over HTTPS or to localhost, and a client
-    /// that is not a browser sends neither but holds the caller's credentials already, so refusing it would break the callers the routes are for.
+    /// request <see cref="RequestOrigin.IsFromAnotherSite"/> calls another site's is refused with 403 — a browser's
+    /// <c>Sec-Fetch-Site</c> decides where it sends one, which holds behind a proxy that rewrites the address the host sees —
+    /// except a person arriving at a page of the screen from another site (see <see cref="IsPageNavigation"/>). A request that
+    /// carries neither <c>Sec-Fetch-Site</c> nor <c>Origin</c> is let through: a client that is not a browser sends none but holds the caller's credentials
+    /// already, so refusing it would break the callers the routes are for.
     /// </summary>
     internal static ValueTask<object?> SameOrigin(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
     {
-        var request = invocation.HttpContext.Request;
-        var site = request.Headers["Sec-Fetch-Site"].ToString();
-        if (site.Length > 0 && site is not ("same-origin" or "none") && !IsPageNavigation(invocation.HttpContext))
-            return new(Results.StatusCode(StatusCodes.Status403Forbidden));
-        var origin = request.Headers.Origin.ToString();
-        if (origin.Length > 0 && !string.Equals(origin, $"{request.Scheme}://{request.Host}", StringComparison.OrdinalIgnoreCase))
+        // No Referer: an older browser following a link to a page sends one and no Sec-Fetch-Site, and the page must still open.
+        if (RequestOrigin.IsFromAnotherSite(invocation.HttpContext.Request, readReferer: false) && !IsPageNavigation(invocation.HttpContext))
             return new(Results.StatusCode(StatusCodes.Status403Forbidden));
 
         return next(invocation);

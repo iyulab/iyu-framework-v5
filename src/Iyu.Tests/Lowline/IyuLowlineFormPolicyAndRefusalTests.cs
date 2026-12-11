@@ -61,12 +61,17 @@ public sealed class IyuLowlineFormPolicyAndRefusalTests : IAsyncLifetime
         builder.WebHost.UseTestServer();
         builder.Services.AddLogging();
         builder.Services.AddDbContext<LowlineTestDb>(o => o.UseSqlite($"Data Source={_file}"));
-        builder.Services.AddAuthentication("Test").AddScheme<AuthenticationSchemeOptions, LowlineTestAuthHandler>("Test", null);
+        builder.Services.AddAuthentication("Test")
+            .AddScheme<AuthenticationSchemeOptions, LowlineTestAuthHandler>("Test", null)
+            .AddScheme<AuthenticationSchemeOptions, OtherSchemeHandler>("Other", null);
         builder.Services.AddAuthorization(o =>
         {
             o.AddPolicy("order.write", p => p.RequireClaim("perm", "order.write"));
             // One policy that tells the forms apart by the resource it is judged against.
             o.AddPolicy("quote-only", p => p.RequireAssertion(c => c.Resource is "quote"));
+            // Permission policies that list the schemes to ask, as an identity module's do.
+            o.AddPolicy("order.write.schemes", p => p.AddAuthenticationSchemes("Test", "Other").RequireClaim("perm", "order.write"));
+            o.AddPolicy("order.write.other", p => p.AddAuthenticationSchemes("Other").RequireClaim("perm", "order.write"));
         });
         builder.Services.AddIyuLowline<LowlineTestDb, LowlineTestRecord, LowlineTestTuning>(o =>
         {
@@ -198,6 +203,66 @@ public sealed class IyuLowlineFormPolicyAndRefusalTests : IAsyncLifetime
         Assert.Equal("host-forbidden", await response.Content.ReadAsStringAsync());
         Assert.Equal(0, _order.Reads);
         Assert.Empty(_refusals.Seen);
+    }
+
+    [Fact]
+    public async Task A_permission_policy_that_lists_authentication_schemes_is_judged_by_its_requirements()
+    {
+        await StartAsync(o =>
+        {
+            o.Policy = "order.write.schemes";
+            o.FormPolicies["order"] = "order.write.schemes";
+            o.FormPolicies["quote"] = "quote-only";
+        });
+
+        var holder = await _client.SendAsync(Post("/lowline/order/propose", ProposeBody, perm: "order.write"));
+        var quote = await _client.SendAsync(Post("/lowline/quote/propose", ProposeBody, perm: "order.write"));
+
+        Assert.Equal(HttpStatusCode.OK, holder.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, quote.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_caller_without_a_scheme_listing_policys_permission_is_403()
+    {
+        await StartAsync(o => o.FormPolicies["order"] = "order.write.schemes");
+
+        var response = await _client.SendAsync(Post("/lowline/order/propose", ProposeBody));
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(0, _order.Opens);
+    }
+
+    [Fact]
+    public async Task A_form_policy_never_signs_the_caller_in_again_by_the_schemes_it_lists()
+    {
+        // The group admits alice by the default scheme, without the permission. The form's policy lists a scheme that would
+        // answer for the same request with a caller who holds it; asked again, that caller would get through.
+        await StartAsync(o => o.FormPolicies["order"] = "order.write.other");
+        var request = Post("/lowline/order/propose", ProposeBody);
+        request.Headers.Add("X-Other-Perm", "order.write");
+
+        var response = await _client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(0, _order.Opens);
+    }
+
+    [Theory]
+    [InlineData("form")]
+    [InlineData("group")]
+    public async Task A_policy_name_nobody_defined_stops_the_host(string where)
+    {
+        var app = Build(o =>
+        {
+            if (where == "form") o.FormPolicies["order"] = "order.wirte";
+            else o.Policy = "order.wirte";
+        });
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => app.StartAsync());
+
+        Assert.Contains("order.wirte", refusal.Message);
+        await app.DisposeAsync();
     }
 
     [Fact]
@@ -351,6 +416,33 @@ public sealed class IyuLowlineFormPolicyAndRefusalTests : IAsyncLifetime
         Assert.Empty(_refusals.Seen);
     }
 
+    [Theory]
+    // The browser's word decides when it gives one — a proxy in front of the host may rewrite the address the host sees.
+    [InlineData("same-origin", "https://forms.example", null, HttpStatusCode.OK)]
+    [InlineData("same-origin", null, null, HttpStatusCode.OK)]
+    [InlineData("cross-site", "http://localhost", null, HttpStatusCode.Forbidden)]
+    [InlineData("same-site", null, null, HttpStatusCode.Forbidden)]
+    // Without it, the Origin (or the Referer) is compared with the address the host was reached at.
+    [InlineData(null, "http://localhost", null, HttpStatusCode.OK)]
+    [InlineData(null, "https://forms.example", null, HttpStatusCode.Forbidden)]
+    [InlineData(null, "null", null, HttpStatusCode.Forbidden)]
+    [InlineData(null, null, "https://elsewhere.example/page", HttpStatusCode.Forbidden)]
+    [InlineData(null, null, null, HttpStatusCode.OK)]
+    public async Task Where_a_request_came_from_is_the_browsers_word_when_it_gives_one(
+        string? site, string? origin, string? referer, HttpStatusCode expected)
+    {
+        await StartAsync(refusals: true);
+        var request = Post("/lowline/order/propose", ProposeBody);
+        if (site is not null) request.Headers.Add("Sec-Fetch-Site", site);
+        if (origin is not null) request.Headers.Add("Origin", origin);
+        if (referer is not null) request.Headers.Add("Referer", referer);
+
+        var response = await _client.SendAsync(request);
+
+        Assert.Equal(expected, response.StatusCode);
+        Assert.Empty(_refusals.Seen);
+    }
+
     [Fact]
     public async Task A_proposal_is_answered_by_the_route_not_the_refusal_place()
     {
@@ -408,6 +500,22 @@ public sealed class IyuLowlineFormPolicyAndRefusalTests : IAsyncLifetime
 
         public Task<LowlineSavedRecord?> ReadSavedAsync(string recordId, ClaimsPrincipal user, CancellationToken cancellationToken) =>
             Task.FromResult<LowlineSavedRecord?>(null);
+    }
+
+    /// <summary>A second scheme that answers for the same request with another caller, one holding the permissions it is sent.</summary>
+    private sealed class OtherSchemeHandler(
+        IOptionsMonitor<AuthenticationSchemeOptions> options, Microsoft.Extensions.Logging.ILoggerFactory logger, System.Text.Encodings.Web.UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            if (!Request.Headers.TryGetValue("X-Other-Perm", out var perms))
+                return Task.FromResult(AuthenticateResult.NoResult());
+            var claims = new List<Claim> { new(ClaimTypes.Name, "mallory"), new(ClaimTypes.NameIdentifier, "account-mallory") };
+            claims.AddRange(perms.Select(p => new Claim("perm", p!)));
+            return Task.FromResult(AuthenticateResult.Success(
+                new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity(claims, "Other")), "Other")));
+        }
     }
 
     private sealed class RecordingRefusals : ILowlineRouteRefusals

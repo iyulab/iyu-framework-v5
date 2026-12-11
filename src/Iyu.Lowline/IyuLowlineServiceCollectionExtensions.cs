@@ -1,4 +1,5 @@
 using Lowline;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -40,6 +41,7 @@ public static class IyuLowlineServiceCollectionExtensions
         // that a host's own registration replaces (whichever order the two are written in) lets the check below speak.
         services.TryAddSingleton<ILowlineRecordIndex, MissingLowlineRecordIndex>();
         services.AddHostedService<IyuLowlinePortsCheck>();
+        services.AddHostedService<IyuLowlinePolicyCheck>();
 
         services.TryAddSingleton(TimeProvider.System);
         services.AddDistributedMemoryCache();
@@ -85,6 +87,36 @@ internal sealed class IyuLowlinePortsCheck : IHostedService
     }
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// <summary>
+/// Refuses to start a host whose routes name an authorization policy nobody defined — the route group's
+/// (<see cref="IyuLowlineOptions.Policy"/>) or a form's (<see cref="IyuLowlineOptions.FormPolicies"/>) — so the mistake is
+/// found when the host starts rather than by the first person who opens the form.
+/// </summary>
+internal sealed class IyuLowlinePolicyCheck(IServiceProvider services, IOptions<IyuLowlineOptions> options) : IHostedService
+{
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        var settings = options.Value;
+        var named = settings.FormPolicies.Select(p => (Setting: $"{nameof(IyuLowlineOptions.FormPolicies)}[\"{p.Key}\"]", Policy: p.Value)).ToList();
+        if (settings.Policy is { } group) named.Insert(0, (nameof(IyuLowlineOptions.Policy), group));
+        if (named.Count == 0) return;
+
+        var provider = services.GetService<IAuthorizationPolicyProvider>()
+            ?? throw new InvalidOperationException(
+                $"{nameof(IyuLowlineOptions)} names authorization policies, but no authorization services are registered. Call AddAuthorization.");
+        foreach (var (setting, policy) in named)
+        {
+            if (await provider.GetPolicyAsync(policy) is null)
+            {
+                throw new InvalidOperationException(
+                    $"{nameof(IyuLowlineOptions)}.{setting} names the authorization policy '{policy}', which is not defined.");
+            }
+        }
+    }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

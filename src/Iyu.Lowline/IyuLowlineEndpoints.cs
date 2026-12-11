@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Iyu.Shared;
 using Lowline;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
@@ -35,8 +36,8 @@ public static class IyuLowlineEndpoints
     /// The routes require a signed-in caller (or <see cref="IyuLowlineOptions.Policy"/>); there is no anonymous mode, and a
     /// form can require a policy of its own on top (<see cref="IyuLowlineOptions.FormPolicies"/>). A
     /// request must be JSON, within <see cref="IyuLowlineOptions.MaxRequestBytes"/>, and same-origin: a browser's
-    /// <c>Sec-Fetch-Site</c> other than <c>same-origin</c>, or an <c>Origin</c> that is not this host, is refused with 403,
-    /// so a page on another site cannot act with the caller's cookie. A form that is not defined, a record the hook does not
+    /// <c>Sec-Fetch-Site</c> other than <c>same-origin</c> is refused with 403 — or, from a client that does not send it, an
+    /// <c>Origin</c> or <c>Referer</c> that is not this host — so a page on another site cannot act with the caller's cookie. A form that is not defined, a record the hook does not
     /// return for the caller and a form with no hook are all 404. A refused settle is 400 without the engine's words, which
     /// can quote a stored value.
     /// </para>
@@ -71,11 +72,10 @@ public static class IyuLowlineEndpoints
         var request = invocation.HttpContext.Request;
 
         // Browsers say where a request came from; anything but this origin is another site acting with the caller's cookie.
-        var site = request.Headers["Sec-Fetch-Site"].ToString();
-        if (site.Length > 0 && site is not ("same-origin" or "none"))
-            return Results.StatusCode(StatusCodes.Status403Forbidden);
-        var origin = request.Headers.Origin.ToString();
-        if (origin.Length > 0 && !string.Equals(origin, $"{request.Scheme}://{request.Host}", StringComparison.OrdinalIgnoreCase))
+        // The browser's own word decides when it gives one: it compares the page with the address it sent the request to,
+        // which a proxy in front of the host may rewrite before the host sees it. Only a client that does not send it — an
+        // older browser — has its Origin compared with the address this host was reached at.
+        if (RequestOrigin.IsFromAnotherSite(request))
             return Results.StatusCode(StatusCodes.Status403Forbidden);
 
         // A form post (a request another site can send without asking) is not JSON.
@@ -93,8 +93,10 @@ public static class IyuLowlineEndpoints
     /// admitted, with the form's name as the resource; a refusal is the host's to answer, as for any other policy.
     /// </summary>
     /// <remarks>
-    /// It narrows the group's requirement and never re-authenticates: a policy that names its own authentication schemes would
-    /// put another principal in front of the hook than the one the group admitted, so such a policy is refused outright.
+    /// It narrows the group's requirement and never re-authenticates: only the policy's requirements are judged, against the
+    /// principal the group admitted. The authentication schemes a policy names say which handlers to ask when it guards an
+    /// endpoint; here nobody is asked again, so they take no part — a caller the group admitted by another scheme is judged
+    /// by the same requirements, and a requirement that must know which scheme answered says so itself.
     /// </remarks>
     private static async ValueTask<object?> FormPolicy(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
     {
@@ -103,17 +105,11 @@ public static class IyuLowlineEndpoints
         if (http.GetRouteValue("form") is not string form || !settings.FormPolicies.TryGetValue(form, out var name))
             return await next(invocation);
 
+        // The host refuses to start without it (IyuLowlinePolicyCheck); a policy provider that drops one later is still a fault.
         var policy = await http.RequestServices.GetRequiredService<IAuthorizationPolicyProvider>().GetPolicyAsync(name)
             ?? throw new InvalidOperationException(
                 $"The authorization policy '{name}' that {nameof(IyuLowlineOptions)}.{nameof(IyuLowlineOptions.FormPolicies)} "
                 + $"names for the form '{form}' was not found.");
-        if (policy.AuthenticationSchemes.Count > 0)
-        {
-            throw new InvalidOperationException(
-                $"The authorization policy '{name}' that {nameof(IyuLowlineOptions)}.{nameof(IyuLowlineOptions.FormPolicies)} "
-                + $"names for the form '{form}' names authentication schemes. A form's policy is judged for the caller the "
-                + $"routes already signed in; name the schemes on {nameof(IyuLowlineOptions)}.{nameof(IyuLowlineOptions.Policy)}.");
-        }
 
         var result = await http.RequestServices.GetRequiredService<IAuthorizationService>().AuthorizeAsync(http.User, form, policy);
         if (result.Succeeded)

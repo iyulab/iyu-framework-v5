@@ -340,6 +340,17 @@ public sealed class ScreenRoutesTests
     }
 
     [Fact]
+    public async Task An_older_browser_following_a_link_from_another_site_still_opens_the_page()
+    {
+        await using var host = await StartWithScreenAsync();
+
+        // No Sec-Fetch-* and no Origin on a link's GET — only the Referer of the page the link was on.
+        using var page = await host.GetAsync("/uboard/ui/boards/plan", "ann", request => request.Headers.Add("Referer", "https://mail.example.test/inbox"));
+
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+    }
+
+    [Fact]
     public async Task A_person_arriving_from_another_site_reaches_a_page_as_a_navigation_and_nothing_else_of_the_layer()
     {
         await using var host = await StartWithScreenAsync();

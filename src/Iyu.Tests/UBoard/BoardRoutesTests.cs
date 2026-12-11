@@ -377,6 +377,24 @@ public sealed class BoardRoutesTests
     }
 
     [Fact]
+    public async Task Behind_a_proxy_that_rewrites_the_address_the_browsers_word_decides_where_a_request_came_from()
+    {
+        await using var host = await StartAsync();
+
+        // The browser compared the page with the public address; the host sees another one, so the Origin does not match it.
+        using var proxied = host.Request(HttpMethod.Post, "/sales?name=Sales");
+        proxied.Headers.Add("Sec-Fetch-Site", "same-origin");
+        proxied.Headers.Add("Origin", "https://boards.example.test");
+        // And the browser's word that another site sent it is not undone by an Origin that matches.
+        using var crossSite = host.Request(HttpMethod.Post, "/other?name=Other");
+        crossSite.Headers.Add("Sec-Fetch-Site", "cross-site");
+        crossSite.Headers.Add("Origin", "http://localhost");
+
+        Assert.Equal(HttpStatusCode.Created, (await host.Client.SendAsync(proxied)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await host.Client.SendAsync(crossSite)).StatusCode);
+    }
+
+    [Fact]
     public async Task A_navigation_from_another_site_changes_nothing_and_a_foreign_origin_is_refused_whatever_else_it_says()
     {
         await using var host = await StartAsync();

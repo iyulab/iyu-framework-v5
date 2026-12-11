@@ -15,6 +15,22 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+### Fixed
+
+- **A permission policy that lists authentication schemes can be a form's policy.** A policy in
+  `IyuLowlineOptions.FormPolicies` that named schemes — as every permission policy `AddIyuIdentity` makes does — failed
+  every request to the form with 500, so a host could not give two forms different permissions with the framework's own
+  policies. Only the policy's requirements are judged now, for the caller the route group admitted: the listed schemes
+  take no part and the caller is still never signed in again. A caller without the permission is 403 through the host's
+  authorization result handler, as before.
+- **A policy name nobody defined stops the host from starting** — `Policy`'s or a form's — instead of failing the first
+  request to the routes.
+- **Behind a proxy that rewrites the scheme or host, a same-origin request is no longer 403.** A browser's
+  `Sec-Fetch-Site: same-origin` was compared again through its `Origin` with the address the host sees, which a proxy
+  without forwarded headers (or a development proxy that rewrites the host) makes differ. The browser's `Sec-Fetch-Site`
+  now decides when it is sent; the `Origin`, or failing that the `Referer`, is compared only for a client that does not
+  send it.
+
 ## [0.53.0] - 2026-12-11
 
 ### Fixed

@@ -6,6 +6,13 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Behind a proxy that rewrites the scheme or host, a same-origin request is no longer 403.** A browser's
+  `Sec-Fetch-Site: same-origin` was compared again through its `Origin` with the address the host sees, which a proxy
+  without forwarded headers (or a development proxy that rewrites the host) makes differ. The browser's `Sec-Fetch-Site`
+  now decides when it is sent; the `Origin` is compared only for a client that does not send it.
+
 ## [0.1.3] - 2026-12-07
 
 ### Fixed
