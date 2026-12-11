@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
+using Iyu.Shared;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -26,34 +27,8 @@ internal static class VaultAIAuthorization
             || value.StartsWith(ApiPrefix, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>True when a browser says this request was started by another site — a link, form or script on a page
-    /// that is not this one. A current browser sends <c>Sec-Fetch-Site</c> on every request: <c>same-origin</c> for the
-    /// viewer's own calls, <c>none</c> for a typed URL or bookmark. Without it (an older browser, or a client that is not a
-    /// browser) the request's <c>Origin</c> or <c>Referer</c> is read the same way when one is present; a client that
-    /// sends none of them — a monitor, a script — is not refused.</summary>
-    internal static bool IsInitiatedByAnotherSite(HttpRequest request)
-    {
-        var site = request.Headers["Sec-Fetch-Site"].ToString();
-        if (site.Length > 0)
-            return !site.Equals("same-origin", StringComparison.OrdinalIgnoreCase)
-                && !site.Equals("none", StringComparison.OrdinalIgnoreCase);
-
-        var origin = request.Headers.Origin.ToString();
-        if (origin.Length > 0)
-            return !SameOrigin(origin, request);   // the literal "null" (an opaque origin) is not a URL: another site
-
-        var referer = request.Headers.Referer.ToString();
-        return referer.Length > 0 && !SameOrigin(referer, request);
-    }
-
-    private static bool SameOrigin(string source, HttpRequest request)
-    {
-        if (!Uri.TryCreate(source, UriKind.Absolute, out var uri)) return false;
-        var port = request.Host.Port ?? (request.IsHttps ? 443 : 80);
-        return uri.Scheme.Equals(request.Scheme, StringComparison.OrdinalIgnoreCase)
-            && uri.Host.Equals(request.Host.Host, StringComparison.OrdinalIgnoreCase)
-            && uri.Port == port;
-    }
+    /// <summary>True when a browser says this request was started by another site — see <see cref="RequestOrigin.IsFromAnotherSite"/>.</summary>
+    internal static bool IsInitiatedByAnotherSite(HttpRequest request) => RequestOrigin.IsFromAnotherSite(request);
 
     /// <summary>Fails at startup, not on the first request, when <see cref="VaultAISettings.AuthorizationPolicy"/>
     /// names a policy that is not registered.</summary>

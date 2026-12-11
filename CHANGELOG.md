@@ -31,6 +31,9 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.VaultAI` (its rule for a request another site started is now source it shares with the
+packages on their own lines; it behaves as before).
+
 ## [0.55.1] - 2026-12-11
 
 **Packages affected:** `Iyu.Server.OData` (a GET runs its statements asynchronously).
