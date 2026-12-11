@@ -71,6 +71,27 @@ public sealed class SearchableReferenceSqlTests : IDisposable
         Assert.DoesNotContain("JOIN", sql, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The search text is sent as a parameter, never written into the SQL: a statement per search text would be compiled once per
+    /// text and fill the database's plan cache with plans used once.
+    /// </summary>
+    [Fact]
+    public void The_search_text_is_a_parameter_so_one_statement_serves_every_text()
+    {
+        using var context = NewContext();
+
+        var first = context.OrdersExt.Where(Bind("acme-first", context)).ToQueryString();
+        var second = context.OrdersExt.Where(Bind("globex-second", context)).ToQueryString();
+
+        Assert.DoesNotContain("acme-first", StatementOf(first), StringComparison.Ordinal);
+        Assert.Contains("@Term", StatementOf(first), StringComparison.Ordinal);
+        Assert.Equal(StatementOf(first), StatementOf(second));
+
+        // ToQueryString prints the parameters' values as declarations above the statement; the statement is what is compiled.
+        static string StatementOf(string sql) =>
+            string.Join('\n', sql.Split('\n').Where(line => !line.StartsWith(".param", StringComparison.Ordinal)));
+    }
+
     /// <summary>An endpoint outside OData (an export, a bulk action) gets the same shape when it says which context it runs on.</summary>
     [Fact]
     public async Task The_endpoint_side_filter_uses_exists_when_given_its_context_and_a_join_when_not()

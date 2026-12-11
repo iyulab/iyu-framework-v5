@@ -170,7 +170,9 @@ public sealed class IyuStringSearchBinder(IyuEntityPairRegistry? registry = null
             return Expression.Constant(false);
         }
 
-        var term = Expression.Constant(termNode.Text.ToLowerInvariant(), typeof(string));
+        // Read through a holder so the text is sent as a parameter, not written into the SQL: a literal makes every search text
+        // its own statement, compiled once and used once.
+        var term = Expression.Property(Expression.Constant(new SearchText(termNode.Text.ToLowerInvariant())), nameof(SearchText.Term));
 
         Expression? body = null;
         foreach (var property in SearchedProperties(elementClrType))
@@ -214,7 +216,7 @@ public sealed class IyuStringSearchBinder(IyuEntityPairRegistry? registry = null
     /// related type apply to the subquery as they did to the join.
     /// </remarks>
     private static Expression? ExistsOverReference(
-        DbContext db, Type elementClrType, PropertyInfo navigation, ParameterExpression parameter, ConstantExpression term)
+        DbContext db, Type elementClrType, PropertyInfo navigation, ParameterExpression parameter, Expression term)
     {
         if (db.Model.FindEntityType(elementClrType)?.FindNavigation(navigation.Name) is not { } mapped) return null;
         if (mapped.TargetEntityType.ClrType != navigation.PropertyType) return null;
@@ -261,7 +263,7 @@ public sealed class IyuStringSearchBinder(IyuEntityPairRegistry? registry = null
         return (Expression.Convert(left, lifted), Expression.Convert(right, lifted));
     }
 
-    private static Expression Matches(Expression access, ConstantExpression term)
+    private static Expression Matches(Expression access, Expression term)
     {
         var notNull = Expression.NotEqual(access, Expression.Constant(null, typeof(string)));
         var lowered = Expression.Call(access, ToLowerMethod);
@@ -313,4 +315,9 @@ public sealed class IyuStringSearchBinder(IyuEntityPairRegistry? registry = null
     /// </summary>
     private static bool IsDeclaredSearchable(PropertyInfo property)
         => Attribute.IsDefined(property, typeof(SearchableAttribute), inherit: true);
+
+    private sealed class SearchText(string value)
+    {
+        public string Term { get; } = value;
+    }
 }

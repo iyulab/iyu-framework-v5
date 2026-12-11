@@ -47,6 +47,10 @@ onward; earlier entries state the same consequence in prose where it applies.
   The stores now compare those columns with what the row's own implementation writes for each contract value, and the start
   check accepts such a member when every contract value is written as a value of its own and read back as itself.
 
+- **`Iyu.Server.OData`: `$search` sends its text as a parameter.** The text was written into the SQL as a literal, so every
+  search text was a statement of its own — compiled once, used once, and kept in the database's plan cache. One statement now
+  serves every text.
+
 ### Changed
 
 - Microsoft.AspNetCore.\*, Microsoft.EntityFrameworkCore.\* and Microsoft.Extensions.\* references move from 10.0.14 to 10.0.16.
