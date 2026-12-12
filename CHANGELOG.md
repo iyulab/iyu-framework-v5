@@ -33,11 +33,7 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [0.56.0] - 2026-12-12
 
-**Packages affected:** `Iyu.Data` (a change record a reader can resume from), `Iyu.Server.OData` (OData change
-tracking over it; writes no longer take a value the database computes), `Iyu.MainServer` (attaches and checks it),
-`Iyu.VaultAI` (its rule for a request another site started is now source it shares with the packages on their own lines;
-it behaves as before), `Iyu.Notifications.EntityFrameworkCore` (an occurrence told once while it stands; needs the next
-`Iyu.Notifications`).
+**Packages affected:** `Iyu.Data` (a change record a reader can resume from), `Iyu.Server.OData` (OData change tracking over it; writes no longer take a value the database computes), `Iyu.MainServer` (attaches and checks it), `Iyu.VaultAI` (its rule for a request another site started is now source it shares with the packages on their own lines; it behaves as before), `Iyu.Notifications.EntityFrameworkCore` (an occurrence told once while it stands; needs the next `Iyu.Notifications`).
 
 ### Added
 
