@@ -80,6 +80,11 @@ it behaves as before).
   `$metadata` already marked `Org.OData.Core.V1.Computed` — was accepted by `PATCH` with `204` and never written. An
   update that sets only such properties is now refused with `400` and the reason, as the row's version is; sent beside a
   writable property it is dropped, and a create never copies it from the body.
+- 🔇 **An override of `Get` with a query attribute of its own applies the query options once.** The override carried the
+  base method's `[IyuEnableQuery]` as well — attribute inheritance drops an inherited attribute only for one of the same
+  type — and both ran, so every option was applied twice: `$skip=1` skipped two rows, `$top` cut a cut page. The
+  framework's `[IyuEnableQuery]` now steps aside for the override's; one the application declared — on the controller,
+  on a base method of its own — keeps running.
 
 ## [0.55.1] - 2026-12-11
 

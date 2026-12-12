@@ -90,6 +90,12 @@ public class IyuEnableQueryAttribute : EnableQueryAttribute
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(next);
 
+        if (Superseded(context.ActionDescriptor))
+        {
+            await next();
+            return;
+        }
+
         OnActionExecuting(context);
         if (context.Result is not null) return;
 
@@ -200,6 +206,45 @@ public class IyuEnableQueryAttribute : EnableQueryAttribute
         }
         return true;
     }
+
+    /// <summary>
+    /// Whether this is the framework's own <c>[IyuEnableQuery]</c> on <c>Get</c>, carried to an override that declares a
+    /// query attribute of another type — which then stands alone. Attribute inheritance drops an inherited attribute only
+    /// for one of the same type, and with both running every option was applied twice: <c>$skip=1</c> skipped two rows.
+    /// </summary>
+    /// <remarks>
+    /// Nothing else steps aside: an attribute the application declared — on the controller, on a base method of its own,
+    /// or of a type of its own — may validate more strictly or narrow the rows, and keeps running.
+    /// </remarks>
+    private bool Superseded(Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor action)
+    {
+        if (GetType() != typeof(IyuEnableQueryAttribute)) return false;
+        if (action is not ControllerActionDescriptor controllerAction) return false;
+        if (action.FilterDescriptors.FirstOrDefault(f => ReferenceEquals(f.Filter, this)) is not { } descriptor || descriptor.Scope != FilterScope.Action)
+            return false;
+        return _carriedFromFramework.GetOrAdd(controllerAction.MethodInfo, CarriedFromFramework);
+    }
+
+    // The override declares a query attribute of another type, and every method between it and the framework's Get
+    // declares none — so the plain attribute it carries is the framework's.
+    private static bool CarriedFromFramework(MethodInfo method)
+    {
+        var own = method.GetCustomAttributes<IyuEnableQueryAttribute>(inherit: false).ToArray();
+        if (own.Length == 0 || own.Any(a => a.GetType() == typeof(IyuEnableQueryAttribute))) return false;
+
+        var parameters = method.GetParameters().Select(p => p.ParameterType).ToArray();
+        for (var type = method.DeclaringType?.BaseType; type is not null; type = type.BaseType)
+        {
+            var declared = type.GetMethod(method.Name, BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly,
+                parameters);
+            if (declared is null) continue;
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IyuODataQueryController<>)) return true;
+            if (declared.GetCustomAttributes<IyuEnableQueryAttribute>(inherit: false).Any()) return false;
+        }
+        return false;
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<MethodInfo, bool> _carriedFromFramework = new();
 
     /// <summary>
     /// Whether a subclass composes or post-processes the query itself — by overriding <c>ApplyQuery</c> or
