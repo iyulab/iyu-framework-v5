@@ -2762,6 +2762,16 @@ transaction you began on the same context an item is committed or rolled back wi
   longer open (`OpenActionRequestsOnly`, `IsOpenActionRequest`), and handling one answers `Withdrawn`. It finds the items the same
   unit of work raised. The inbox table needs the two columns (`Correlation`, `WithdrawnAt`) and an index over
   (`EventKey`, `Correlation`).
+- **The people of one occurrence.** When who hears of it depends on the occurrence — the approver of this step, the employee whose
+  training expires — raise it with the people by group, `RaiseAsync(key, payload, correlation, people: new Dictionary<string,
+  IReadOnlyCollection<string>> { ["approver"] = [approverId] })`, and let the administrators' table choose the group with a
+  target of kind `occurrence` and value `approver`. The table still decides; the raise says who is in the group this time.
+- **Told once while it stands.** A periodic job that re-judges what is true and raises it again with the same correlation does
+  not write a second item: a recipient who already has one that is not withdrawn — read or handled — is returned in
+  `AlreadyStanding` and not delivered to again. When the people change, withdraw the ones who left:
+  `WithdrawAsync(key, correlation, except: result.Recipients.Concat(result.AlreadyStanding).ToList())`. Two hosts raising the
+  same occurrence at the same instant can both write; a filtered unique index over (`EventKey`, `Correlation`, `RecipientId`)
+  where `WithdrawnAt` is null and `Correlation` is not turns that race into a failed save.
 - **Switching an event off.** `INotificationTargetSource.IsEnabledAsync` says whether an administrator switched an event off; a
   switched-off event writes nothing — no item, and no unreached record, which is for what needs fixing — and the result says
   `Disabled`. Its targets stay for when it is switched back on. Over Entity Framework, the five-type

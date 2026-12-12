@@ -14,12 +14,34 @@ public sealed class EFNotificationInbox<TContext, TRow>(TContext context) : INot
     where TRow : class, INotificationInboxRow, new()
 {
     /// <inheritdoc />
-    public async Task AddAsync(IReadOnlyList<NotificationItem> items, CancellationToken cancellationToken = default)
+    /// <remarks>
+    /// The standing items of each occurrence are read and their recipients compared through the row's contract members, so a key
+    /// mapped to another type (a Guid column) compares as it reads, never through a parameter of the wrong type.
+    /// </remarks>
+    public async Task<IReadOnlyList<NotificationItem>> AddAsync(IReadOnlyList<NotificationItem> items, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(items);
-        if (items.Count == 0) return;
+        if (items.Count == 0) return items;
 
-        context.Set<TRow>().AddRange(items.Select(item => new TRow
+        var written = new List<NotificationItem>(items.Count);
+        foreach (var occurrence in items.GroupBy(i => (i.EventKey, i.Correlation)))
+        {
+            if (occurrence.Key.Correlation is not { } correlation)
+            {
+                written.AddRange(occurrence);
+                continue;
+            }
+
+            var eventKey = occurrence.Key.EventKey;
+            var standing = (await context.Set<TRow>().AsNoTracking()
+                    .Where(r => r.EventKey == eventKey && r.Correlation == correlation && r.WithdrawnAt == null)
+                    .ToListAsync(cancellationToken))
+                .Select(r => r.RecipientId).ToHashSet(StringComparer.Ordinal);
+            written.AddRange(occurrence.Where(i => standing.Add(AsRowWrites(i.RecipientId))));
+        }
+        if (written.Count == 0) return written;
+
+        context.Set<TRow>().AddRange(written.Select(item => new TRow
         {
             Id = item.Id,
             RecipientId = item.RecipientId,
@@ -33,7 +55,11 @@ public sealed class EFNotificationInbox<TContext, TRow>(TContext context) : INot
             WithdrawnAt = item.WithdrawnAt,
         }));
         await context.SaveChangesAsync(cancellationToken);
+        return written;
     }
+
+    // A user id as the row's contract member gives it back once written — a Guid column reads the same user named in any format.
+    private static string AsRowWrites(string recipientId) => new TRow { RecipientId = recipientId }.RecipientId;
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<NotificationItem>> ListAsync(
@@ -93,14 +119,20 @@ public sealed class EFNotificationInbox<TContext, TRow>(TContext context) : INot
     /// Tracked rows are changed and saved, so inside a transaction the host began on the same context the withdrawal is committed
     /// or rolled back with the change that made it — and it finds the items the same unit of work raised.
     /// </remarks>
-    public async Task<int> WithdrawAsync(string eventKey, string correlation, DateTimeOffset at, CancellationToken cancellationToken = default)
+    public async Task<int> WithdrawAsync(
+        string eventKey, string correlation, IReadOnlyCollection<string>? except, DateTimeOffset at,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(eventKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(correlation);
 
-        var rows = await context.Set<TRow>()
-            .Where(r => r.EventKey == eventKey && r.Correlation == correlation && r.WithdrawnAt == null)
-            .ToListAsync(cancellationToken);
+        // The recipients that stay are compared on the loaded rows, through the contract member, for the reason AddAsync gives.
+        var keep = except is null ? null : new HashSet<string>(except.Select(AsRowWrites), StringComparer.Ordinal);
+        var rows = (await context.Set<TRow>()
+                .Where(r => r.EventKey == eventKey && r.Correlation == correlation && r.WithdrawnAt == null)
+                .ToListAsync(cancellationToken))
+            .Where(r => keep is null || !keep.Contains(r.RecipientId))
+            .ToList();
         if (rows.Count == 0) return 0;
         foreach (var row in rows) row.WithdrawnAt = at;
         await context.SaveChangesAsync(cancellationToken);

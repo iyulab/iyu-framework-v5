@@ -309,6 +309,101 @@ public sealed class IyuNotificationServiceTests
         await Assert.ThrowsAsync<ArgumentException>(() => InScope(provider, s => s.RaiseAsync(" ")));
     }
 
+    private static Dictionary<string, IReadOnlyCollection<string>> Group(string name, params string[] users) => new() { [name] = users };
+
+    [Fact]
+    public async Task The_table_chooses_a_group_of_people_the_raise_carries()
+    {
+        _directory.User("ana").User("bo", active: false).User("cy", true, "quality");
+        _targets.Add("quality.hold", NotificationTargetKinds.Occurrence, "approver").Add("quality.hold", "role", "quality");
+        using var provider = Start();
+
+        var raised = await InScope(provider, s => s.RaiseAsync("quality.hold", "{}", "WO-1", Group("approver", "ana", "bo")));
+
+        // An inactive person in the group is left out, as a role leaves out its inactive members.
+        Assert.Equal(["ana", "cy"], raised.Recipients.Order());
+        Assert.Empty(raised.Unreached);
+
+        // A group the table chooses but the raise does not carry stands for nobody.
+        var none = await InScope(provider, s => s.RaiseAsync("quality.hold", "{}", "WO-2", Group("drafter", "ana")));
+        Assert.Equal(["cy"], none.Recipients);
+    }
+
+    [Fact]
+    public async Task People_the_table_does_not_choose_reach_nobody()
+    {
+        _directory.User("ana");
+        using var provider = Start();
+
+        var raised = await InScope(provider, s => s.RaiseAsync("quality.hold", "{}", "WO-1", Group("approver", "ana")));
+
+        Assert.False(raised.Reached);
+        Assert.Equal(NotificationUnreachedReason.NoTargets, Assert.Single(raised.Unreached).Reason);
+    }
+
+    [Fact]
+    public async Task A_group_of_only_inactive_people_is_unreached_and_no_application_resolver_answers_for_it()
+    {
+        _directory.User("bo", active: false);
+        _targets.Add("quality.hold", NotificationTargetKinds.Occurrence, "approver");
+        _extraResolvers.Add(new FixedResolver(NotificationTargetKinds.Occurrence, "intruder"));
+        using var provider = Start();
+
+        var raised = await InScope(provider, s => s.RaiseAsync("quality.hold", "{}", "WO-1", Group("approver", "bo")));
+
+        Assert.Empty(raised.Recipients);
+        Assert.Equal(NotificationUnreachedReason.NoActiveRecipient, Assert.Single(raised.Unreached).Reason);
+    }
+
+    [Fact]
+    public async Task An_occurrence_raised_again_while_it_stands_is_not_written_or_delivered_twice()
+    {
+        _directory.User("ana");
+        _targets.Add("quality.hold", "user", "ana");
+        var delivered = new CountingDelivery();
+        _deliveries.Add(delivered);
+        using var provider = Start();
+
+        var first = await InScope(provider, s => s.RaiseAsync("quality.hold", "{}", "WO-1"));
+        var again = await InScope(provider, s => s.RaiseAsync("quality.hold", "{}", "WO-1"));
+        Assert.Equal(["ana"], first.Recipients);
+        Assert.Empty(again.Recipients);
+        Assert.Equal(["ana"], again.AlreadyStanding);
+        Assert.True(again.Reached);
+        Assert.Single(_inbox.Items);
+        Assert.Equal(1, delivered.Delivered);
+
+        // Handled, it still stands: a periodic engine does not ask again after every handle.
+        var item = Assert.Single(_inbox.Items);
+        await InScope(provider, s => s.MarkHandledAsync(item.Id, "ana"));
+        Assert.Equal(["ana"], (await InScope(provider, s => s.RaiseAsync("quality.hold", "{}", "WO-1"))).AlreadyStanding);
+
+        // Withdrawn, it is told anew.
+        await InScope(provider, s => s.WithdrawAsync("quality.hold", "WO-1"));
+        Assert.Equal(["ana"], (await InScope(provider, s => s.RaiseAsync("quality.hold", "{}", "WO-1"))).Recipients);
+
+        // Without a correlation there is nothing to tell occurrences apart by: every raise is written.
+        await InScope(provider, s => s.RaiseAsync("quality.hold", "{}"));
+        await InScope(provider, s => s.RaiseAsync("quality.hold", "{}"));
+        Assert.Equal(4, _inbox.Items.Count);
+    }
+
+    [Fact]
+    public async Task Withdrawing_all_but_the_people_still_meant_withdraws_only_who_left()
+    {
+        _directory.User("ana").User("bo");
+        _targets.Add("quality.hold", NotificationTargetKinds.Occurrence, "approver");
+        using var provider = Start();
+
+        await InScope(provider, s => s.RaiseAsync("quality.hold", "{}", "WO-1", Group("approver", "ana")));
+        var now = await InScope(provider, s => s.RaiseAsync("quality.hold", "{}", "WO-1", Group("approver", "bo")));
+        var stillMeant = now.Recipients.Concat(now.AlreadyStanding).ToList();
+
+        Assert.Equal(1, await InScope(provider, s => s.WithdrawAsync("quality.hold", "WO-1", stillMeant)));
+        Assert.NotNull(_inbox.Items.Single(i => i.RecipientId == "ana").WithdrawnAt);
+        Assert.Null(_inbox.Items.Single(i => i.RecipientId == "bo").WithdrawnAt);
+    }
+
     private sealed class DepartmentResolver(Dictionary<string, string[]> members) : INotificationTargetResolver
     {
         public bool Handles(string targetKind) => targetKind == "department";

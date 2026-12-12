@@ -54,10 +54,22 @@ public sealed class IyuNotificationService(
     /// What names this occurrence, for <see cref="WithdrawAsync"/> to find its items when it no longer holds — a record's id, say;
     /// opaque to this package. Null when the occurrence will never be withdrawn.
     /// </param>
+    /// <param name="people">
+    /// The people of this occurrence, by group — <c>["approver"] = [the step's approver]</c>. A target of kind
+    /// <see cref="NotificationTargetKinds.Occurrence"/> in the administrators' table chooses a group by name; a group no target
+    /// chooses reaches nobody, and a target choosing a group not given here stands for nobody. Inactive users are left out. Null
+    /// for none.
+    /// </param>
     /// <param name="cancellationToken">Cancels the raise.</param>
+    /// <remarks>
+    /// Raised again with the same <paramref name="correlation"/> while it stands, the occurrence is not written twice: a recipient
+    /// who already has an item of it that is not withdrawn is returned in <see cref="NotificationRaiseResult.AlreadyStanding"/>
+    /// and is not delivered to again. To tell people anew, withdraw the occurrence first.
+    /// </remarks>
     /// <exception cref="UndeclaredNotificationEventException">The key was never declared.</exception>
     public async Task<NotificationRaiseResult> RaiseAsync(
-        string eventKey, string? payload = null, string? correlation = null, CancellationToken cancellationToken = default)
+        string eventKey, string? payload = null, string? correlation = null,
+        IReadOnlyDictionary<string, IReadOnlyCollection<string>>? people = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(eventKey);
         var declared = Declared(eventKey);
@@ -76,6 +88,15 @@ public sealed class IyuNotificationService(
 
         foreach (var target in wanted)
         {
+            if (string.Equals(target.Kind, NotificationTargetKinds.Occurrence, StringComparison.OrdinalIgnoreCase))
+            {
+                if (people is not null && people.TryGetValue(target.Value, out var group))
+                    foreach (var user in group)
+                        if (!string.IsNullOrEmpty(user) && await identityDirectory.IsActiveUserAsync(user, cancellationToken))
+                            recipients.Add(user);
+                continue;
+            }
+
             var resolver = _resolvers.LastOrDefault(r => r.Handles(target.Kind))
                 ?? (_identity.Handles(target.Kind) ? _identity : null);
             if (resolver is null)
@@ -97,7 +118,7 @@ public sealed class IyuNotificationService(
                 Guid.CreateVersion7(now).ToString("N"), user, declared.Key, declared.Kind, payload, now, ReadAt: null, HandledAt: null,
                 correlation, WithdrawnAt: null))
             .ToList();
-        if (items.Count > 0) await inbox.AddAsync(items, cancellationToken);
+        var written = items.Count > 0 ? await inbox.AddAsync(items, cancellationToken) : items;
         if (unreached.Count > 0)
         {
             await unreachedLog.AddAsync(unreached, cancellationToken);
@@ -106,8 +127,12 @@ public sealed class IyuNotificationService(
                 declared.Key, string.Join(", ", unreached.Select(u => u.Reason.ToString())));
         }
 
-        await DeliverAsync(items, cancellationToken);
-        return new NotificationRaiseResult(declared.Key, declared.Kind, items.Select(i => i.RecipientId).ToList(), unreached);
+        await DeliverAsync(written, cancellationToken);
+        var writtenFor = written.Select(i => i.RecipientId).ToHashSet(StringComparer.Ordinal);
+        return new NotificationRaiseResult(declared.Key, declared.Kind, written.Select(i => i.RecipientId).ToList(), unreached)
+        {
+            AlreadyStanding = items.Select(i => i.RecipientId).Where(r => !writtenFor.Contains(r)).ToList(),
+        };
     }
 
     /// <summary>
@@ -118,13 +143,19 @@ public sealed class IyuNotificationService(
     /// </summary>
     /// <param name="eventKey">A declared event.</param>
     /// <param name="correlation">What the raise named the occurrence by.</param>
+    /// <param name="except">
+    /// Recipients the occurrence still stands for, whose items stay: an engine that re-judges the occurrence passes the people its
+    /// raise reached (<see cref="NotificationRaiseResult.Recipients"/> and <see cref="NotificationRaiseResult.AlreadyStanding"/>), so
+    /// only those who left it — a replaced approver — are withdrawn. Null withdraws them all.
+    /// </param>
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <exception cref="UndeclaredNotificationEventException">The key was never declared.</exception>
-    public Task<int> WithdrawAsync(string eventKey, string correlation, CancellationToken cancellationToken = default)
+    public Task<int> WithdrawAsync(
+        string eventKey, string correlation, IReadOnlyCollection<string>? except = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(eventKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(correlation);
-        return inbox.WithdrawAsync(Declared(eventKey).Key, correlation, time.GetUtcNow(), cancellationToken);
+        return inbox.WithdrawAsync(Declared(eventKey).Key, correlation, except, time.GetUtcNow(), cancellationToken);
     }
 
     /// <summary>The recipient's items, newest first.</summary>

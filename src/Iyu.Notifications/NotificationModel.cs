@@ -34,6 +34,13 @@ public static class NotificationTargetKinds
 
     /// <summary>The value is a role name; every active user in the role is a recipient.</summary>
     public const string Role = "role";
+
+    /// <summary>
+    /// The value names a group of people the raise itself carries (<c>RaiseAsync(…, people)</c>) — the approver of this step, the
+    /// employee whose training expires. The administrators' table chooses the group; the code that raises the event says who is in
+    /// it this time. Answered by this package before any application resolver, which could not know the raise's people.
+    /// </summary>
+    public const string Occurrence = "occurrence";
 }
 
 /// <summary>A notification in one recipient's inbox.</summary>
@@ -113,7 +120,7 @@ public sealed record UnreachedNotification(string EventKey, NotificationUnreache
 /// <summary>What raising an event did.</summary>
 /// <param name="EventKey">The event that was raised.</param>
 /// <param name="Kind">Notice or action request.</param>
-/// <param name="Recipients">The users an item was put in front of.</param>
+/// <param name="Recipients">The users an item was written for by this raise.</param>
 /// <param name="Unreached">What could not be delivered, each also recorded in the <see cref="INotificationUnreachedLog"/>. Empty when everything was.</param>
 public sealed record NotificationRaiseResult(
     string EventKey,
@@ -121,8 +128,14 @@ public sealed record NotificationRaiseResult(
     IReadOnlyList<string> Recipients,
     IReadOnlyList<UnreachedNotification> Unreached)
 {
-    /// <summary>Whether at least one person was reached.</summary>
-    public bool Reached => Recipients.Count > 0;
+    /// <summary>
+    /// The users the occurrence already stood for: each has an item of the same event and correlation that is not withdrawn, so
+    /// nothing new was written for them and nothing delivered. Empty when the raise named no correlation.
+    /// </summary>
+    public IReadOnlyList<string> AlreadyStanding { get; init; } = [];
+
+    /// <summary>Whether at least one person has the occurrence in front of them — written now or standing from before.</summary>
+    public bool Reached => Recipients.Count > 0 || AlreadyStanding.Count > 0;
 
     /// <summary>
     /// Whether the event is switched off (<see cref="INotificationTargetSource.IsEnabledAsync"/>): nothing was written and nobody

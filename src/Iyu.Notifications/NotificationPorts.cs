@@ -70,10 +70,19 @@ public interface INotificationIdentityDirectory
 /// </remarks>
 public interface INotificationInbox
 {
-    /// <summary>Puts the items in their recipients' inboxes.</summary>
+    /// <summary>
+    /// Puts the items in their recipients' inboxes, except where the occurrence already stands: an item with a
+    /// <see cref="NotificationItem.Correlation"/> is not written when its recipient already has an item of the same event and
+    /// correlation that is not withdrawn — read or handled, it still stands. An item without a correlation is always written.
+    /// Returns the items written.
+    /// </summary>
+    /// <remarks>
+    /// The check and the write are one call so that a store decides them together. Two calls racing for the same occurrence from
+    /// different hosts may both write unless the store rules it out (a unique index over the standing items, say).
+    /// </remarks>
     /// <param name="items">The items.</param>
     /// <param name="cancellationToken">Cancels the write.</param>
-    Task AddAsync(IReadOnlyList<NotificationItem> items, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<NotificationItem>> AddAsync(IReadOnlyList<NotificationItem> items, CancellationToken cancellationToken = default);
 
     /// <summary>The recipient's items, newest first.</summary>
     /// <param name="recipientId">The user.</param>
@@ -107,13 +116,16 @@ public interface INotificationInbox
 
     /// <summary>
     /// Marks withdrawn every item of <paramref name="eventKey"/> raised with <paramref name="correlation"/> that is not withdrawn
-    /// yet, keeping the items. Returns how many were marked.
+    /// yet — but those of the recipients in <paramref name="except"/> — keeping the items. Returns how many were marked.
     /// </summary>
     /// <param name="eventKey">The event the items were raised for.</param>
     /// <param name="correlation">What the raise named the occurrence by.</param>
+    /// <param name="except">Recipients whose items stay standing; null or empty withdraws them all.</param>
     /// <param name="at">When.</param>
     /// <param name="cancellationToken">Cancels the write.</param>
-    Task<int> WithdrawAsync(string eventKey, string correlation, DateTimeOffset at, CancellationToken cancellationToken = default);
+    Task<int> WithdrawAsync(
+        string eventKey, string correlation, IReadOnlyCollection<string>? except, DateTimeOffset at,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Removes what is older than <paramref name="cutoff"/>: notices created before it, and action requests handled or withdrawn

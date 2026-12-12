@@ -182,6 +182,19 @@ public sealed class EFNotificationOwnKindTests : IDisposable
     }
 
     [Fact]
+    public async Task An_occurrence_raised_again_stands_in_the_applications_own_kind()
+    {
+        _directory.User(Ana.ToString());
+        await using var provider = await StartAsync<NotifOwnKindDb, NotifOwnKindInboxRow>();
+
+        await InScope(provider, s => s.RaiseAsync("quality.hold", "{}", correlation: "WO-1"));
+        var again = await InScope(provider, s => s.RaiseAsync("quality.hold", "{}", correlation: "WO-1"));
+
+        Assert.Single(again.AlreadyStanding);
+        Assert.Single(await InScope(provider, s => s.ListAsync(Ana.ToString())));
+    }
+
+    [Fact]
     public async Task The_purge_tells_a_notice_from_an_open_action_request_in_the_applications_own_kind()
     {
         _directory.User(Ana.ToString());

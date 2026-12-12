@@ -7,10 +7,12 @@ internal sealed class MemoryInbox : INotificationInbox
 {
     public List<NotificationItem> Items { get; } = [];
 
-    public Task AddAsync(IReadOnlyList<NotificationItem> items, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<NotificationItem>> AddAsync(IReadOnlyList<NotificationItem> items, CancellationToken cancellationToken = default)
     {
-        Items.AddRange(items);
-        return Task.CompletedTask;
+        var written = items.Where(n => n.Correlation is null || !Items.Any(i =>
+            i.EventKey == n.EventKey && i.Correlation == n.Correlation && i.RecipientId == n.RecipientId && i.WithdrawnAt is null)).ToList();
+        Items.AddRange(written);
+        return Task.FromResult<IReadOnlyList<NotificationItem>>(written);
     }
 
     public Task<IReadOnlyList<NotificationItem>> ListAsync(
@@ -42,13 +44,15 @@ internal sealed class MemoryInbox : INotificationInbox
         return Task.FromResult(true);
     }
 
-    public Task<int> WithdrawAsync(string eventKey, string correlation, DateTimeOffset at, CancellationToken cancellationToken = default)
+    public Task<int> WithdrawAsync(
+        string eventKey, string correlation, IReadOnlyCollection<string>? except, DateTimeOffset at, CancellationToken cancellationToken = default)
     {
         var count = 0;
         for (var index = 0; index < Items.Count; index++)
         {
             var item = Items[index];
             if (item.EventKey != eventKey || item.Correlation != correlation || item.WithdrawnAt is not null) continue;
+            if (except is not null && except.Contains(item.RecipientId)) continue;
             Items[index] = item with { WithdrawnAt = at };
             count++;
         }

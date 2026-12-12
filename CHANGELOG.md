@@ -34,7 +34,8 @@ onward; earlier entries state the same consequence in prose where it applies.
 **Packages affected:** `Iyu.Data` (a change record a reader can resume from), `Iyu.Server.OData` (OData change
 tracking over it; writes no longer take a value the database computes), `Iyu.MainServer` (attaches and checks it),
 `Iyu.VaultAI` (its rule for a request another site started is now source it shares with the packages on their own lines;
-it behaves as before).
+it behaves as before), `Iyu.Notifications.EntityFrameworkCore` (an occurrence told once while it stands; needs the next
+`Iyu.Notifications`).
 
 ### Added
 
@@ -58,6 +59,12 @@ it behaves as before).
   Server or PostgreSQL without a `ChangeFeedDialect` set, or an OData set over the record's table. A change to an owned
   part only is recorded as a change of its owner. Writes that bypass `SaveChanges` — `ExecuteUpdate`,
   `ExecuteDelete`, raw SQL, a database cascade — are not recorded.
+- **`Iyu.Notifications.EntityFrameworkCore`: an occurrence is told once while it stands** — the store side of what the next
+  `Iyu.Notifications` adds. `AddAsync` reads the standing items of each occurrence and writes only for recipients without one;
+  `WithdrawAsync` keeps the recipients it is given. Recipients are compared as the row's contract member gives them back, so a
+  `Guid` column matches the same user named in any format. The check is per call: two hosts raising the same occurrence at
+  the same moment can both write unless the table has a filtered unique index over (`EventKey`, `Correlation`,
+  `RecipientId`) where `WithdrawnAt` is null and `Correlation` is not — with it, the second save fails instead.
 - **`Iyu.Server.OData`: OData change tracking over a recorded set.** A collection read sent with
   `Prefer: odata.track-changes` on a set whose entity is tracked answers `Preference-Applied: odata.track-changes`, pages
   by key — a row removed from a page already read does not move a later row past the reader — and ends with an

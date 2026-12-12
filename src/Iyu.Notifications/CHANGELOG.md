@@ -13,8 +13,27 @@ minimum version of this package, which its own release notes state.
 
 ## [Unreleased]
 
+### Added
+
+- **The people of one occurrence.** `RaiseAsync(eventKey, payload, correlation, people)` carries groups of people by name —
+  `["approver"] = [the step's approver]` — and a target of the new kind `NotificationTargetKinds.Occurrence` in the
+  administrators' table chooses a group by its name. The table still decides who hears of an event; the code that raises it
+  says who is in the group this time. Inactive users are left out, as a role leaves them out; a group of only inactive people
+  is recorded as `NoActiveRecipient`. The kind is answered by this package before any application resolver.
+- **An occurrence is told once while it stands.** Raised again with the same correlation, an occurrence is not written for a
+  recipient who already has an item of it that is not withdrawn — read or handled, it stands — and is not delivered again.
+  `NotificationRaiseResult.AlreadyStanding` names those recipients; `Recipients` names only the ones written now, and
+  `Reached` is true when either is not empty. To tell people anew, withdraw the occurrence and raise it again. A raise with no
+  correlation is written every time, as before. A notice is still cleaned up by its creation time, so a standing notice is
+  told again once per retention.
+- **Withdrawing only who left an occurrence.** `WithdrawAsync(eventKey, correlation, except)` keeps the items of the
+  recipients in `except` — pass the people the latest raise reached, and only a replaced approver's item is withdrawn.
+
 ### Changed
 
+- **Breaking for an inbox implementation:** `INotificationInbox.AddAsync` returns the items it wrote and skips a standing
+  occurrence's recipients; `INotificationInbox.WithdrawAsync` takes the recipients to keep. A caller of
+  `RaiseAsync` that passed a cancellation token by position as the fourth argument names it (`cancellationToken:`).
 - Microsoft.Extensions.\* references move from 10.0.14 to 10.0.16.
 
 ## [0.3.0] - 2026-12-08

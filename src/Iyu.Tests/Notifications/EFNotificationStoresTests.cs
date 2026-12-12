@@ -446,6 +446,34 @@ public abstract class EFNotificationStoresContract : IDisposable
     }
 
     [Fact]
+    public async Task A_periodic_engine_tells_the_people_of_an_occurrence_once_while_it_stands()
+    {
+        _directory.User("ana").User("bo").User("cy");
+        using var provider = Start();
+        await Seed(provider, db =>
+            db.Targets.Add(new NotifTargetRow { EventKey = "quality.hold", TargetKind = NotificationTargetKinds.Occurrence, TargetValue = "approver" }));
+
+        Task<NotificationRaiseResult> Judge(params string[] approvers) => InScope(provider, sp => sp.GetRequiredService<IyuNotificationService>()
+            .RaiseAsync("quality.hold", "{}", "lot-7", new Dictionary<string, IReadOnlyCollection<string>> { ["approver"] = approvers }));
+
+        Assert.Equal(["ana", "bo"], (await Judge("ana", "bo")).Recipients.Order());
+        var again = await Judge("ana", "bo");
+        Assert.Empty(again.Recipients);
+        Assert.Equal(["ana", "bo"], again.AlreadyStanding.Order());
+        Assert.Equal(2, (await Read(provider, db => db.Inbox)).Count);
+
+        // bo is replaced by cy: cy is told, bo's item is withdrawn, ana's stands.
+        var now = await Judge("ana", "cy");
+        Assert.Equal(["cy"], now.Recipients);
+        Assert.Equal(1, await InScope(provider, sp => sp.GetRequiredService<IyuNotificationService>()
+            .WithdrawAsync("quality.hold", "lot-7", now.Recipients.Concat(now.AlreadyStanding).ToList())));
+
+        var rows = await Read(provider, db => db.Inbox);
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(["bo"], rows.Where(r => r.WithdrawnAt != null).Select(r => r.RecipientId));
+    }
+
+    [Fact]
     public async Task A_withdrawn_request_is_purged_by_when_it_was_withdrawn()
     {
         using var provider = Start();

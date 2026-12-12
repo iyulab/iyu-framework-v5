@@ -158,6 +158,24 @@ public sealed class EFNotificationGuidKeyTests : IDisposable
     }
 
     [Fact]
+    public async Task An_occurrence_stands_for_a_guid_keyed_recipient_named_in_any_format()
+    {
+        _directory.User(Ana.ToString()).User(Ana.ToString("N"));
+        using var provider = Start();
+        foreach (var hosted in provider.GetServices<IHostedService>()) await hosted.StartAsync(CancellationToken.None);
+
+        Assert.Single((await InScope(provider, s => s.RaiseAsync("quality.hold", "{}", correlation: "WO-1"))).Recipients);
+        var again = await InScope(provider, s => s.RaiseAsync("quality.hold", "{}", correlation: "WO-1"));
+        Assert.Empty(again.Recipients);
+        Assert.Single(again.AlreadyStanding);
+        Assert.Single(await InScope(provider, s => s.ListAsync(Ana.ToString())));
+
+        // The user still meant, named in another format, keeps the item.
+        Assert.Equal(0, await InScope(provider, s => s.WithdrawAsync("quality.hold", "WO-1", [Ana.ToString("N")])));
+        Assert.Equal(1, await InScope(provider, s => s.WithdrawAsync("quality.hold", "WO-1", [])));
+    }
+
+    [Fact]
     public void A_row_whose_kind_does_not_come_back_as_written_does_not_start()
     {
         var services = new ServiceCollection();
