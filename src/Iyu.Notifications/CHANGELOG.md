@@ -13,6 +13,8 @@ minimum version of this package, which its own release notes state.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
 ### Added
 
 - **The people of one occurrence.** `RaiseAsync(eventKey, payload, correlation, people)` carries groups of people by name —
