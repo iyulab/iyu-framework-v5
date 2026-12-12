@@ -1,3 +1,4 @@
+using Lowline;
 using Microsoft.AspNetCore.Http;
 
 namespace Iyu.Lowline;
@@ -39,13 +40,20 @@ public interface ILowlineRouteRefusals
 /// engine's words about the caller's own values, or one that quotes none where the form's hook made the values. Never set
 /// for a settle, whose engine words can quote a stored value.</param>
 /// <param name="RetryAfter">For <see cref="LowlineRefusalKind.CheckBacklog"/>: when a place is likely to be free.</param>
+/// <param name="Field">For <see cref="LowlineRefusalKind.InputRefused"/> and <see cref="LowlineRefusalKind.NotLearned"/>, when
+/// the engine refused something about one field: that field, by its name in the form — where to put the refusal. Set for a
+/// settle too: a field's name quotes no value.</param>
+/// <param name="Reason">With <paramref name="Field"/>: what was wrong, so the refusal can be worded in the application's own
+/// language rather than the engine's. A later engine version may add a reason.</param>
 public sealed record LowlineRouteRefusal(
     string Route,
     string Form,
     LowlineRefusalKind Kind,
     int StatusCode,
     string? Detail = null,
-    TimeSpan? RetryAfter = null);
+    TimeSpan? RetryAfter = null,
+    string? Field = null,
+    RefusalReason? Reason = null);
 
 /// <summary>What one of the routes refused.</summary>
 public enum LowlineRefusalKind

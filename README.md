@@ -2613,7 +2613,9 @@ status the route would answer with and a `LowlineRefusalKind` (`BodyUnreadable`,
 `NotLearned`) — and what it returns is the response; `null` keeps the route's own. `NotLearned` is the settle a person should
 hear about: the record stays saved, the engine learned nothing from it. A settle's refusal never carries the engine's
 words, which can quote a stored value; a proposal's refusal (`InputRefused`, 400) carries them in `Detail` only when the
-values were the caller's own, and a sentence that quotes none when the form's hook made them. Successful answers, a request from
+values were the caller's own, and a sentence that quotes none when the form's hook made them. When the engine refused
+something about one field, `Field` names it and `Reason` says why (`TakesOne`, `NotAChoice`, …) — both quote no value, so
+both are set for a settle too, and an application can word the refusal beside that field itself. Successful answers, a request from
 another site and a policy's refusal do not pass through it. Keep the status code: the form element reads a failed call's
 status, and `detail` from a Problem Details body. Callers of `IyuLowlineSettleService` get the same distinction from
 `IyuLowlineSettleOutcome.Refusal`.

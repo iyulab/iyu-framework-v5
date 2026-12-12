@@ -358,6 +358,8 @@ public sealed class IyuLowlineFormPolicyAndRefusalTests : IAsyncLifetime
         var seen = Assert.Single(_refusals.Seen);
         Assert.Equal((LowlineRefusalKind.InputRefused, 400), (seen.Kind, seen.StatusCode));
         Assert.Contains("customer", seen.Detail);
+        // The field and the reason come as structure, so the application can put its own sentence beside that field.
+        Assert.Equal(("customer", RefusalReason.TakesOne), (seen.Field, seen.Reason));
     }
 
     [Fact]
@@ -373,6 +375,8 @@ public sealed class IyuLowlineFormPolicyAndRefusalTests : IAsyncLifetime
         Assert.Equal(LowlineRefusalKind.InputRefused, seen.Kind);
         Assert.DoesNotContain("server-made", seen.Detail);
         Assert.DoesNotContain("server-made", await response.Content.ReadAsStringAsync());
+        // A field's name and the reason quote no value, so they are given here too.
+        Assert.Equal(("customer", RefusalReason.TakesOne), (seen.Field, seen.Reason));
     }
 
     [Fact]
@@ -387,6 +391,9 @@ public sealed class IyuLowlineFormPolicyAndRefusalTests : IAsyncLifetime
         var seen = Assert.Single(_refusals.Seen);
         Assert.Equal(LowlineRefusalKind.NotLearned, seen.Kind);
         Assert.Null(seen.Detail);
+        // Which field, and why — but never the stored value the engine refused.
+        Assert.Equal(("colour", RefusalReason.NotAChoice), (seen.Field, seen.Reason));
+        Assert.DoesNotContain("stored-secret-value", seen.ToString());
     }
 
     [Fact]

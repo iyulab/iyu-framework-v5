@@ -131,13 +131,15 @@ public static class IyuLowlineEndpoints
         int status,
         IResult own,
         string? detail = null,
-        TimeSpan? retryAfter = null)
+        TimeSpan? retryAfter = null,
+        string? field = null,
+        RefusalReason? reason = null)
     {
         if (http.RequestServices.GetService<ILowlineRouteRefusals>() is not { } refusals)
             return own;
         var route = http.GetEndpoint()?.Metadata.GetMetadata<LowlineRoute>()?.Name ?? string.Empty;
         var form = http.GetRouteValue("form") as string ?? string.Empty;
-        return refusals.Refuse(new LowlineRouteRefusal(route, form, kind, status, detail, retryAfter), http) ?? own;
+        return refusals.Refuse(new LowlineRouteRefusal(route, form, kind, status, detail, retryAfter, field, reason), http) ?? own;
     }
 
     private static IResult Unreadable(HttpContext http) =>
@@ -177,7 +179,8 @@ public static class IyuLowlineEndpoints
                 // The service words a refusal so that it may go back to the caller: the engine's words only about the
                 // caller's own values, a sentence that quotes none where the hook made them.
                 return Refuse(http, LowlineRefusalKind.InputRefused, StatusCodes.Status400BadRequest,
-                    Results.Problem(outcome.Detail, statusCode: StatusCodes.Status400BadRequest), detail: outcome.Detail);
+                    Results.Problem(outcome.Detail, statusCode: StatusCodes.Status400BadRequest), detail: outcome.Detail,
+                    field: outcome.Field, reason: outcome.Reason);
 
             case IyuLowlineProposeStatus.CheckBacklog:
                 http.Response.Headers.RetryAfter = ((int)Math.Ceiling((outcome.RetryAfter ?? TimeSpan.Zero).TotalSeconds))
@@ -224,7 +227,8 @@ public static class IyuLowlineEndpoints
             IyuLowlineSettleStatus.RecordNotFound => NotFound(http, LowlineRefusalKind.RecordNotFound),
             // Never the engine's words, here or to the refusal place: they can quote a stored value.
             _ => Refuse(http, SettleRefusal(outcome.Refusal), StatusCodes.Status400BadRequest,
-                Results.Problem("The record was refused.", statusCode: StatusCodes.Status400BadRequest)),
+                Results.Problem("The record was refused.", statusCode: StatusCodes.Status400BadRequest),
+                field: outcome.Field, reason: outcome.Reason),
         };
     }
 

@@ -52,11 +52,16 @@ public enum IyuLowlineSettleRefusal
 /// For the host's log — it can quote stored values, so it is not for the response body.</param>
 /// <param name="SettledAt">For <see cref="IyuLowlineSettleStatus.Settled"/>: when the engine stamped the record.</param>
 /// <param name="Refusal">For <see cref="IyuLowlineSettleStatus.Refused"/>: why.</param>
+/// <param name="Field">For <see cref="IyuLowlineSettleRefusal.NotLearned"/>, when the engine refused something about one
+/// field: that field, by its name in the form. Unlike <paramref name="Detail"/> it quotes no value.</param>
+/// <param name="Reason">With <paramref name="Field"/>: what was wrong.</param>
 public sealed record IyuLowlineSettleOutcome(
     IyuLowlineSettleStatus Status,
     string? Detail = null,
     DateTimeOffset? SettledAt = null,
-    IyuLowlineSettleRefusal? Refusal = null)
+    IyuLowlineSettleRefusal? Refusal = null,
+    string? Field = null,
+    RefusalReason? Reason = null)
 {
     /// <summary>Whether the record was settled.</summary>
     public bool Settled => Status == IyuLowlineSettleStatus.Settled;
@@ -164,7 +169,9 @@ public sealed class IyuLowlineSettleService(
             // The engine refused the stored values or the draft and learned nothing. Logged without its message:
             // that message can quote a stored value.
             logger.LogWarning("Lowline refused to settle a record of form {Form}.", form);
-            return new(IyuLowlineSettleStatus.Refused, refusal.Message, Refusal: IyuLowlineSettleRefusal.NotLearned);
+            var about = (refusal as LowlineRefusedException)?.Refusal;
+            return new(IyuLowlineSettleStatus.Refused, refusal.Message, Refusal: IyuLowlineSettleRefusal.NotLearned,
+                Field: about?.Field, Reason: about?.Reason);
         }
 
         return new(IyuLowlineSettleStatus.Settled, SettledAt: settled.SettledAt);

@@ -15,6 +15,23 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+### Added
+
+- **A refusal about one field names the field and why.** `LowlineRouteRefusal` carries `Field` (the field, by its name in
+  the form) and `Reason` (the engine's `RefusalReason`) when the engine refused something about one field — for
+  `InputRefused` and for `NotLearned` alike, since a field's name quotes no value. An application can put the refusal beside
+  that field in its own words instead of parsing the engine's sentence. `IyuLowlineProposeOutcome` and
+  `IyuLowlineSettleOutcome` carry the same two. A refusal that is not about one field leaves both `null`.
+  The two are new trailing positional parameters of these three records: a call to their constructors still compiles, but
+  code that deconstructs one into a fixed number of variables, or a library built against the previous version, must be
+  rebuilt. For `NotOnForm` the field is the name the engine was given — from the caller, or from the form's hook — not one
+  of the form's own.
+
+### Changed
+
+- The engine is `Lowline` 0.15.0 (from 0.14.0), which raises `LowlineRefusedException` — still an `ArgumentException` —
+  for a refusal about one field.
+
 ## [0.53.1] - 2026-12-12
 
 ### Fixed

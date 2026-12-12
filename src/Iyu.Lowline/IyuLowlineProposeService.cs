@@ -40,12 +40,17 @@ public enum IyuLowlineProposeStatus
 /// <param name="RetryAfter">For <see cref="IyuLowlineProposeStatus.CheckBacklog"/>: how long until the oldest waiting draw lapses.</param>
 /// <param name="Choices">For <see cref="IyuLowlineProposeStatus.Proposed"/>: the choices the hook gave
 /// (<see cref="LowlineFormContext.Choices"/>), so the caller can show a suggestion by the screen's key and name.</param>
+/// <param name="Field">For <see cref="IyuLowlineProposeStatus.Refused"/>, when the engine refused something about one field:
+/// that field, by its name in the form (or the name given, when the form has none such) — so the refusal can stand beside it.</param>
+/// <param name="Reason">With <paramref name="Field"/>: what was wrong, for a sentence in the application's own words.</param>
 public sealed record IyuLowlineProposeOutcome(
     IyuLowlineProposeStatus Status,
     IReadOnlyList<Proposal>? Proposals = null,
     string? Detail = null,
     TimeSpan? RetryAfter = null,
-    IReadOnlyDictionary<string, IReadOnlyList<LowlineChoice>>? Choices = null)
+    IReadOnlyDictionary<string, IReadOnlyList<LowlineChoice>>? Choices = null,
+    string? Field = null,
+    RefusalReason? Reason = null)
 {
     /// <summary>Whether the engine proposed.</summary>
     public bool Proposed => Status == IyuLowlineProposeStatus.Proposed;
@@ -168,8 +173,12 @@ public sealed class IyuLowlineProposeService(
         }
         catch (ArgumentException refused)
         {
+            // A field's name and the reason are the form's own vocabulary, never a value — they may go back either way.
+            var about = (refused as LowlineRefusedException)?.Refusal;
             return new(IyuLowlineProposeStatus.Refused,
-                Detail: callersOwn ? refused.Message : "The engine refused the values the form's hook made for this request.");
+                Detail: callersOwn ? refused.Message : "The engine refused the values the form's hook made for this request.",
+                Field: about?.Field,
+                Reason: about?.Reason);
         }
         catch (IyuLowlineCheckBacklogException backlog)
         {
