@@ -1575,6 +1575,10 @@ code from `ODataErrorCodes` — branch on the code, not on the message text:
 | `409` | `SharedKeyRowExists` | the principal already has its one shared-key row |
 | `412` | `PreconditionFailed` | a `PATCH` or `DELETE` sent `If-Match` naming a version the row no longer has (below) |
 
+On SQLite, `DateTimeOffset` properties (the `CreatedAt` and `UpdatedAt` every entity carries) are kept as the provider's
+own UTC text and compared as that text, so `$filter` and `$orderby` on them run. A row stored with another offset — before
+0.19.1, or by raw SQL — reads correctly but sorts by its text; `WHERE "UpdatedAt" NOT LIKE '%+00:00'` finds it.
+
 An `InvalidQuery` message is the query library's own sentence, not this framework's: it echoes what the caller wrote and
 can name an entity type of the model (the types `$metadata` already lists), in English, and its wording follows the
 library's version. Show it to a developer; do not show it to an end user, and do not match on it. A stack trace is never in

@@ -31,6 +31,23 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.Data` (`DateTimeOffset` on SQLite).
+
+### Added
+
+- **`Iyu.Data`: `IyuValueConverters.SqliteDateTimeOffsetConverter`** — `DateTimeOffset` ↔ the SQLite provider's own text, at
+  UTC. `IyuDbContext` applies it on SQLite (below).
+
+### Fixed
+
+- **`Iyu.Data`: on SQLite, a filter or an order on a `DateTimeOffset` runs.** SQLite has no date type, and EF Core refused to
+  compare or order a `DateTimeOffset` there — so `$filter` and `$orderby` on `UpdatedAt` failed with `500` on every SQLite
+  application. `IyuDbContext` now declares those properties on SQLite as the provider's own text at UTC, which the database
+  compares and orders as it would the instants. Stored values read unchanged and the column stays text. Values written
+  through the context have been UTC since 0.19.1; a row stored with another offset (written earlier, or by raw SQL) still
+  reads correctly but sorts by its text — `WHERE "UpdatedAt" NOT LIKE '%+00:00'` finds such rows to rewrite at UTC. A
+  property with a converter of its own keeps it.
+
 ## [0.56.0] - 2026-12-12
 
 **Packages affected:** `Iyu.Data` (a change record a reader can resume from), `Iyu.Server.OData` (OData change tracking over it; writes no longer take a value the database computes), `Iyu.MainServer` (attaches and checks it), `Iyu.VaultAI` (its rule for a request another site started is now source it shares with the packages on their own lines; it behaves as before), `Iyu.Notifications.EntityFrameworkCore` (an occurrence told once while it stands; needs the next `Iyu.Notifications`).

@@ -57,6 +57,13 @@ public abstract class IyuDbContext(DbContextOptions options) : DbContext(options
     {
         base.ConfigureConventions(configurationBuilder);
         IyuValueConverters.RegisterAll(configurationBuilder);
+
+        // SQLite has no date type: EF Core keeps a DateTimeOffset as text and refuses to compare or order one, so a filter or an
+        // order on UpdatedAt could not run at all. Every value this context saves is UTC (the normalization interceptor), and
+        // UTC text in the provider's own format orders as the instants do — so the same text, declared as text, is compared
+        // by the database. What is already stored is read unchanged. A property configured with its own converter keeps it.
+        if (Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite")
+            configurationBuilder.Properties<DateTimeOffset>().HaveConversion<IyuValueConverters.SqliteDateTimeOffsetConverter>();
     }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)

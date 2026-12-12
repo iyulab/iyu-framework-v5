@@ -29,6 +29,16 @@ public static class IyuValueConverters
         configurationBuilder.Properties<WebUrl>().HaveConversion<WebUrlConverter>();
     }
 
+    /// <summary>
+    /// <see cref="DateTimeOffset"/> ↔ the text SQLite keeps it as, in the format the SQLite provider itself writes
+    /// (<c>yyyy-MM-dd HH:mm:ss.FFFFFFFzzz</c>), at UTC — so values the provider wrote read unchanged, and the database compares
+    /// and orders the text as it would the instants. <see cref="IyuDbContext"/> applies it on SQLite.
+    /// </summary>
+    public sealed class SqliteDateTimeOffsetConverter()
+        : ValueConverter<DateTimeOffset, string>(
+            v => v.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss.FFFFFFFzzz", System.Globalization.CultureInfo.InvariantCulture),
+            v => DateTimeOffset.Parse(v, System.Globalization.CultureInfo.InvariantCulture));
+
     public sealed class PhoneNumberConverter()
         : ValueConverter<PhoneNumber, string>(v => v.Value ?? string.Empty, v => FromPhoneString(v));
 
