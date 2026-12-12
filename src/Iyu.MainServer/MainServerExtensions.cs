@@ -60,6 +60,7 @@ public static class MainServerExtensions
         // SQLite reports no SQLSTATE; this names its "no such table" so the database that lacks a table is told as that.
         // It names nothing else, so it changes the answer to no other failure.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISqlStateTranslator, SqliteSqlStateTranslator>());
+        services.TryAddSingleton<SqlStateReader>();
         // A problem answered under the OData route is written as an OData error, like every refusal the
         // controller makes there (see IyuODataProblemDetailsWriter).
         AddODataProblemDetailsWriter(services, new IyuODataProblemDetailsWriter(options.ODataRoutePrefix, options));

@@ -982,7 +982,9 @@ own tests, not from a compiler or a stack trace.
 
 **A provider that reports no SQLSTATE and has no package here** is translated the same way: register
 an `ISqlStateTranslator` (`Iyu.Data`) that names its errors' SQLSTATE, and the classification above
-applies. **To answer what the table does not cover** — a failure of your own domain, a different status —
+applies. **Code with no request** — a background worker, a queue consumer — reads the same SQLSTATE with
+`SqlStateReader` (`Iyu.Data`; `AddIyuMainServer` registers it over every translator, or construct it with yours):
+`reader.Of(exception)` finds the provider's exception anywhere in the chain, `DbUpdateException` included. **To answer what the table does not cover** — a failure of your own domain, a different status —
 register your own `IExceptionHandler` before `AddIyuMainServer`. The exception-handling middleware calls
 handlers in registration order and stops at the first one that returns `true`, so ordering is the whole
 mechanism:

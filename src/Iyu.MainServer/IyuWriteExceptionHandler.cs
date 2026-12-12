@@ -68,7 +68,7 @@ public sealed class IyuWriteExceptionHandler(IEnumerable<ISqlStateTranslator> tr
             // A table or view the database lacks — met by a read as the provider's own exception, by a write wrapped in
             // a DbUpdateException — is the host's setup, not the data's state: answered as that on either path.
             _ when DatabaseObjectMissing.Find(exception, _translators) is { } missing => MissingObjectAnswer(httpContext, exception, missing),
-            DbUpdateException update => Classify(SqlStateOf(update), update),
+            DbUpdateException update => Classify(SqlStateReader.Of(update, _translators), update),
             _ => null,
         };
         if (answer is null) return false;
@@ -112,22 +112,6 @@ public sealed class IyuWriteExceptionHandler(IEnumerable<ISqlStateTranslator> tr
                 "The database does not have an object this host maps.", missing.Detail)
             : new Answer(StatusCodes.Status500InternalServerError, DatabaseObjectMissing.Code,
                 "An error occurred while processing your request.", "An error occurred while processing your request.");
-    }
-
-    /// <summary>
-    /// The SQLSTATE of the provider's exception inside <paramref name="exception"/> — as it reports it, or as a
-    /// registered translator names it — if any.
-    /// </summary>
-    private string? SqlStateOf(Exception exception)
-    {
-        for (var current = exception.InnerException; current is not null; current = current.InnerException)
-        {
-            if (current is not DbException db) continue;
-            if (db.SqlState is { Length: > 0 } state) return state;
-            foreach (var translator in _translators)
-                if (translator.SqlStateOf(db) is { Length: > 0 } translated) return translated;
-        }
-        return null;
     }
 
     private static Answer Classify(string? sqlState, DbUpdateException update) => sqlState switch

@@ -75,17 +75,10 @@ public sealed class DatabaseObjectMissing
         for (Exception? current = exception; current is not null; current = current.InnerException)
         {
             if (current is not DbException db) continue;
-            var state = db.SqlState is { Length: > 0 } reported ? reported : Translated(db, registered);
+            var state = SqlStateReader.Of(db, registered);
             if (state is not null && Array.IndexOf(SqlStates, state) >= 0)
                 return new DatabaseObjectMissing(db, NameIn(db.Message));
         }
-        return null;
-    }
-
-    private static string? Translated(DbException exception, ISqlStateTranslator[] translators)
-    {
-        foreach (var translator in translators)
-            if (translator.SqlStateOf(exception) is { Length: > 0 } translated) return translated;
         return null;
     }
 

@@ -31,9 +31,14 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.Data` (`DateTimeOffset` on PostgreSQL).
+**Packages affected:** `Iyu.Data` (`DateTimeOffset` on PostgreSQL · `SqlStateReader`), `Iyu.MainServer` (registers it).
 
 ### Added
+
+- **`Iyu.Data`: `SqlStateReader`** — the SQLSTATE of a data store failure, as the provider reports it or as a registered
+  `ISqlStateTranslator` names it, found anywhere in the exception's chain. Code with no HTTP request (a worker, a queue
+  consumer) classifies a failure the way the write error handler does, instead of copying its extraction.
+  `AddIyuMainServer` registers it; outside that host, construct it with the providers' translators.
 
 - **`Iyu.Data`: `IyuValueConverters.UtcDateTimeOffsetConverter`** — `DateTimeOffset` ↔ the same instant at UTC.
   `IyuDbContext` applies it on PostgreSQL (below).
