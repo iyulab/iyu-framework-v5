@@ -31,6 +31,8 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+## [0.57.0] - 2026-12-12
+
 **Packages affected:** `Iyu.Data` (`DateTimeOffset` on SQLite), `Iyu.Server.OData` (a query the database cannot run is `501`).
 
 ### Added
