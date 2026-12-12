@@ -58,13 +58,27 @@ public abstract class IyuDbContext(DbContextOptions options) : DbContext(options
         base.ConfigureConventions(configurationBuilder);
         IyuValueConverters.RegisterAll(configurationBuilder);
 
-        // SQLite has no date type: EF Core keeps a DateTimeOffset as text and refuses to compare or order one, so a filter or an
-        // order on UpdatedAt could not run at all. Every value this context saves is UTC (the normalization interceptor), and
-        // UTC text in the provider's own format orders as the instants do — so the same text, declared as text, is compared
-        // by the database. What is already stored is read unchanged. A property configured with its own converter keeps it.
-        if (Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite")
-            configurationBuilder.Properties<DateTimeOffset>().HaveConversion<IyuValueConverters.SqliteDateTimeOffsetConverter>();
+        if (DateTimeOffsetConverterFor(Database.ProviderName) is { } converter)
+            configurationBuilder.Properties<DateTimeOffset>().HaveConversion(converter);
     }
+
+    /// <summary>
+    /// The converter a <see cref="DateTimeOffset"/> property gets on a database that does not keep the offset, so the context
+    /// speaks UTC to it — in what it saves and in the values a query compares with. A property with its own converter keeps it.
+    /// </summary>
+    /// <remarks>
+    /// SQLite has no date type: EF Core keeps the value as text and refuses to compare or order it, so a filter or an order on
+    /// <c>UpdatedAt</c> could not run; UTC text in the provider's own format orders as the instants do, and what is stored reads
+    /// unchanged. PostgreSQL's <c>timestamp with time zone</c> keeps the instant only, and Npgsql refuses any other offset — in
+    /// a filter's literal as much as in a saved value. SQL Server's <c>datetimeoffset</c> keeps the offset and compares instants,
+    /// so it gets none.
+    /// </remarks>
+    internal static Type? DateTimeOffsetConverterFor(string? providerName) => providerName switch
+    {
+        "Microsoft.EntityFrameworkCore.Sqlite" => typeof(IyuValueConverters.SqliteDateTimeOffsetConverter),
+        "Npgsql.EntityFrameworkCore.PostgreSQL" => typeof(IyuValueConverters.UtcDateTimeOffsetConverter),
+        _ => null,
+    };
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

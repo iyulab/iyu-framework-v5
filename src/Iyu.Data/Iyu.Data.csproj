@@ -15,4 +15,7 @@
     <ProjectReference Include="..\Iyu.Core\Iyu.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Iyu.Tests" />
+  </ItemGroup>
 </Project>

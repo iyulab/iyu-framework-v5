@@ -1579,7 +1579,9 @@ code from `ODataErrorCodes` — branch on the code, not on the message text:
 On SQLite, `DateTimeOffset` properties (the `CreatedAt` and `UpdatedAt` every entity carries) are kept as the provider's
 own UTC text and compared as that text, so `$filter` and `$orderby` on them run. A row stored with another offset — before
 0.19.1, or by raw SQL — reads correctly but sorts by its text; `WHERE "UpdatedAt" NOT LIKE '%+00:00'` finds it. A function
-the provider cannot translate on them (`year()`, say) is `501 UnsupportedQuery`.
+the provider cannot translate on them (`year()`, say) is `501 UnsupportedQuery`. On PostgreSQL, which keeps only the instant,
+the context speaks UTC to the database, so a filter literal given at any offset (`…T09:00:00+09:00`) is compared as the
+instant it names.
 
 An `InvalidQuery` message is the query library's own sentence, not this framework's: it echoes what the caller wrote and
 can name an entity type of the model (the types `$metadata` already lists), in English, and its wording follows the

@@ -84,4 +84,37 @@ public class IyuValueConvertersTests
         Assert.Equal((object)default(EmailAddress), IyuValueConverters.Email.ConvertFromProvider("not-an-email"));
         Assert.Equal((object)default(WebUrl), IyuValueConverters.Url.ConvertFromProvider("ftp://example.com"));
     }
+
+    [Fact]
+    public void The_utc_converter_keeps_the_instant_and_drops_the_offset_both_ways()
+    {
+        var converter = new IyuValueConverters.UtcDateTimeOffsetConverter();
+        var seoul = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.FromHours(9));
+
+        var stored = (DateTimeOffset)converter.ConvertToProvider(seoul)!;
+        var read = (DateTimeOffset)converter.ConvertFromProvider(seoul)!;
+
+        Assert.Equal(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero), stored);
+        Assert.Equal(TimeSpan.Zero, stored.Offset);
+        Assert.Equal(TimeSpan.Zero, read.Offset);
+        Assert.Equal(seoul, read);
+    }
+
+    // The provider names are the providers' assembly names, the value DbContext.Database.ProviderName carries: a typo turns the
+    // convention off without a sound, so they are pinned here — each against its real provider in the end-to-end runs.
+    [Theory]
+    [InlineData("Microsoft.EntityFrameworkCore.Sqlite", typeof(IyuValueConverters.SqliteDateTimeOffsetConverter))]
+    [InlineData("Npgsql.EntityFrameworkCore.PostgreSQL", typeof(IyuValueConverters.UtcDateTimeOffsetConverter))]
+    [InlineData("Microsoft.EntityFrameworkCore.SqlServer", null)]
+    [InlineData("Microsoft.EntityFrameworkCore.InMemory", null)]
+    [InlineData(null, null)]
+    public void Each_provider_that_keeps_no_offset_gets_its_DateTimeOffset_converter(string? provider, Type? expected)
+        => Assert.Equal(expected, IyuDbContext.DateTimeOffsetConverterFor(provider));
+
+    [Fact]
+    public void The_sqlite_provider_name_is_the_one_the_convention_matches()
+    {
+        using var context = new ContactContext(new DbContextOptionsBuilder<ContactContext>().UseSqlite("Data Source=:memory:").Options);
+        Assert.Equal("Microsoft.EntityFrameworkCore.Sqlite", context.Database.ProviderName);
+    }
 }

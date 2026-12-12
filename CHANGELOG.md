@@ -31,6 +31,21 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.Data` (`DateTimeOffset` on PostgreSQL).
+
+### Added
+
+- **`Iyu.Data`: `IyuValueConverters.UtcDateTimeOffsetConverter`** — `DateTimeOffset` ↔ the same instant at UTC.
+  `IyuDbContext` applies it on PostgreSQL (below).
+
+### Fixed
+
+- **`Iyu.Data`: on PostgreSQL, a filter whose literal carries an offset runs.** `$filter=UpdatedAt gt 2026-01-01T09:00:00+09:00`
+  failed with `500`: Npgsql accepts no offset but zero for `timestamp with time zone`, and the literal reached it as given.
+  `IyuDbContext` now declares `DateTimeOffset` properties on PostgreSQL through a converter to UTC, which EF Core applies to
+  the values a query compares with as well as to those it saves — the literal is compared as the instant it names. Nothing
+  stored changes; values read back are at UTC as before. A property with a converter of its own keeps it.
+
 ## [0.57.0] - 2026-12-12
 
 **Packages affected:** `Iyu.Data` (`DateTimeOffset` on SQLite), `Iyu.Server.OData` (a query the database cannot run is `501`).

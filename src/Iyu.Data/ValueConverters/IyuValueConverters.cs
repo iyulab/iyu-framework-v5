@@ -34,6 +34,13 @@ public static class IyuValueConverters
     /// (<c>yyyy-MM-dd HH:mm:ss.FFFFFFFzzz</c>), at UTC — so values the provider wrote read unchanged, and the database compares
     /// and orders the text as it would the instants. <see cref="IyuDbContext"/> applies it on SQLite.
     /// </summary>
+    /// <summary>
+    /// <see cref="DateTimeOffset"/> ↔ the same instant at UTC. <see cref="IyuDbContext"/> applies it on PostgreSQL, whose
+    /// provider accepts no other offset — so a filter's literal given at <c>+09:00</c> is compared as the instant it names.
+    /// </summary>
+    public sealed class UtcDateTimeOffsetConverter()
+        : ValueConverter<DateTimeOffset, DateTimeOffset>(v => v.ToUniversalTime(), v => v.ToUniversalTime());
+
     public sealed class SqliteDateTimeOffsetConverter()
         : ValueConverter<DateTimeOffset, string>(
             v => v.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss.FFFFFFFzzz", System.Globalization.CultureInfo.InvariantCulture),
