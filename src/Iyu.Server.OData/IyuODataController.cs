@@ -77,7 +77,7 @@ public abstract class IyuODataController<TRead, TWrite> : IyuODataQueryControlle
         var write = new TWrite();
         if (body.Id == Guid.Empty) body.Id = Guid.NewGuid();
         write.Id = body.Id;
-        CopyCommonProperties(body, write, WithRowVersions(pair?.WriteExcludedProperties));
+        CopyCommonProperties(body, write, WithDatabaseSet(pair?.WriteExcludedProperties));
 
         WriteSet.Add(write);
         await Context.SaveChangesAsync(ct);
@@ -158,7 +158,7 @@ public abstract class IyuODataController<TRead, TWrite> : IyuODataQueryControlle
             return Invalid(SanitizedModelState(), ODataErrorCodes.InvalidBody);
 
         var excludedFromWrite = registry.FindByReadType(typeof(TRead))?.WriteExcludedProperties;
-        var (writable, unwritable) = PartitionByWritability(changedNames, excludedFromWrite, RowVersionNames());
+        var (writable, unwritable) = PartitionByWritability(changedNames, excludedFromWrite, RowVersionNames(), ComputedNames());
 
         // A request whose every property is unwritable cannot change anything. Reporting
         // success for it is what let a caller conclude the field was locked rather than
@@ -190,19 +190,21 @@ public abstract class IyuODataController<TRead, TWrite> : IyuODataQueryControlle
     /// </para>
     /// </remarks>
     private static (ISet<string> Writable, IReadOnlyDictionary<string, string> Unwritable) PartitionByWritability(
-        ISet<string> changedNames, IReadOnlySet<string>? excludedFromWrite, IReadOnlySet<string> rowVersions)
+        ISet<string> changedNames, IReadOnlySet<string>? excludedFromWrite, IReadOnlySet<string> rowVersions,
+        IReadOnlySet<string> computed)
     {
         var writable = new HashSet<string>(StringComparer.Ordinal);
         var unwritable = new Dictionary<string, string>(StringComparer.Ordinal);
 
         foreach (var name in changedNames)
         {
-            var reason = Surface.Classify(name, excludedFromWrite, rowVersions) switch
+            var reason = Surface.Classify(name, excludedFromWrite, rowVersions, computed) switch
             {
                 WriteSurface.Refusal.None => null,
                 WriteSurface.Refusal.ServerManaged => "The property is managed by the server and cannot be updated.",
                 WriteSurface.Refusal.RowVersion => "The property is the row's version, which the database sets. " +
                                                    "Name the version a write expects with If-Match instead.",
+                WriteSurface.Refusal.Computed => "The property is read-only: the database computes it on every write.",
                 WriteSurface.Refusal.Excluded => "The property is read-only: the model excludes it from writes.",
                 WriteSurface.Refusal.Derived => "The property is read-only: it is derived and has no stored counterpart.",
                 WriteSurface.Refusal.TypeMismatch => "The property cannot be stored: its type has no writable counterpart.",
@@ -319,11 +321,25 @@ public abstract class IyuODataController<TRead, TWrite> : IyuODataQueryControlle
                .ToHashSet(StringComparer.Ordinal)
            ?? new HashSet<string>(StringComparer.Ordinal);
 
-    private IReadOnlySet<string> WithRowVersions(IReadOnlySet<string>? excluded)
+    /// <summary>
+    /// The write type's other properties the database computes on every write — a computed column, or one declared
+    /// <c>[DatabaseGenerated(Computed)]</c>. Entity Framework never sends a value for one, so a value the caller sets is
+    /// taken and silently not stored.
+    /// </summary>
+    private IReadOnlySet<string> ComputedNames()
+        => Context.Model.FindEntityType(typeof(TWrite))?.GetProperties()
+               .Where(p => p.ValueGenerated == Microsoft.EntityFrameworkCore.Metadata.ValueGenerated.OnAddOrUpdate
+                           && !p.IsConcurrencyToken)
+               .Select(p => p.Name)
+               .ToHashSet(StringComparer.Ordinal)
+           ?? new HashSet<string>(StringComparer.Ordinal);
+
+    // What a create never copies from the body: the excluded properties and those the database sets.
+    private IReadOnlySet<string> WithDatabaseSet(IReadOnlySet<string>? excluded)
     {
-        var rowVersions = RowVersionNames();
-        if (rowVersions.Count == 0) return excluded ?? rowVersions;
-        return excluded is null ? rowVersions : excluded.Union(rowVersions).ToHashSet(StringComparer.Ordinal);
+        var set = RowVersionNames().Union(ComputedNames()).ToHashSet(StringComparer.Ordinal);
+        if (set.Count == 0) return excluded ?? set;
+        return excluded is null ? set : excluded.Union(set).ToHashSet(StringComparer.Ordinal);
     }
 
     /// <summary>What an <c>If-Match</c> header decided before a write.</summary>

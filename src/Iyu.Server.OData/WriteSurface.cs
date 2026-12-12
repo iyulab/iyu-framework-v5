@@ -22,6 +22,8 @@ internal sealed class WriteSurface
         ServerManaged,
         /// <summary>The row's version, set by the database.</summary>
         RowVersion,
+        /// <summary>A value the database computes on every write.</summary>
+        Computed,
         /// <summary>The model excludes it from writes.</summary>
         Excluded,
         /// <summary>The read type has it and the write type does not: a view produces it, no table stores it.</summary>
@@ -46,11 +48,14 @@ internal sealed class WriteSurface
     /// <param name="name">A property name as the read type spells it.</param>
     /// <param name="excludedFromWrite">The set's <see cref="IyuEdmModelBuilder.ExcludeFromWrite{T}"/> marks, if any.</param>
     /// <param name="rowVersions">The pair's concurrency tokens.</param>
-    internal Refusal Classify(string name, IReadOnlySet<string>? excludedFromWrite, IReadOnlySet<string> rowVersions)
+    /// <param name="computed">The write type's other properties the database computes on every write.</param>
+    internal Refusal Classify(
+        string name, IReadOnlySet<string>? excludedFromWrite, IReadOnlySet<string> rowVersions, IReadOnlySet<string>? computed = null)
     {
         if (name is nameof(IyuEntity.Id) or nameof(IyuEntity.CreatedAt) or nameof(IyuEntity.UpdatedAt))
             return Refusal.ServerManaged;
         if (rowVersions.Contains(name)) return Refusal.RowVersion;
+        if (computed is not null && computed.Contains(name)) return Refusal.Computed;
         if (excludedFromWrite is not null && excludedFromWrite.Contains(name)) return Refusal.Excluded;
         if (!_readProperties.TryGetValue(name, out var read) || !_writableProperties.TryGetValue(name, out var write))
             return Refusal.Derived;

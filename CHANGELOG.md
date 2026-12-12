@@ -32,7 +32,7 @@ onward; earlier entries state the same consequence in prose where it applies.
 ## [Unreleased]
 
 **Packages affected:** `Iyu.Data` (a change record a reader can resume from), `Iyu.Server.OData` (OData change
-tracking over it), `Iyu.MainServer` (attaches and checks it),
+tracking over it; writes no longer take a value the database computes), `Iyu.MainServer` (attaches and checks it),
 `Iyu.VaultAI` (its rule for a request another site started is now source it shares with the packages on their own lines;
 it behaves as before).
 
@@ -72,6 +72,14 @@ it behaves as before).
   attribute composes the query itself (overrides `ApplyQuery` or `OnActionExecuted`) offers no change tracking, since its
   hooks may narrow the rows; there and on an untracked set the preference is not applied. `$select` is read as the query
   pipeline parses it, and selects properties of the set only.
+
+### Fixed
+
+- 🔇 **A property the database computes is no longer taken by a write and silently not stored.** A property Entity
+  Framework maps as computed on every write — a computed column, or one declared `[DatabaseGenerated(Computed)]`, which
+  `$metadata` already marked `Org.OData.Core.V1.Computed` — was accepted by `PATCH` with `204` and never written. An
+  update that sets only such properties is now refused with `400` and the reason, as the row's version is; sent beside a
+  writable property it is dropped, and a create never copies it from the body.
 
 ## [0.55.1] - 2026-12-11
 
