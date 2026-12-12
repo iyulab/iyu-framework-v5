@@ -30,7 +30,8 @@ namespace Iyu.MainServer;
 /// (<see cref="DbUpdateException.Entries"/>): removing a row others still refer to is the data's current state,
 /// <c>409 ReferencedByOthers</c>; writing a reference to a row that does not exist is the request's value,
 /// <c>400 ReferenceMissing</c>. A concurrency
-/// conflict is <c>409 ConcurrencyConflict</c>. A provider that reports no SQLSTATE is translated by a registered
+/// conflict is <c>409 ConcurrencyConflict</c>; a serialization failure or deadlock (<c>40001</c>, <c>40P01</c>) is
+/// <c>409 TransientConflict</c> — the same write sent again may succeed. A provider that reports no SQLSTATE is translated by a registered
 /// <see cref="ISqlStateTranslator"/> (SQL Server's: <c>Iyu.Data.SqlServer</c>). Anything else — no SQLSTATE and no
 /// translation, or a class not named here — stays the neutral <c>409 Conflict</c>, whose sentence names no cause. The provider's text never reaches
 /// the caller. <b>A table or view the database lacks</b> — met by a read, or by a write — is none of these: it is the host's
@@ -146,6 +147,11 @@ public sealed class IyuWriteExceptionHandler(IEnumerable<ISqlStateTranslator> tr
             StatusCodes.Status400BadRequest, ODataErrorCodes.InvalidValue,
             "A value cannot be stored.",
             "A value is outside what its field holds."),
+        // Another transaction held the same rows at the same moment: neither the request nor the data is wrong, and the
+        // same write sent again may go through.
+        "40001" or "40P01" => new(StatusCodes.Status409Conflict, ODataErrorCodes.TransientConflict,
+            "The write collided with another at the same moment.",
+            "Another write was working on the same data at the same time. Send the write again."),
         // Nothing classified the refusal, so the answer claims no cause: it is not known to be the data's state.
         _ => new(StatusCodes.Status409Conflict, ODataErrorCodes.Conflict,
             "The data store refused the write.",

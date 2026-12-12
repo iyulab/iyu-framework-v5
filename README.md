@@ -913,16 +913,17 @@ what kind it was, read from the standard SQLSTATE class the provider reports thr
 | a check constraint refuses a value of the row (`23514`) | `400` | `CheckViolation` |
 | a value is outside what its column holds — a number past its precision, a date out of range (any other `22xxx`) | `400` | `InvalidValue` |
 | the row changed since it was read (`DbUpdateConcurrencyException`) | `409` | `ConcurrencyConflict` |
+| another transaction held the same rows at the same moment — serialization failure (`40001`) or deadlock (`40P01`) | `409` | `TransientConflict` |
 | anything else, or the provider reports no SQLSTATE | `409` | `Conflict` |
 
-A `400` here is the request's value — sending it again fails the same way. `Conflict` is what nothing
-classified; its sentence names no cause.
+A `400` here is the request's value — sending it again fails the same way. `TransientConflict` is the one
+refusal where sending the same write again may succeed. `Conflict` is what nothing classified; its sentence names no cause.
 
 PostgreSQL's client reports SQLSTATE; SQL Server's does not — it reports the server's own error
 numbers. **On SQL Server, reference `Iyu.Data.SqlServer` and call `AddIyuSqlServerErrors()`**: it
 names those numbers by their SQLSTATE (`ISqlStateTranslator`), so the table above holds there too —
 `2627`/`2601` unique, `547` foreign key (or `23514` for a check constraint),
-`515` required value, `2628`/`8152` too long, `8115`/`220` arithmetic overflow (`22003`). Error `547` covers both kinds of constraint and only
+`515` required value, `2628`/`8152` too long, `8115`/`220` arithmetic overflow (`22003`), `1205` deadlock victim (`40001`). Error `547` covers both kinds of constraint and only
 the message names which; a server whose messages are not English leaves it the neutral `Conflict`
 rather than guess. Without the package, every SQL Server refusal is `409 Conflict`.
 

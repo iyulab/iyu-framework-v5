@@ -96,6 +96,13 @@ public static class ODataErrorCodes
     /// <summary><c>409</c> — the row changed or went away between reading and saving it. Read it again and decide whether to reapply.</summary>
     public const string ConcurrencyConflict = "ConcurrencyConflict";
 
+    /// <summary>
+    /// <c>409</c> — the data store refused the write because another transaction was working on the same rows at the same
+    /// time: a serialization failure (SQLSTATE <c>40001</c>; SQL Server's deadlock victim, error 1205, is named that) or a
+    /// deadlock (<c>40P01</c>). Nothing about the request or the data is wrong — sending the same write again may succeed.
+    /// </summary>
+    public const string TransientConflict = "TransientConflict";
+
     /// <summary><c>401</c> — the set's policy needs an authenticated caller and the request has none.</summary>
     public const string Unauthorized = "Unauthorized";
 

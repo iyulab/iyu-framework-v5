@@ -107,6 +107,8 @@ public class WriteFailureClassificationEndToEndTests
     [InlineData("23514", HttpStatusCode.BadRequest, ODataErrorCodes.CheckViolation)]
     [InlineData("22003", HttpStatusCode.BadRequest, ODataErrorCodes.InvalidValue)] // numeric value out of range
     [InlineData("22008", HttpStatusCode.BadRequest, ODataErrorCodes.InvalidValue)] // datetime field overflow
+    [InlineData("40001", HttpStatusCode.Conflict, ODataErrorCodes.TransientConflict)] // serialization failure
+    [InlineData("40P01", HttpStatusCode.Conflict, ODataErrorCodes.TransientConflict)] // deadlock detected
     public async Task A_refusal_with_a_standard_sqlstate_says_which_kind_it_is(string sqlState, HttpStatusCode status, string code)
     {
         using var response = await PostAsync(Refused(sqlState));
@@ -118,7 +120,7 @@ public class WriteFailureClassificationEndToEndTests
     }
 
     [Theory]
-    [InlineData("40001")] // a class this handler does not classify
+    [InlineData("40002")] // a class this handler does not classify (transaction rollback: integrity constraint)
     [InlineData(null)]    // a provider that does not report SQLSTATE
     public async Task An_unclassified_refusal_stays_the_neutral_conflict(string? sqlState)
     {

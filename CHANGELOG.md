@@ -31,7 +31,15 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.Data` (`DateTimeOffset` on PostgreSQL · `SqlStateReader`), `Iyu.MainServer` (registers it).
+**Packages affected:** `Iyu.Data` (`DateTimeOffset` on PostgreSQL · `SqlStateReader`), `Iyu.MainServer` (registers it ·
+`TransientConflict`), `Iyu.Server.OData` (`ODataErrorCodes.TransientConflict`).
+
+### Changed
+
+- 🔇 **A serialization failure or deadlock is `409 TransientConflict`, not `409 Conflict`.** A write the store refused
+  because another transaction held the same rows at the same moment (SQLSTATE `40001`, `40P01`; SQL Server's deadlock
+  victim 1205 through `AddIyuSqlServerErrors()`) said no cause, so a client could not tell that sending it again may
+  succeed. The status is unchanged; a client that keyed on `code` `Conflict` for these sees the new code.
 
 ### Added
 
