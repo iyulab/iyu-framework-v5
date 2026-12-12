@@ -19,7 +19,7 @@ Do not put credentials, connection strings or private data in an issue.
 
 ## Development
 
-Requires the .NET 10 SDK.
+Requires the .NET 11 SDK (`global.json`); the projects target net10.0, so the tests also need the .NET 10 runtime.
 
 ```bash
 dotnet build IyuFramework.slnx
