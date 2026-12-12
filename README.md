@@ -586,6 +586,24 @@ error). What follows a check stays yours: `check.Failure` says why it failed (co
 lockout, but answer the person the same way for all), and a non-null `check.UpgradedPasswordHash` — the hash
 was made with older settings — is the value to store in its place.
 
+**A lockout is the application's to build** — the runtime checks a password and keeps no counter. The parts that
+are easy to get wrong:
+
+- **Count `CredentialFailure.WrongPassword` only, against `check.User`** (it names the account the password was
+  tried on). `UnreadableHash` is a configuration fault, not a guess — counting it locks people out for your mistake.
+  `UnknownUser` has no account to count against; throttle it by client instead, or a stranger can fill your table
+  with names.
+- **Run the check for a locked account too, then refuse it, and answer it like a wrong password.** Skipping the
+  check for a locked account makes its answer faster, and a distinct "locked" answer is louder still — either
+  tells a caller which names are accounts, which `VerifyAsync` is built not to do.
+- **Keep an account that must never lock.** If the only person who can unlock accounts locks themselves out, no
+  one can undo it. Decide which accounts those are (for example, the last active administrator) and, for them,
+  slow repeated failures down instead of locking.
+- **Reset the count on success, and record who unlocked an account and when.**
+
+Password history and a forced change at first sign-in sit on the same account state and are built the same way:
+your store holds the state, `IPasswordHasher<IUser>` compares a candidate with a stored hash.
+
 Sign-out: `await sessions.SignOutAsync(http)` — it also ends the person's session at an external provider
 that opened this one (below); for a session opened as above it is the cookie scheme's own sign-out.
 
