@@ -85,6 +85,10 @@ it behaves as before).
   type — and both ran, so every option was applied twice: `$skip=1` skipped two rows, `$top` cut a cut page. The
   framework's `[IyuEnableQuery]` now steps aside for the override's; one the application declared — on the controller,
   on a base method of its own — keeps running.
+- **A page size set on the query attribute (`[IyuEnableQuery(PageSize = n)]`) no longer fails the read with `500`.** It
+  reached the stock composition, which cuts the rows in memory, and the query then stopped being one Entity Framework
+  can run asynchronously. Such an action now keeps the stock path, which bounds each expanded collection by the page
+  size too; a model-bound page size is still paged asynchronously in the database.
 
 ## [0.55.1] - 2026-12-11
 

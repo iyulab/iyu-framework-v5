@@ -22,11 +22,45 @@ public sealed class ShelvedBook : IyuEntity
 public sealed class ShelvedBookContext(DbContextOptions<ShelvedBookContext> options) : IyuDbContext(options)
 {
     public DbSet<ShelvedBook> Books => Set<ShelvedBook>();
+    public DbSet<PagedBook> Paged => Set<PagedBook>();
+    public DbSet<PagedShelf> Shelves => Set<PagedShelf>();
+    public DbSet<PagedShelfItem> ShelfItems => Set<PagedShelfItem>();
     public DbSet<StrictBook> Strict => Set<StrictBook>();
 }
 
 /// <summary>A query attribute of the application's own.</summary>
 public sealed class ShelfQueryAttribute : IyuEnableQueryAttribute;
+
+public sealed class PagedBook : IyuEntity
+{
+    public string Title { get; set; } = "";
+}
+
+public sealed class PagedShelf : IyuEntity
+{
+    public string Name { get; set; } = "";
+    public List<PagedShelfItem> Items { get; set; } = [];
+}
+
+public sealed class PagedShelfItem : IyuEntity
+{
+    public Guid PagedShelfId { get; set; }
+    public string Label { get; set; } = "";
+}
+
+public sealed class PagedShelvesController(ShelvedBookContext ctx) : IyuODataController<PagedShelf, PagedShelf>(ctx)
+{
+    [IyuEnableQuery(PageSize = 2)]
+    public override IQueryable<PagedShelf> Get() => base.Get();
+}
+
+public sealed class PagedShelfItemsController(ShelvedBookContext ctx) : IyuODataController<PagedShelfItem, PagedShelfItem>(ctx);
+
+public sealed class PagedBooksController(ShelvedBookContext ctx) : IyuODataController<PagedBook, PagedBook>(ctx)
+{
+    [IyuEnableQuery(PageSize = 2)]
+    public override IQueryable<PagedBook> Get() => base.Get();
+}
 
 /// <summary>An application base whose Get validates more strictly than the framework's.</summary>
 public abstract class StrictBooksControllerBase<T>(ShelvedBookContext ctx) : IyuODataController<T, T>(ctx) where T : IyuEntity, new()
@@ -53,11 +87,13 @@ public sealed class ShelvedBooksController(ShelvedBookContext ctx) : IyuODataCon
 }
 
 /// <summary>
-/// A query attribute an override of <c>Get</c> declares stands alone — attribute inheritance keeps the base method's
-/// <c>[IyuEnableQuery]</c> beside one of another type, and both ran, applying every option twice.
+/// A query attribute an override of <c>Get</c> declares: it stands alone — attribute inheritance keeps the base method's
+/// <c>[IyuEnableQuery]</c> beside one of another type, and both ran, applying every option twice — and the page size it
+/// sets pages the query the database runs.
 /// </summary>
 public sealed class OverriddenGetQueryAttributeTests : IAsyncDisposable
 {
+    private static readonly Guid ShelfId = Guid.NewGuid();
     private readonly SharedMemorySqlite _db = new();
     private WebApplication? _app;
 
@@ -78,6 +114,9 @@ public sealed class OverriddenGetQueryAttributeTests : IAsyncDisposable
             {
                 options.ControllerAssemblies.Add(typeof(ShelvedBooksController).Assembly);
                 options.ODataModel.AddEntityPair<ShelvedBook, ShelvedBook>("ShelvedBooks");
+                options.ODataModel.AddEntityPair<PagedBook, PagedBook>("PagedBooks");
+                options.ODataModel.AddEntityPair<PagedShelf, PagedShelf>("PagedShelves");
+                options.ODataModel.AddEntityPair<PagedShelfItem, PagedShelfItem>("PagedShelfItems");
                 options.ODataModel.AddEntityPair<StrictBook, StrictBook>("StrictBooks");
             });
         _app = builder.Build();
@@ -86,9 +125,12 @@ public sealed class OverriddenGetQueryAttributeTests : IAsyncDisposable
         {
             var db = scope.ServiceProvider.GetRequiredService<ShelvedBookContext>();
             await db.Database.EnsureCreatedAsync();
+            db.Shelves.Add(new PagedShelf { Id = ShelfId, Name = "shelf" });
             for (var i = 1; i <= 4; i++)
             {
                 db.Books.Add(new ShelvedBook { Title = $"b{i}" });
+                db.Paged.Add(new PagedBook { Title = $"p{i}" });
+                db.ShelfItems.Add(new PagedShelfItem { PagedShelfId = ShelfId, Label = $"i{i}" });
             }
             await db.SaveChangesAsync();
         }
@@ -108,6 +150,33 @@ public sealed class OverriddenGetQueryAttributeTests : IAsyncDisposable
 
         Assert.Equal(["b2", "b3", "b4"], body.GetProperty("value").EnumerateArray().Select(b => b.GetProperty("Title").GetString()));
         Assert.Equal(4, body.GetProperty("@odata.count").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_page_size_set_on_the_attribute_pages_the_query_the_database_runs()
+    {
+        var client = await HostAsync();
+
+        var response = await client.GetAsync("/$data/PagedBooks?$orderby=Title&$count=true");
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode, text);
+        var body = JsonDocument.Parse(text).RootElement;
+
+        Assert.Equal(["p1", "p2"], body.GetProperty("value").EnumerateArray().Select(b => b.GetProperty("Title").GetString()));
+        Assert.Equal(4, body.GetProperty("@odata.count").GetInt32());
+        Assert.Contains("$skip=2", Uri.UnescapeDataString(body.GetProperty("@odata.nextLink").GetString()!));
+    }
+
+    [Fact]
+    public async Task The_page_size_still_bounds_an_expanded_collection()
+    {
+        var client = await HostAsync();
+
+        var response = await client.GetAsync("/$data/PagedShelves?$expand=Items");
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode, text);
+        var shelf = Assert.Single(JsonDocument.Parse(text).RootElement.GetProperty("value").EnumerateArray());
+        Assert.Equal(2, shelf.GetProperty("Items").GetArrayLength());
     }
 
     [Fact]

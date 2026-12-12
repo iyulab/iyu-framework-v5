@@ -115,6 +115,10 @@ public class IyuEnableQueryAttribute : EnableQueryAttribute
     private async Task<bool> TryExecuteAsync(ActionExecutedContext executed)
     {
         if (ComposesItself) return false;
+        // A page size set on the attribute bounds each expanded collection as well, and the stock composition reads it for
+        // that only from the settings' PageSize, which also cuts the top level in memory: the query would stop being one
+        // Entity Framework can run asynchronously. Such an attribute keeps the stock path.
+        if (PageSize > 0) return false;
         if (executed.Exception is not null && !executed.ExceptionHandled) return false;
         if (!IsSuccess(executed.HttpContext.Response.StatusCode)) return false;
         if (executed.Result is not ObjectResult objectResult) return false;
@@ -175,7 +179,7 @@ public class IyuEnableQueryAttribute : EnableQueryAttribute
         if (options.Count is { Value: true })
             feature.TotalCount = await CountAsync(filtered, aborted);
 
-        var configuredPage = settings.PageSize ?? ModelBoundPageSize(options.Context);
+        var configuredPage = ModelBoundPageSize(options.Context);
         IQueryable query;
         try
         {
@@ -286,7 +290,6 @@ public class IyuEnableQueryAttribute : EnableQueryAttribute
         HandleReferenceNavigationPropertyExpandFilter = HandleReferenceNavigationPropertyExpandFilter,
         MaxFunctionCallDepth = MaxFunctionCallDepth,
         TimeZone = request.GetTimeZoneInfo(),
-        PageSize = PageSize > 0 ? PageSize : null,
     };
 
     /// <summary>
