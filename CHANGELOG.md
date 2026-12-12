@@ -31,7 +31,8 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.Data` (a change record a reader can resume from), `Iyu.MainServer` (attaches and checks it),
+**Packages affected:** `Iyu.Data` (a change record a reader can resume from), `Iyu.Server.OData` (OData change
+tracking over it), `Iyu.MainServer` (attaches and checks it),
 `Iyu.VaultAI` (its rule for a request another site started is now source it shares with the packages on their own lines;
 it behaves as before).
 
@@ -57,6 +58,20 @@ it behaves as before).
   Server or PostgreSQL without a `ChangeFeedDialect` set, or an OData set over the record's table. A change to an owned
   part only is recorded as a change of its owner. Writes that bypass `SaveChanges` — `ExecuteUpdate`,
   `ExecuteDelete`, raw SQL, a database cascade — are not recorded.
+- **`Iyu.Server.OData`: OData change tracking over a recorded set.** A collection read sent with
+  `Prefer: odata.track-changes` on a set whose entity is tracked answers `Preference-Applied: odata.track-changes`, pages
+  by key — a row removed from a page already read does not move a later row past the reader — and ends with an
+  `@odata.deltaLink`. The delta link answers the rows added and changed since, read through the set's own action and
+  policies and shaped by the `$select` the link carries, and the removed keys as `@odata.removed` (`deleted`, or `changed`
+  for a row the caller can no longer read), then a new delta link; `Iyu-Caught-Up-To` gives the time every change before
+  it was read. The token is opaque. One that stands before purged changes answers `410 Gone`; `$deltatoken` on a set that
+  does not track its changes, an unreadable token, and any option beside `$select` answer `400`. The key is always in a
+  tracked read's rows. A set whose controller overrides `Get` offers change tracking only when its dataset is declared
+  with `keysVisibleToEveryReader: true`: the record would otherwise name keys the narrowed read hides. OData 4.01's
+  unprefixed `track-changes` and `maxpagesize` are read as well; the page size is the attribute's, else the model's. A set whose query
+  attribute composes the query itself (overrides `ApplyQuery` or `OnActionExecuted`) offers no change tracking, since its
+  hooks may narrow the rows; there and on an untracked set the preference is not applied. `$select` is read as the query
+  pipeline parses it, and selects properties of the set only.
 
 ## [0.55.1] - 2026-12-11
 

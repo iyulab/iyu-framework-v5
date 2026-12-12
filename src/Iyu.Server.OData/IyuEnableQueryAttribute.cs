@@ -52,6 +52,12 @@ namespace Iyu.Server.OData;
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, Inherited = true, AllowMultiple = false)]
 public class IyuEnableQueryAttribute : EnableQueryAttribute
 {
+    /// <summary>
+    /// The stock options, and <c>$deltatoken</c>: a delta link's token, which change tracking answers — or refuses, on a
+    /// set that does not track its changes — before any other path sees the request.
+    /// </summary>
+    public IyuEnableQueryAttribute() => AllowedQueryOptions |= AllowedQueryOptions.DeltaToken;
+
     /// <inheritdoc />
     public override void OnActionExecuting(ActionExecutingContext actionExecutingContext)
     {
@@ -88,6 +94,8 @@ public class IyuEnableQueryAttribute : EnableQueryAttribute
         if (context.Result is not null) return;
 
         var executed = await next();
+        // Ahead of every other path: a $deltatoken that fell through would answer the whole set as if it were the changes.
+        if (await IyuChangeTracking.TryHandleAsync(this, executed)) return;
         if (!await TryExecuteAsync(executed)) OnActionExecuted(executed);
     }
 
@@ -198,7 +206,7 @@ public class IyuEnableQueryAttribute : EnableQueryAttribute
     /// <c>OnActionExecuted</c>. Those hooks run only on the stock path, so such a subclass keeps it: a hook that narrows
     /// the rows must not be skipped without a word.
     /// </summary>
-    private bool ComposesItself => _composesItself.GetOrAdd(GetType(), static type =>
+    internal bool ComposesItself => _composesItself.GetOrAdd(GetType(), static type =>
         type != typeof(IyuEnableQueryAttribute)
         && (DeclaredBelow(type, nameof(ApplyQuery), typeof(IQueryable), typeof(ODataQueryOptions))
             || DeclaredBelow(type, nameof(ApplyQuery), typeof(object), typeof(ODataQueryOptions))
@@ -252,7 +260,7 @@ public class IyuEnableQueryAttribute : EnableQueryAttribute
     }
 
     /// <summary>The page size the set's model declares, as the stock attribute reads it.</summary>
-    private static int? ModelBoundPageSize(ODataQueryContext context)
+    internal static int? ModelBoundPageSize(ODataQueryContext context)
     {
         var model = context.Model;
         var typeSettings = context.ElementType is IEdmStructuredType type ? model.GetAnnotationValue<ModelBoundQuerySettings>(type) : null;
@@ -271,7 +279,7 @@ public class IyuEnableQueryAttribute : EnableQueryAttribute
     /// The page this response is cut to: the configured size, lowered (never raised) by a
     /// <c>Prefer: odata.maxpagesize</c> the client sent. <see langword="null"/> when nothing bounds it.
     /// </summary>
-    private static int? EffectivePageSize(int? configured, HttpRequest request)
+    internal static int? EffectivePageSize(int? configured, HttpRequest request)
     {
         var size = configured ?? -1;
         if (PreferredMaxPageSize(request) is { } preferred) size = Math.Min(size, preferred);

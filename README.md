@@ -1863,6 +1863,15 @@ the dataset's ordinary read path, under its policies. Every reader the set admit
 dataset whose rows a query filter narrows is tracked only with `Track<T>(keysVisibleToEveryReader: true)`. Writes
 that bypass `SaveChanges` (`ExecuteUpdate`, `ExecuteDelete`, raw SQL, a database cascade) are not recorded.
 
+An OData client follows a tracked set without any code of yours: read it with `Prefer: odata.track-changes` (only `$select`
+may accompany it), follow `@odata.nextLink` to the last page, and keep the `@odata.deltaLink` it ends with. Each delta link
+answers the rows added and changed since — through the set's own read, under its policies — and the keys removed, as
+`@odata.removed`, with the next delta link; apply them by key. A `410` means the link stands before changes no longer
+kept: read the set again. The `Iyu-Caught-Up-To` header on a delta is `CaughtUpTo`. A controller that overrides `Get`
+to narrow its rows offers change tracking only with `keysVisibleToEveryReader: true`. A change is a save of the tracked
+entity: a value the read type derives from another table (a view's joined column) changes the delta only when that row
+itself is saved.
+
 ### Field descriptions
 
 A read type property carrying `[Display(Description = "...")]` — the standard
