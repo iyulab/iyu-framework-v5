@@ -31,6 +31,8 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+## [0.58.0] - 2026-12-12
+
 **Packages affected:** `Iyu.Data` (`DateTimeOffset` on PostgreSQL · `SqlStateReader`), `Iyu.MainServer` (registers it ·
 `TransientConflict`), `Iyu.Server.OData` (`ODataErrorCodes.TransientConflict`).
 
