@@ -57,12 +57,16 @@ dated_versions() {  # newest first
   grep -oP '^## \[\K[0-9]+\.[0-9]+\.[0-9]+(?=\] - )' "$CHANGELOG"
 }
 
-# The package names on the "Packages affected" line of one release block.
+# The package names in the "Packages affected" paragraph of one release block. The paragraph
+# runs from the line that opens with the label to the next blank line: a long list wraps, and
+# reading only its first line would report every package on the later lines as omitted.
 declared_packages() {  # $1 = "Unreleased" or a version
   awk -v v="$1" '
     $0 == "## [" v "]" || index($0, "## [" v "] - ") == 1 { inblock = 1; next }
     inblock && index($0, "## [") == 1 { exit }
-    inblock && index($0, "**Packages affected:**") == 1 { print; exit }
+    inlist && $0 ~ /^[[:space:]]*$/ { exit }
+    inblock && index($0, "**Packages affected:**") == 1 { inlist = 1 }
+    inlist { print }
   ' "$CHANGELOG" | grep -oP '`[^`]+`' | tr -d '`' || true
 }
 # Matching whole `...` spans (rather than the text after a backtick) is what makes the
