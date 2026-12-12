@@ -36,8 +36,8 @@ public sealed class StampedEventsController(StampedRowContext ctx) : IyuODataCon
 
 /// <summary>
 /// On SQLite, a filter or an order on a <see cref="DateTimeOffset"/> — the <c>UpdatedAt</c> every entity carries — runs, over
-/// values already stored in the provider's own text, whether the list is streamed (<c>StampedRows</c>, unpaged) or cut into
-/// pages (<c>StampedEvents</c>).
+/// values already stored in the provider's own text; and a query the database cannot run is answered <c>501</c>, not <c>500</c>,
+/// whether the list is streamed (<c>StampedRows</c>, unpaged) or cut into pages (<c>StampedEvents</c>), and when it is counted.
 /// </summary>
 public sealed class SqliteDateTimeOffsetEndToEndTests : IAsyncDisposable
 {
@@ -154,5 +154,26 @@ public sealed class SqliteDateTimeOffsetEndToEndTests : IAsyncDisposable
         Assert.Equal([1, 2], Seqs(orderedBody)); // the first page of two
         Assert.Equal(HttpStatusCode.OK, later);
         Assert.Equal([0, 3], Seqs(laterBody));
+    }
+
+    [Theory]
+    [InlineData("/$data/StampedRows?$select=Seq&$filter=year(UpdatedAt) eq 2026")]                // streamed
+    [InlineData("/$data/StampedEvents?$select=Seq&$filter=year(HappenedAt) eq 2026")]             // paged
+    [InlineData("/$data/StampedRows/$count?$filter=year(UpdatedAt) eq 2026")]                     // counted
+    [InlineData("/$data/StampedEvents?$select=Seq&$filter=year(HappenedAt) eq 2026&$count=true")] // counted and paged
+    public async Task A_query_the_database_cannot_run_is_not_implemented_not_a_server_failure(string url)
+    {
+        var client = await HostAsync();
+
+        var (status, body) = await Get(client, url);
+
+        Assert.Equal(HttpStatusCode.NotImplemented, status);
+        var error = body.GetProperty("error");
+        Assert.Equal(ODataErrorCodes.UnsupportedQuery, error.GetProperty("code").GetString());
+        // The provider's sentence quotes the expression tree; it stays out of the message.
+        var message = error.GetProperty("message").GetString()!;
+        Assert.DoesNotContain("LINQ", message);
+        Assert.DoesNotContain(nameof(StampedRow), message);
+        Assert.False(error.TryGetProperty("innererror", out _));
     }
 }

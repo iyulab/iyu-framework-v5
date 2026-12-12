@@ -1574,10 +1574,12 @@ code from `ODataErrorCodes` — branch on the code, not on the message text:
 | `409` | `SharedKeyPrincipalMissing` | a shared-key row names a principal that does not exist |
 | `409` | `SharedKeyRowExists` | the principal already has its one shared-key row |
 | `412` | `PreconditionFailed` | a `PATCH` or `DELETE` sent `If-Match` naming a version the row no longer has (below) |
+| `501` | `UnsupportedQuery` | the options are valid, but the database behind the set cannot run what they ask for — a comparison, an order or a function its provider has no translation of; nothing is sent, and a different query, not a retry, is the way on |
 
 On SQLite, `DateTimeOffset` properties (the `CreatedAt` and `UpdatedAt` every entity carries) are kept as the provider's
 own UTC text and compared as that text, so `$filter` and `$orderby` on them run. A row stored with another offset — before
-0.19.1, or by raw SQL — reads correctly but sorts by its text; `WHERE "UpdatedAt" NOT LIKE '%+00:00'` finds it.
+0.19.1, or by raw SQL — reads correctly but sorts by its text; `WHERE "UpdatedAt" NOT LIKE '%+00:00'` finds it. A function
+the provider cannot translate on them (`year()`, say) is `501 UnsupportedQuery`.
 
 An `InvalidQuery` message is the query library's own sentence, not this framework's: it echoes what the caller wrote and
 can name an entity type of the model (the types `$metadata` already lists), in English, and its wording follows the

@@ -153,6 +153,7 @@ public class IyuEnableQueryAttribute : EnableQueryAttribute
             {
                 RefuseCollectionOptions(options);
                 var composed = options.ApplyTo(IyuApplySearchAttribute.ApplyLifted(source, options, settings), settings);
+                if (Untranslatable(composed) is { } single501) { executed.Result = single501; return true; }
                 var entity = await SingleOrDefaultAsync(composed, action, aborted);
                 if (entity is null) executed.Result = KeyNotFound();
                 else objectResult.Value = entity;
@@ -170,6 +171,11 @@ public class IyuEnableQueryAttribute : EnableQueryAttribute
         }
 
         var feature = request.ODataFeature();
+        if ((request.IsCountRequest() || options.Count is { Value: true }) && Untranslatable(filtered) is { } count501)
+        {
+            executed.Result = count501;
+            return true;
+        }
         if (request.IsCountRequest())
         {
             objectResult.Value = await CountAsync(filtered, aborted);
@@ -195,7 +201,9 @@ public class IyuEnableQueryAttribute : EnableQueryAttribute
         var pageSize = EffectivePageSize(configuredPage, request);
         if (pageSize is { } size)
         {
-            var page = await PageAsync(query, size, settings.EnableConstantParameterization, aborted);
+            var limited = LimitToPage(query, size, settings.EnableConstantParameterization);
+            if (Untranslatable(limited) is { } page501) { executed.Result = page501; return true; }
+            var page = await PageAsync(limited, size, aborted);
             // The link the stock serializer writes for a cut page when skip tokens are off: this URL with $skip moved on.
             if (((ITruncatedCollection)page).IsTruncated && request.GetEncodedUrl() is not null && feature.NextLink is null)
                 feature.NextLink = request.GetNextPageLink(size, null, null);
@@ -203,6 +211,7 @@ public class IyuEnableQueryAttribute : EnableQueryAttribute
         }
         else
         {
+            if (Untranslatable(query) is { } read501) { executed.Result = read501; return true; }
             // No page bounds the result: the serializer streams it, and does so asynchronously, with the abort
             // token, only when the declared type is IAsyncEnumerable<T>.
             objectResult.Value = query;
@@ -370,26 +379,52 @@ public class IyuEnableQueryAttribute : EnableQueryAttribute
         return returnType.IsGenericType && returnType.GetGenericTypeDefinition() == typeof(IAsyncEnumerable<>);
     }
 
+    /// <summary>
+    /// The refusal of a query the database provider cannot translate — comparing or ordering a type the database cannot
+    /// compare, a function it has no equivalent of — or null when it translates. Translating fails before anything is sent,
+    /// so it is tried on the very query about to run (a cache hit for the run that follows, not a second compilation): the
+    /// request is well formed and this service cannot carry it out, which OData answers with <c>501</c> rather than the
+    /// <c>500</c> of a failure worth retrying. The provider's own sentence quotes the expression tree, so it goes only where
+    /// the 400s put the exception — <c>innererror</c>, when the host turned detailed errors on.
+    /// </summary>
+    private ObjectResult? Untranslatable(IQueryable query)
+    {
+        try
+        {
+            _ = query.ToQueryString();
+            return null;
+        }
+        catch (Exception e) when (e is InvalidOperationException or NotSupportedException)
+        {
+            var error = CreateErrorResponse(
+                "The database behind this entity set cannot run what the query options in the URI ask for: a comparison, an "
+                + "order or a function it has no translation of. Retrying does not help; a different query does.", e).CreateODataError();
+            error.Code = ODataErrorCodes.UnsupportedQuery;
+            return new ObjectResult(error) { StatusCode = StatusCodes.Status501NotImplemented };
+        }
+    }
+
     private static Task<long> CountAsync(IQueryable query, CancellationToken cancellationToken)
         => (Task<long>)Generic(nameof(CountCoreAsync), query.ElementType).Invoke(null, [query, cancellationToken])!;
 
     private static Task<long> CountCoreAsync<T>(IQueryable<T> query, CancellationToken cancellationToken)
         => query.LongCountAsync(cancellationToken);
 
-    private static Task<object> PageAsync(IQueryable query, int pageSize, bool parameterize, CancellationToken cancellationToken)
-        => (Task<object>)Generic(nameof(PageCoreAsync), query.ElementType).Invoke(null, [query, pageSize, parameterize, cancellationToken])!;
-
     // One row past the page says whether there is a next page; TruncatedCollection drops it and records the cut.
-    private static async Task<object> PageCoreAsync<T>(IQueryable<T> query, int pageSize, bool parameterize, CancellationToken cancellationToken)
+    private static IQueryable LimitToPage(IQueryable query, int pageSize, bool parameterize)
     {
         var take = pageSize + 1;
         Expression count = parameterize
             ? Expression.Property(Expression.Constant(new Boxed(take)), nameof(Boxed.Value))
             : Expression.Constant(take);
-        var limited = query.Provider.CreateQuery<T>(Expression.Call(TakeMethod.MakeGenericMethod(typeof(T)), query.Expression, count));
-        var rows = await limited.ToListAsync(cancellationToken);
-        return new TruncatedCollection<T>(rows, pageSize);
+        return query.Provider.CreateQuery(Expression.Call(TakeMethod.MakeGenericMethod(query.ElementType), query.Expression, count));
     }
+
+    private static Task<object> PageAsync(IQueryable limited, int pageSize, CancellationToken cancellationToken)
+        => (Task<object>)Generic(nameof(PageCoreAsync), limited.ElementType).Invoke(null, [limited, pageSize, cancellationToken])!;
+
+    private static async Task<object> PageCoreAsync<T>(IQueryable<T> limited, int pageSize, CancellationToken cancellationToken)
+        => new TruncatedCollection<T>(await limited.ToListAsync(cancellationToken), pageSize);
 
     private static Task<object?> SingleOrDefaultAsync(IQueryable query, ControllerActionDescriptor action, CancellationToken cancellationToken)
         => (Task<object?>)Generic(nameof(SingleOrDefaultCoreAsync), query.ElementType).Invoke(null, [query, action, cancellationToken])!;

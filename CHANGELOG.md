@@ -31,10 +31,12 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.Data` (`DateTimeOffset` on SQLite).
+**Packages affected:** `Iyu.Data` (`DateTimeOffset` on SQLite), `Iyu.Server.OData` (a query the database cannot run is `501`).
 
 ### Added
 
+- **`Iyu.Server.OData`: `ODataErrorCodes.UnsupportedQuery`** — `501`, for query options that are valid but ask the database
+  for something its provider cannot translate. Retrying does not help; a different query does.
 - **`Iyu.Data`: `IyuValueConverters.SqliteDateTimeOffsetConverter`** — `DateTimeOffset` ↔ the SQLite provider's own text, at
   UTC. `IyuDbContext` applies it on SQLite (below).
 
@@ -47,6 +49,11 @@ onward; earlier entries state the same consequence in prose where it applies.
   through the context have been UTC since 0.19.1; a row stored with another offset (written earlier, or by raw SQL) still
   reads correctly but sorts by its text — `WHERE "UpdatedAt" NOT LIKE '%+00:00'` finds such rows to rewrite at UTC. A
   property with a converter of its own keeps it.
+- **`Iyu.Server.OData`: a query the database cannot run is `501 UnsupportedQuery`, not `500`.** The query about to run is
+  translated first; when the provider has no translation (a function such as `year()` on SQLite), nothing is sent and the
+  answer is OData's «not implemented». The provider's own sentence, which quotes the expression tree, appears only under
+  `innererror` where the host turned detailed errors on. Requests the stock query attribute still runs (skip-token paging,
+  an attribute with its own page size) keep its behaviour.
 
 ## [0.56.0] - 2026-12-12
 

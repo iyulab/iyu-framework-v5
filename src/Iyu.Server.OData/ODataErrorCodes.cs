@@ -17,6 +17,12 @@ public static class ODataErrorCodes
     public const string InvalidQuery = "InvalidQuery";
 
     /// <summary>
+    /// <c>501</c> — the query options are valid, but the database behind the entity set cannot run what they ask for: a
+    /// comparison, an order or a function its provider has no translation of. Retrying does not help; a different query does.
+    /// </summary>
+    public const string UnsupportedQuery = "UnsupportedQuery";
+
+    /// <summary>
     /// <c>400</c> — the body names a property the entity set's type does not declare. Each name is a
     /// <c>details</c> entry's <c>target</c>.
     /// </summary>
