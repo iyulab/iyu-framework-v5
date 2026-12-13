@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Host-neutral bulk import of tabular input - a declared template, typed conversion, staged rows with per-row issues a person can fix, and a job that commits in one step and reverts in one step; it depends on neither Entity Framework Core nor Iyu.Core.</Description>
+    <PackageTags>iyu;import;bulk;csv;staging</PackageTags>
+    <RootNamespace>Iyu.BulkImport</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Registration, options, the start-up check and the worker need the dependency-injection, options, hosting and logging
+         abstractions, the same family and version the other host-neutral modules take. Nothing here reaches for the web stack,
+         a data-access library or a spreadsheet reader. -->
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Iyu.Tests" />
+  </ItemGroup>
+
+</Project>

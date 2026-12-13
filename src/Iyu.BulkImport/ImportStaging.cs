@@ -1,0 +1,362 @@
+using System.Globalization;
+
+namespace Iyu.BulkImport;
+
+/// <summary>How serious an issue is.</summary>
+public enum ImportIssueSeverity
+{
+    /// <summary>The row can still be committed; a person may want to look.</summary>
+    Warning,
+
+    /// <summary>The job cannot be committed until the row is fixed (or removed from the sheet).</summary>
+    Error,
+}
+
+/// <summary>The codes this package gives its own issues. A target gives its own issues codes of its own.</summary>
+public static class ImportIssueCodes
+{
+    /// <summary>A required column is not in the header row.</summary>
+    public const string MissingColumn = "missing_column";
+
+    /// <summary>Two header cells name the same column.</summary>
+    public const string DuplicateColumn = "duplicate_column";
+
+    /// <summary>A header cell names no column of the template; its cells are ignored.</summary>
+    public const string UnknownColumn = "unknown_column";
+
+    /// <summary>A required value is empty.</summary>
+    public const string Required = "required";
+
+    /// <summary>A cell does not convert to its column's kind.</summary>
+    public const string InvalidValue = "invalid_value";
+
+    /// <summary>A text cell is longer than its column allows.</summary>
+    public const string TooLong = "too_long";
+
+    /// <summary>A code cell is none of the column's codes.</summary>
+    public const string UnknownCode = "unknown_code";
+
+    /// <summary>The input has no header row.</summary>
+    public const string NoHeader = "no_header";
+
+    /// <summary>The input has a header but no data row.</summary>
+    public const string NoRows = "no_rows";
+
+    /// <summary>A revert met a row another write changed after the commit.</summary>
+    public const string ChangedSinceCommit = "changed_since_commit";
+
+    /// <summary>The commit or revert failed for a reason outside the rows (the message says which).</summary>
+    public const string Failed = "failed";
+}
+
+/// <summary>Something about the input or one of its rows a person should see.</summary>
+/// <param name="Row">The 1-based row number in the input; 0 for the input as a whole (its header, a failed commit).</param>
+/// <param name="Column">The column key, or null when the issue is about the row (or input) as a whole.</param>
+/// <param name="Severity">Whether it blocks the commit.</param>
+/// <param name="Code">A stable code (<see cref="ImportIssueCodes"/>, or the target's own).</param>
+/// <param name="Message">What a person reads.</param>
+public sealed record ImportIssue(int Row, string? Column, ImportIssueSeverity Severity, string Code, string Message);
+
+/// <summary>One data row of a job: the text as it came, the converted values, and what is wrong with it.</summary>
+/// <param name="Number">The 1-based row number in the input — what a person finds in the sheet.</param>
+/// <param name="Raw">The cell text by column key, as it came (before value rules).</param>
+/// <param name="Values">The converted values by column key; a column whose cell was empty or did not convert has no entry.</param>
+/// <param name="Issues">The row's issues, from conversion and from the target's validation.</param>
+public sealed record ImportRow(
+    int Number,
+    IReadOnlyDictionary<string, string?> Raw,
+    IReadOnlyDictionary<string, object?> Values,
+    IReadOnlyList<ImportIssue> Issues)
+{
+    /// <summary>Whether the row has an issue of <see cref="ImportIssueSeverity.Error"/>.</summary>
+    public bool HasErrors => Issues.Any(i => i.Severity == ImportIssueSeverity.Error);
+
+    /// <summary>The converted value of <paramref name="column"/>, or the default when the cell was empty.</summary>
+    /// <typeparam name="T">The type the column's kind converts to (<see cref="ImportValueKind"/>).</typeparam>
+    /// <param name="column">The column key.</param>
+    /// <exception cref="InvalidCastException">The column converts to another type.</exception>
+    public T? Get<T>(string column) =>
+        Values.TryGetValue(column, out var value) && value is not null ? (T)value : default;
+}
+
+/// <summary>The result of staging an input against a template: the rows, and the issues of the input as a whole.</summary>
+/// <param name="Rows">The data rows, empty rows left out.</param>
+/// <param name="InputIssues">Issues of the header (row 0 is not used: they carry the header's row number).</param>
+public sealed record ImportStageResult(IReadOnlyList<ImportRow> Rows, IReadOnlyList<ImportIssue> InputIssues)
+{
+    /// <summary>Whether the input itself is unusable (a missing required column, no header) — no row can be committed.</summary>
+    public bool InputHasErrors => InputIssues.Any(i => i.Severity == ImportIssueSeverity.Error);
+}
+
+/// <summary>
+/// Turns a table of cells (a header row, then data rows) into staged rows: maps the header to the template's columns, applies the
+/// value rules and converts each cell to its column's kind. It knows no file format — csv is read by <see cref="CsvTable"/>, a
+/// sheet by a reader package — and writes nothing.
+/// </summary>
+public static class ImportStager
+{
+    private static readonly string[] DateFormats = ["yyyy-MM-dd", "yyyy/MM/dd", "yyyy.MM.dd", "yyyyMMdd", "yyyy-M-d", "yyyy/M/d", "yyyy.M.d"];
+    private static readonly string[] TimeFormats = ["HH:mm", "HH:mm:ss", "H:mm", "H:mm:ss", "HH:mm:ss.FFFFFFF"];
+
+    /// <summary>Stages <paramref name="table"/> against <paramref name="template"/>.</summary>
+    /// <param name="template">The template.</param>
+    /// <param name="table">The cells, row by row, the first row being row 1.</param>
+    /// <param name="rules">The value rules; null for none.</param>
+    public static ImportStageResult Stage(
+        ImportTemplate template, IReadOnlyList<IReadOnlyList<string?>> table, IReadOnlyList<ImportValueRule>? rules = null)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        ArgumentNullException.ThrowIfNull(table);
+
+        var inputIssues = new List<ImportIssue>();
+        var headerIndex = template.HeaderRow - 1;
+        if (headerIndex < 0 || headerIndex >= table.Count || IsEmpty(table[headerIndex]))
+        {
+            inputIssues.Add(new(template.HeaderRow, null, ImportIssueSeverity.Error, ImportIssueCodes.NoHeader,
+                $"Row {template.HeaderRow} should hold the column headers and is empty."));
+            return new([], inputIssues);
+        }
+
+        var positions = MapHeader(template, table[headerIndex], template.HeaderRow, inputIssues);
+        var ruleMap = BuildRules(rules);
+
+        var rows = new List<ImportRow>();
+        for (var i = headerIndex + 1; i < table.Count; i++)
+        {
+            if (IsEmpty(table[i]))
+                continue;
+            rows.Add(StageRow(template, positions, table[i], i + 1, ruleMap));
+        }
+
+        if (rows.Count == 0)
+            inputIssues.Add(new(template.HeaderRow, null, ImportIssueSeverity.Error, ImportIssueCodes.NoRows, "The input has no data row under the header."));
+        return new(rows, inputIssues);
+    }
+
+    /// <summary>Converts one row again from text a person corrected — the same conversion <see cref="Stage"/> applies.</summary>
+    /// <param name="template">The template.</param>
+    /// <param name="number">The row's number.</param>
+    /// <param name="raw">The cell text by column key.</param>
+    /// <param name="rules">The value rules; null for none.</param>
+    public static ImportRow Restage(
+        ImportTemplate template, int number, IReadOnlyDictionary<string, string?> raw, IReadOnlyList<ImportValueRule>? rules = null)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        ArgumentNullException.ThrowIfNull(raw);
+        var unknown = raw.Keys.FirstOrDefault(k => !template.Columns.Any(c => string.Equals(c.Key, k, StringComparison.OrdinalIgnoreCase)));
+        if (unknown is not null)
+            throw new ArgumentException($"Template '{template.Key}' has no column '{unknown}'.", nameof(raw));
+
+        var ruleMap = BuildRules(rules);
+        var cells = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in template.Columns)
+            cells[column.Key] = raw.FirstOrDefault(kv => string.Equals(kv.Key, column.Key, StringComparison.OrdinalIgnoreCase)).Value;
+        return Convert(template, number, cells, ruleMap);
+    }
+
+    private static Dictionary<string, int> MapHeader(
+        ImportTemplate template, IReadOnlyList<string?> header, int headerRow, List<ImportIssue> issues)
+    {
+        var byHeader = new Dictionary<string, ImportColumn>();
+        foreach (var column in template.Columns)
+            foreach (var text in column.Aliases.Prepend(column.Header))
+                byHeader[HeaderText.Normalize(text)] = column;
+
+        var positions = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < header.Count; i++)
+        {
+            var text = header[i];
+            if (string.IsNullOrWhiteSpace(text))
+                continue;
+            if (!byHeader.TryGetValue(HeaderText.Normalize(text), out var column))
+            {
+                issues.Add(new(headerRow, null, ImportIssueSeverity.Warning, ImportIssueCodes.UnknownColumn,
+                    $"The header '{text.Trim()}' names no column of this template; its cells are ignored."));
+                continue;
+            }
+            if (!positions.TryAdd(column.Key, i))
+            {
+                issues.Add(new(headerRow, column.Key, ImportIssueSeverity.Error, ImportIssueCodes.DuplicateColumn,
+                    $"The column '{column.Header}' appears twice in the header."));
+            }
+        }
+
+        foreach (var column in template.Columns.Where(c => c.Required && !positions.ContainsKey(c.Key)))
+        {
+            issues.Add(new(headerRow, column.Key, ImportIssueSeverity.Error, ImportIssueCodes.MissingColumn,
+                $"The required column '{column.Header}' is not in the header."));
+        }
+        return positions;
+    }
+
+    private static ImportRow StageRow(
+        ImportTemplate template, Dictionary<string, int> positions, IReadOnlyList<string?> cells, int number,
+        Dictionary<(string, string), string> rules)
+    {
+        var raw = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in template.Columns)
+            raw[column.Key] = positions.TryGetValue(column.Key, out var at) && at < cells.Count ? cells[at] : null;
+        return Convert(template, number, raw, rules);
+    }
+
+    private static ImportRow Convert(
+        ImportTemplate template, int number, Dictionary<string, string?> raw, Dictionary<(string, string), string> rules)
+    {
+        var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        var issues = new List<ImportIssue>();
+        foreach (var column in template.Columns)
+        {
+            var text = raw[column.Key]?.Trim();
+            if (!string.IsNullOrEmpty(text) && rules.TryGetValue((column.Key.ToUpperInvariant(), text.ToUpperInvariant()), out var replaced))
+                text = replaced.Trim();
+
+            if (string.IsNullOrEmpty(text))
+            {
+                if (column.Required)
+                    issues.Add(new(number, column.Key, ImportIssueSeverity.Error, ImportIssueCodes.Required, $"'{column.Header}' is required."));
+                continue;
+            }
+
+            var issue = TryConvert(column, text, out var value);
+            if (issue is null)
+                values[column.Key] = value;
+            else
+                issues.Add(new(number, column.Key, ImportIssueSeverity.Error, issue.Value.Code, issue.Value.Message));
+        }
+        return new(number, raw, values, issues);
+    }
+
+    private static (string Code, string Message)? TryConvert(ImportColumn column, string text, out object? value)
+    {
+        value = null;
+        var invalid = (ImportIssueCodes.InvalidValue, $"'{column.Header}' should be {Describe(column.Kind)}; '{text}' is not.");
+        switch (column.Kind)
+        {
+            case ImportValueKind.Text:
+                if (column.MaxLength is { } max && text.Length > max)
+                    return (ImportIssueCodes.TooLong, $"'{column.Header}' is {text.Length} characters; at most {max} are allowed.");
+                value = text;
+                return null;
+
+            case ImportValueKind.Integer:
+                if (!long.TryParse(text, NumberStyles.Integer | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var whole))
+                {
+                    // A sheet stores every number as a double: 12 arrives as "12" but sometimes as "12.0".
+                    if (decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var d) && d == decimal.Truncate(d)
+                        && d >= long.MinValue && d <= long.MaxValue)
+                        whole = (long)d;
+                    else
+                        return invalid;
+                }
+                value = whole;
+                return null;
+
+            case ImportValueKind.Decimal:
+                if (!decimal.TryParse(text, NumberStyles.Number | NumberStyles.AllowExponent, CultureInfo.InvariantCulture, out var number))
+                    return invalid;
+                value = number;
+                return null;
+
+            case ImportValueKind.Boolean:
+                switch (text.ToUpperInvariant())
+                {
+                    case "TRUE" or "YES" or "Y" or "1": value = true; return null;
+                    case "FALSE" or "NO" or "N" or "0": value = false; return null;
+                    default: return invalid;
+                }
+
+            case ImportValueKind.Date:
+                if (DateOnly.TryParseExact(text, DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                {
+                    value = date;
+                    return null;
+                }
+                if (TrySerial(text, out var serialDate) && serialDate.TimeOfDay == TimeSpan.Zero)
+                {
+                    value = DateOnly.FromDateTime(serialDate);
+                    return null;
+                }
+                return invalid;
+
+            case ImportValueKind.Time:
+                if (TimeOnly.TryParseExact(text, TimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
+                {
+                    value = time;
+                    return null;
+                }
+                if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var fraction) && fraction is >= 0 and < 1)
+                {
+                    value = TimeOnly.FromTimeSpan(TimeSpan.FromSeconds(Math.Round(fraction * 86400) % 86400));
+                    return null;
+                }
+                return invalid;
+
+            case ImportValueKind.DateTime:
+                if (TryDateTime(text, out var moment) || TrySerial(text, out moment))
+                {
+                    value = moment;
+                    return null;
+                }
+                return invalid;
+
+            case ImportValueKind.Code:
+                var code = column.Codes.FirstOrDefault(c => string.Equals(c, text, StringComparison.OrdinalIgnoreCase));
+                if (code is null)
+                    return (ImportIssueCodes.UnknownCode, $"'{column.Header}' should be one of {string.Join(", ", column.Codes)}; '{text}' is not.");
+                value = code;
+                return null;
+
+            default:
+                throw new InvalidOperationException($"Unknown value kind {column.Kind}.");
+        }
+    }
+
+    private static bool TryDateTime(string text, out DateTime value)
+    {
+        value = default;
+        var space = text.IndexOfAny([' ', 'T']);
+        if (space > 0
+            && DateOnly.TryParseExact(text[..space], DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+            && TimeOnly.TryParseExact(text[(space + 1)..].Trim(), TimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
+        {
+            value = date.ToDateTime(time, DateTimeKind.Unspecified);
+            return true;
+        }
+        return false;
+    }
+
+    // A spreadsheet date is a day count from 1899-12-30 with the time as the fraction. Bounded to years 1900–9999 so an amount
+    // typed in a date column is not read as a date.
+    private static bool TrySerial(string text, out DateTime value)
+    {
+        value = default;
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var serial) || serial < 1 || serial >= 2958466)
+            return false;
+        // A sheet keeps the time as a binary fraction, so 08:30 comes back a few ticks off; round to the second.
+        var ticks = DateTime.FromOADate(serial).Ticks;
+        var seconds = (ticks + TimeSpan.TicksPerSecond / 2) / TimeSpan.TicksPerSecond;
+        value = new DateTime(seconds * TimeSpan.TicksPerSecond, DateTimeKind.Unspecified);
+        return true;
+    }
+
+    private static string Describe(ImportValueKind kind) => kind switch
+    {
+        ImportValueKind.Integer => "a whole number",
+        ImportValueKind.Decimal => "a number",
+        ImportValueKind.Boolean => "yes or no",
+        ImportValueKind.Date => "a date (yyyy-MM-dd)",
+        ImportValueKind.Time => "a time (HH:mm)",
+        ImportValueKind.DateTime => "a date and time (yyyy-MM-dd HH:mm)",
+        _ => "text",
+    };
+
+    private static Dictionary<(string, string), string> BuildRules(IReadOnlyList<ImportValueRule>? rules)
+    {
+        var map = new Dictionary<(string, string), string>();
+        foreach (var rule in rules ?? [])
+            map[(rule.Column.ToUpperInvariant(), rule.From.Trim().ToUpperInvariant())] = rule.To;
+        return map;
+    }
+
+    private static bool IsEmpty(IReadOnlyList<string?> row) => row.All(string.IsNullOrWhiteSpace);
+}

@@ -111,6 +111,8 @@ public class ConsumerRegistrationPrecedenceTests
             ["AddIyuLowline"] = s => Iyu.Lowline.IyuLowlineServiceCollectionExtensions.AddIyuLowline(s, _ => { }),
             ["AddIyuLowline (Entity Framework)"] = s => Iyu.Lowline.EntityFrameworkCore.IyuLowlineEntityFrameworkCoreExtensions
                 .AddIyuLowline<Iyu.Tests.Lowline.LowlineTestDb, Iyu.Tests.Lowline.LowlineTestRecord, Iyu.Tests.Lowline.LowlineTestTuning>(s, _ => { }),
+            ["AddIyuBulkImport"] = s => Iyu.BulkImport.IyuBulkImportServiceCollectionExtensions.AddIyuBulkImport(s,
+                o => o.AddTemplate(new Iyu.BulkImport.ImportTemplate("t", "t", [new("a", "A")]))),
             ["AddIyuNotifications"] = s => Iyu.Notifications.IyuNotificationsServiceCollectionExtensions.AddIyuNotifications(s, _ => { }),
             ["AddIyuNotifications (Entity Framework)"] = s => Iyu.Notifications.EntityFrameworkCore.IyuNotificationsEntityFrameworkCoreExtensions
                 .AddIyuNotifications<Iyu.Tests.Notifications.NotifTestDb, Iyu.Tests.Notifications.NotifInboxRow,

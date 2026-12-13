@@ -6,6 +6,7 @@
   <Project Path="src/Iyu.Lowline.EntityFrameworkCore/Iyu.Lowline.EntityFrameworkCore.csproj" />
   <Project Path="src/Iyu.ML/Iyu.ML.csproj" />
   <Project Path="src/Iyu.ML.EntityFrameworkCore/Iyu.ML.EntityFrameworkCore.csproj" />
+  <Project Path="src/Iyu.BulkImport/Iyu.BulkImport.csproj" />
   <Project Path="src/Iyu.Notifications/Iyu.Notifications.csproj" />
   <Project Path="src/Iyu.Notifications.EntityFrameworkCore/Iyu.Notifications.EntityFrameworkCore.csproj" />
   <Project Path="src/Iyu.UBoard/Iyu.UBoard.csproj" />

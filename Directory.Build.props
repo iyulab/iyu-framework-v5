@@ -15,9 +15,9 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <!-- `dotnet pack -p:IyuPackLine=core|lowline|notifications|uboard` packs one version line (release.yml passes it); unset packs everything.
+    <!-- `dotnet pack -p:IyuPackLine=core|lowline|notifications|uboard|bulkimport` packs one version line (release.yml passes it); unset packs everything.
          A line other than `core` packs only the packages that own that line: this turns packing off for everything else, and the
-         owner's own props file (src/Iyu.Lowline, src/Iyu.Notifications, src/Iyu.UBoard) turns it back on for its line and off for the core line. -->
+         owner's own props file (src/Iyu.Lowline, src/Iyu.Notifications, src/Iyu.UBoard, src/Iyu.BulkImport) turns it back on for its line and off for the core line. -->
     <IsPackable Condition="'$(IyuPackLine)' != '' And '$(IyuPackLine)' != 'core'">false</IsPackable>
   </PropertyGroup>
 
@@ -34,7 +34,7 @@
     <RepositoryType>git</RepositoryType>
     <PackageTags>iyu;odata;graphql;framework;aspnetcore</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>See CHANGELOG.md, shipped in this package and at https://github.com/iyulab/iyu-framework-v5/blob/main/CHANGELOG.md — every Iyu.* package except Iyu.Lowline and Iyu.Notifications (each versioned on its own line, with its own changelog) shares one version, so check the "Packages affected" line of each release between your current version and this one.</PackageReleaseNotes>
+    <PackageReleaseNotes>See CHANGELOG.md, shipped in this package and at https://github.com/iyulab/iyu-framework-v5/blob/main/CHANGELOG.md — every Iyu.* package except Iyu.Lowline, Iyu.Notifications, Iyu.UBoard and Iyu.BulkImport (each versioned on its own line, with its own changelog) shares one version, so check the "Packages affected" line of each release between your current version and this one.</PackageReleaseNotes>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
     <IncludeSymbols>true</IncludeSymbols>

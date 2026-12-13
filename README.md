@@ -8,7 +8,7 @@ chat, scheduled reports, office-document template rendering, and document-to-PDF
 conversion.
 
 Targets .NET 10. The projects ship as separate NuGet packages and share one version, except
-`Iyu.Lowline`, `Iyu.Notifications` and `Iyu.UBoard`, which do not depend on the rest and are each versioned on their own line.
+`Iyu.Lowline`, `Iyu.Notifications`, `Iyu.UBoard` and `Iyu.BulkImport`, which do not depend on the rest and are each versioned on their own line.
 
 ## Role in the stack
 
@@ -236,6 +236,7 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.Report` | `AddIyuReport` — office-document template rendering via [DocuChef](https://github.com/iyulab/DocuChef); unrelated to `Iyu.VaultAI`'s scheduled reports, see below |
 | `Iyu.Lowline` | `AddIyuLowline` — runs the [Lowline](https://github.com/iyulab/lowline) engine in the host over two ports the host registers for keeping its records; assumes no storage technology (Alpine images: the engine carries a musl build, and this package's tests pass on an x64 Alpine image) |
 | `Iyu.Lowline.EntityFrameworkCore` | `AddIyuLowline<TContext, TRecord, TTuning>` — the two ports over the application's own Entity Framework tables. Reference it only if the records live in your `DbContext` |
+| `Iyu.BulkImport` | `AddIyuBulkImport` — host-neutral bulk import of tabular input: a template declared in code, typed conversion, value rules kept as data, staged rows with per-row issues a person can fix, and a job that commits in one step and reverts in one step, worked by a queue; assumes no storage technology and reads csv itself (see «Importing tables people fill in») |
 | `Iyu.Notifications` | `AddIyuNotifications` — host-neutral notification routing: events declared in code, recipients resolved from users and roles (and from kinds the application resolves itself), an inbox with read and handled state, and a record of events nobody could be reached for; assumes no storage technology (see «Telling people what happened») |
 | `Iyu.Notifications.EntityFrameworkCore` | `AddIyuNotifications<TContext, TInbox, TUnreached, TTarget>` — the inbox, the unreached record and the administrators' target table over the application's own Entity Framework tables (and, with a fifth type, their per-event switches). Reference it only if they live in your `DbContext` |
 | `Iyu.UBoard` | `AddIyuUBoard(o => o.Boards().Screen())` — host-neutral board storage and the screen that manages boards: boards as opaque JSON documents, an append-only revision history, saves that name the revision they worked from, a publication pointer with a history to fall back through, access rules the application owns, a port for an assistant's chat, and a list-and-editor screen the package carries; assumes no storage technology (see «Keeping boards and their history») |
@@ -2871,6 +2872,54 @@ transaction you began on the same context an item is committed or rolled back wi
 - **SQLite** cannot order or compare a `DateTimeOffset` column in SQL, which the inbox listing and the clean-up do: map those
   columns as a number (`DateTimeOffsetToBinaryConverter`) in a context that runs on SQLite. SQL Server and PostgreSQL need nothing.
 
+## Importing tables people fill in (`Iyu.BulkImport`)
+
+A business application that takes a spreadsheet of results, a stock count or a master list builds the same machinery each time:
+map the header to columns, convert each cell, show a person which rows are wrong and let them fix those, write everything in one
+step, and undo that step when the upload was the wrong one — while a commit and a revert of the same upload cannot both run.
+`Iyu.BulkImport` owns that machinery and knows nothing of your data. What the rows *mean* stays yours: an `IImportTarget`
+validates them against your data and writes them through your own data access.
+
+```csharp
+builder.Services.AddScoped<IImportTarget, StockCountTarget>();   // yours: what a row means, and how it is written
+builder.Services.AddIyuBulkImport(o => o.AddTemplate(new ImportTemplate("stock-count", target: "stock", columns:
+[
+    new("item", "Item code", Required: true) { Aliases = ["Code"] },
+    new("qty", "Counted", ImportValueKind.Decimal, Required: true),
+    new("shift", "Shift", ImportValueKind.Code) { Codes = ["DAY", "NIGHT"] },
+])));
+// plus an IImportJobStore and an IImportCommitter — see below
+
+var job = await imports.StageCsvAsync("stock-count", reader, source: file.FileName, userId: user);   // answers at once
+// the worker validates it; a person reads RowsAsync(job.Id), fixes rows with EditRowAsync, then:
+await imports.CommitAsync(job.Id, user);   // queued; refused (409-shaped) unless every row is clean
+await imports.RevertAsync(job.Id, user);   // later, if the upload was wrong: undoes exactly what the commit wrote
+```
+
+- **A job is a state machine, and the state is the queue.** `Validating` → `Validated` → `Committing` → `Committed` →
+  `Reverting` → `Reverted` (or `Discarded` before a commit). A request only moves the job into a queued state and returns; the
+  hosted worker (or `ProcessNextAsync` wherever your host runs work) takes it under a lease. A request that conflicts with the
+  state — a revert while the commit runs, a commit while it reverts, a second commit — is refused with a code from
+  `ImportRefusalCodes`, never queued behind the first.
+- **Conversion is a closed list** (`ImportValueKind`): text, whole and decimal numbers (with group separators), yes/no, dates,
+  times and date-times in the usual written forms and as spreadsheet serial numbers, and codes from a declared list. A cell that
+  does not convert is an issue on that row and column; a required column missing from the header is an issue on the input.
+  Headers match by text or alias, ignoring case and spaces, in any order.
+- **Value rules are data.** An `IImportRuleSource` (optional) gives replacements a person can add without a release — «예» →
+  `true`, «주간» → `DAY`. They are applied again at every validation, so a rule added after the upload fixes the rows it covers.
+- **Commit and revert are all or nothing.** `IImportCommitter` runs the target's write, records what it changed (each record's
+  key, action and previous values), and stores the job's new state in one transaction, written over the version the worker
+  claimed — so a worker that lost its lease writes nothing. A revert undoes the record in reverse order; a record another write
+  changed since the commit refuses the whole revert with an issue naming it. A revert is never partial.
+- **Failures keep the job.** A target that refuses a row on write, or throws, leaves nothing written and the job back where it
+  was, with the issue on the row (or a `failed` issue on the job, whose message does not carry the exception — that goes to the
+  host log). The next attempt clears it.
+- **Input is bounded.** `MaxRows` (default 50,000), `MaxInputChars` (64 million) and `MaxColumns` (1,000) are enforced while
+  reading, not after — one enormous row or a quote that never closes stops at the limit; `CsvTable` reads RFC 4180 csv and a
+  tab-separated paste. Reading spreadsheet files is a separate reader package's job — the stager takes a table of cells.
+- **The host does not start** without a template, with a template declared twice, without an `IImportJobStore` or an
+  `IImportCommitter`, or with a template whose target is not registered.
+
 ## Keeping boards and their history (`Iyu.UBoard`)
 
 An application that embeds a board viewer and editor has to keep the boards somewhere: the document as it stands, every earlier
@@ -3005,7 +3054,7 @@ actually touched — are in
 [CHANGELOG.md](https://github.com/iyulab/iyu-framework-v5/blob/main/CHANGELOG.md), a copy
 of which ships inside every package.
 
-All `Iyu.*` packages except `Iyu.Lowline`, `Iyu.Notifications` and `Iyu.UBoard` (each on its own line, with its changelog shipped inside it) share one version, so a new number does not by itself mean the
+All `Iyu.*` packages except `Iyu.Lowline`, `Iyu.Notifications`, `Iyu.UBoard` and `Iyu.BulkImport` (each on its own line, with its changelog shipped inside it) share one version, so a new number does not by itself mean the
 code you depend on moved. Each release entry opens with **Packages affected**; if yours is
 not listed, the upgrade is a version bump and nothing else. When skipping releases, read
 every entry between your current version and the target — each one states its own breaking

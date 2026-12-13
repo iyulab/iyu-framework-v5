@@ -1,0 +1,201 @@
+using Iyu.BulkImport;
+
+namespace Iyu.Tests.BulkImport;
+
+/// <summary>An in-memory job store that keeps the port's one promise: a change is written only over the version it was read at.</summary>
+internal sealed class MemoryJobStore : IImportJobStore
+{
+    private readonly object _gate = new();
+
+    public Dictionary<string, ImportJob> Jobs { get; } = [];
+    public Dictionary<string, List<ImportRow>> Rows { get; } = [];
+    public Dictionary<string, List<ImportEffect>> Effects { get; } = [];
+
+    public Task AddAsync(ImportJob job, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            Jobs.Add(job.Id, job);
+            Rows[job.Id] = [.. rows];
+            Effects[job.Id] = [];
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task<ImportJob?> FindAsync(string jobId, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+            return Task.FromResult(Jobs.GetValueOrDefault(jobId));
+    }
+
+    public Task<IReadOnlyList<ImportRow>> RowsAsync(string jobId, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+            return Task.FromResult<IReadOnlyList<ImportRow>>(Rows.GetValueOrDefault(jobId)?.OrderBy(r => r.Number).ToList() ?? []);
+    }
+
+    public Task<IReadOnlyList<ImportEffect>> EffectsAsync(string jobId, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+            return Task.FromResult<IReadOnlyList<ImportEffect>>(Effects.GetValueOrDefault(jobId)?.ToList() ?? []);
+    }
+
+    public Task<bool> TryUpdateAsync(ImportJob job, long expectedVersion, IReadOnlyList<ImportRow>? rows = null, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+            return Task.FromResult(TryUpdate(job, expectedVersion, rows));
+    }
+
+    public bool TryUpdate(ImportJob job, long expectedVersion, IReadOnlyList<ImportRow>? rows = null)
+    {
+        lock (_gate)
+        {
+            if (!Jobs.TryGetValue(job.Id, out var stored) || stored.Version != expectedVersion)
+                return false;
+            Jobs[job.Id] = job;
+            foreach (var row in rows ?? [])
+            {
+                var list = Rows[job.Id];
+                list[list.FindIndex(r => r.Number == row.Number)] = row;
+            }
+            return true;
+        }
+    }
+
+    public Task<ImportJob?> ClaimNextAsync(string owner, DateTimeOffset now, DateTimeOffset leaseUntil, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            var job = Jobs.Values
+                .Where(j => ImportJobTransitions.IsQueued(j.State) && (j.LeaseUntil is null || j.LeaseUntil <= now))
+                .OrderBy(j => j.CreatedAt)
+                .FirstOrDefault();
+            if (job is null)
+                return Task.FromResult<ImportJob?>(null);
+            var claimed = job with { LeaseOwner = owner, LeaseUntil = leaseUntil, Version = job.Version + 1 };
+            Jobs[job.Id] = claimed;
+            return Task.FromResult<ImportJob?>(claimed);
+        }
+    }
+}
+
+/// <summary>
+/// The application's data as a dictionary of records — key → (value, token) — and a committer over it that keeps the port's promises:
+/// all or nothing, the job's move inside, a revert refused when a record moved on since the commit.
+/// </summary>
+internal sealed class MemoryData
+{
+    public Dictionary<string, (string Value, int Token)> Records { get; } = [];
+    public List<ImportEffect>? Recording { get; set; }
+
+    public void Put(string key, string value)
+    {
+        var token = Records.TryGetValue(key, out var old) ? old.Token + 1 : 1;
+        Recording?.Add(new("Record", key, old.Value is null ? ImportEffectAction.Created : ImportEffectAction.Updated)
+        {
+            Before = old.Value,
+            TokenAfter = token.ToString(),
+            Sequence = Recording.Count,
+        });
+        Records[key] = (value, token);
+    }
+}
+
+internal sealed class MemoryCommitter(MemoryJobStore store, MemoryData data) : IImportCommitter
+{
+    public async Task<ImportWorkOutcome> CommitAsync(
+        ImportJob claimed, ImportJob committed, IReadOnlyList<ImportRow> rows, IImportTarget target, ImportTargetContext context,
+        CancellationToken cancellationToken = default)
+    {
+        var snapshot = new Dictionary<string, (string, int)>(data.Records);
+        data.Recording = [];
+        try
+        {
+            var issues = await target.WriteAsync(context, rows, cancellationToken);
+            if (issues.Any(i => i.Severity == ImportIssueSeverity.Error))
+            {
+                Restore(snapshot);
+                return new(ImportWorkResult.Refused, issues);
+            }
+            if (!store.TryUpdate(committed, claimed.Version))
+            {
+                Restore(snapshot);
+                return ImportWorkOutcome.Lost;
+            }
+            store.Effects[claimed.Id] = data.Recording;
+            return ImportWorkOutcome.Done;
+        }
+        catch
+        {
+            Restore(snapshot);
+            throw;
+        }
+        finally
+        {
+            data.Recording = null;
+        }
+    }
+
+    public Task<ImportWorkOutcome> RevertAsync(
+        ImportJob claimed, ImportJob reverted, IReadOnlyList<ImportEffect> effects, CancellationToken cancellationToken = default)
+    {
+        var moved = effects
+            .Where(e => !data.Records.TryGetValue(e.Key, out var now) || now.Token.ToString() != e.TokenAfter)
+            .Select(e => new ImportIssue(0, null, ImportIssueSeverity.Error, ImportIssueCodes.ChangedSinceCommit, $"{e.Key} changed since the commit."))
+            .ToList();
+        if (moved.Count > 0)
+            return Task.FromResult(new ImportWorkOutcome(ImportWorkResult.Refused, moved));
+
+        var snapshot = new Dictionary<string, (string, int)>(data.Records);
+        foreach (var effect in effects.OrderByDescending(e => e.Sequence))
+        {
+            if (effect.Action == ImportEffectAction.Created)
+                data.Records.Remove(effect.Key);
+            else
+                data.Records[effect.Key] = (effect.Before!, data.Records[effect.Key].Token + 1);
+        }
+        if (!store.TryUpdate(reverted, claimed.Version))
+        {
+            Restore(snapshot);
+            return Task.FromResult(ImportWorkOutcome.Lost);
+        }
+        return Task.FromResult(ImportWorkOutcome.Done);
+    }
+
+    private void Restore(Dictionary<string, (string, int)> snapshot)
+    {
+        data.Records.Clear();
+        foreach (var (k, v) in snapshot)
+            data.Records[k] = v;
+    }
+}
+
+/// <summary>A target that writes «code → name» records and knows one forbidden code.</summary>
+internal sealed class ItemTarget(MemoryData data) : IImportTarget
+{
+    public string Key => "items";
+    public string? ForbiddenCode { get; set; }
+    public string? FailOnWriteCode { get; set; }
+    public Exception? Throw { get; set; }
+    public int Writes { get; private set; }
+
+    public Task<IReadOnlyList<ImportIssue>> ValidateAsync(ImportTargetContext context, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<ImportIssue>>(rows
+            .Where(r => r.Get<string>("code") == ForbiddenCode)
+            .Select(r => new ImportIssue(r.Number, "code", ImportIssueSeverity.Error, "forbidden", "This code cannot be imported."))
+            .ToList());
+
+    public Task<IReadOnlyList<ImportIssue>> WriteAsync(ImportTargetContext context, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default)
+    {
+        Writes++;
+        foreach (var row in rows)
+        {
+            data.Put(row.Get<string>("code")!, row.Get<string>("name") ?? "");
+            if (Throw is not null)
+                throw Throw;
+            if (row.Get<string>("code") == FailOnWriteCode)
+                return Task.FromResult<IReadOnlyList<ImportIssue>>([new(row.Number, "code", ImportIssueSeverity.Error, "taken", "Taken since validation.")]);
+        }
+        return Task.FromResult<IReadOnlyList<ImportIssue>>([]);
+    }
+}
