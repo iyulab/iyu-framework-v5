@@ -31,6 +31,8 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+## [0.59.0] - 2026-12-13
+
 **Packages affected:** `Iyu.Server.OData` (`IfMatchPrecondition`), `Iyu.MainServer` (registers it).
 
 ### Added
