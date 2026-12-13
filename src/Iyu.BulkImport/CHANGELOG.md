@@ -12,6 +12,8 @@ move theirs. The other `Iyu.*` packages share one number among themselves (see t
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-13
+
 ### Added
 
 - **Bulk import of tabular input.** `AddIyuBulkImport` with templates declared in code (`ImportTemplate`, `ImportColumn`):
