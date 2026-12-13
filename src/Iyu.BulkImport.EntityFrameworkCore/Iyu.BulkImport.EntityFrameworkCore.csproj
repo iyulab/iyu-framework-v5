@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Entity Framework Core adapter for Iyu.BulkImport - jobs, staged rows and the record of what a commit changed in tables the library ships, and commit and revert through the application's own DbContext in one transaction.</Description>
+    <PackageTags>iyu;import;bulk;staging;entityframeworkcore</PackageTags>
+    <RootNamespace>Iyu.BulkImport.EntityFrameworkCore</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The store and committer work through the application's own DbContext, so the application already references Entity
+         Framework Core; this package states the floor it was built against. Relational is for the guarded single-statement
+         updates (a job changes only over the version it was read at) and the transaction. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Iyu.BulkImport\Iyu.BulkImport.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Iyu.Tests" />
+  </ItemGroup>
+
+</Project>

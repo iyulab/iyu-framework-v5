@@ -1,0 +1,340 @@
+using Iyu.BulkImport;
+using Iyu.BulkImport.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace Iyu.Tests.BulkImport;
+
+public class ImportTestDb(DbContextOptions<ImportTestDb> options) : DbContext(options)
+{
+    public DbSet<ImportItem> Items => Set<ImportItem>();
+    public DbSet<StampedItem> Stamped => Set<StampedItem>();
+    public DbSet<ImportLog> Logs => Set<ImportLog>();
+
+    public bool ApplyTables { get; init; } = true;
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<ImportItem>().HasKey(i => i.Code);
+        modelBuilder.Entity<StampedItem>().HasKey(i => i.Code);
+        modelBuilder.Entity<StampedItem>().Property(i => i.Stamp).IsConcurrencyToken();
+        modelBuilder.ApplyIyuBulkImportTables();
+    }
+
+    // SQLite cannot compare a DateTimeOffset column in SQL, which the worker's queue read does; hosts on SQLite map it as a number.
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Properties<DateTimeOffset>().HaveConversion<DateTimeOffsetToBinaryConverter>();
+        configurationBuilder.Properties<DateTimeOffset?>().HaveConversion<DateTimeOffsetToBinaryConverter>();
+    }
+}
+
+public class ImportItem
+{
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public decimal Qty { get; set; }
+}
+
+public class StampedItem
+{
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public Guid Stamp { get; set; }
+}
+
+/// <summary>A table with a key the database makes — a created record's key is known only after the save.</summary>
+public class ImportLog
+{
+    public int Id { get; set; }
+    public string Text { get; set; } = "";
+}
+
+/// <summary>
+/// The application's target: «code, name, qty» upserts an item, «-» as the name deletes it, and each write adds a log line. It saves
+/// once per row on purpose — a target may save as often as it likes inside the commit.
+/// </summary>
+internal sealed class ItemsTarget(ImportTestDb db) : IImportTarget
+{
+    public static string? RefuseCode { get; set; }
+
+    public string Key => "items";
+
+    public async Task<IReadOnlyList<ImportIssue>> ValidateAsync(ImportTargetContext context, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default)
+    {
+        var codes = rows.Select(r => r.Get<string>("code")!).ToList();
+        var stamped = await db.Stamped.Where(s => codes.Contains(s.Code)).Select(s => s.Code).ToListAsync(cancellationToken);
+        return rows.Where(r => stamped.Contains(r.Get<string>("code")!))
+            .Select(r => new ImportIssue(r.Number, "code", ImportIssueSeverity.Warning, "stamped", "Also a stamped item."))
+            .ToList();
+    }
+
+    public async Task<IReadOnlyList<ImportIssue>> WriteAsync(ImportTargetContext context, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default)
+    {
+        foreach (var row in rows)
+        {
+            var code = row.Get<string>("code")!;
+            if (code == RefuseCode)
+                return [new(row.Number, "code", ImportIssueSeverity.Error, "taken", "Taken since validation.")];
+
+            var item = await db.Items.FindAsync([code], cancellationToken);
+            if (row.Get<string>("name") == "-")
+            {
+                if (item is not null) db.Items.Remove(item);
+            }
+            else if (item is null)
+            {
+                db.Items.Add(new ImportItem { Code = code, Name = row.Get<string>("name") ?? "", Qty = row.Get<decimal>("qty") });
+            }
+            else
+            {
+                item.Name = row.Get<string>("name") ?? item.Name;
+                item.Qty = row.Get<decimal>("qty");
+            }
+
+            var stamped = await db.Stamped.FindAsync([code], cancellationToken);
+            if (stamped is not null)
+            {
+                stamped.Name = row.Get<string>("name") ?? "";
+                stamped.Stamp = Guid.NewGuid();
+            }
+
+            db.Logs.Add(new ImportLog { Text = $"row {row.Number}" });
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        return [];
+    }
+}
+
+public sealed class EFBulkImportTests : IDisposable
+{
+    private static readonly ImportTemplate Template = new("items-upload", "items",
+    [
+        new("code", "Code", Required: true),
+        new("name", "Name"),
+        new("qty", "Qty", ImportValueKind.Decimal),
+        new("day", "Day", ImportValueKind.Date),
+    ]);
+
+    private readonly SharedMemorySqlite _sqlite = new();
+    private readonly ServiceProvider _provider;
+
+    public EFBulkImportTests()
+    {
+        ItemsTarget.RefuseCode = null;
+        var services = new ServiceCollection().AddLogging();
+        services.AddDbContext<ImportTestDb>(o => o.UseSqlite(_sqlite.ConnectionString));
+        services.AddScoped<IImportTarget, ItemsTarget>();
+        services.AddIyuBulkImport<ImportTestDb>(o => { o.AddTemplate(Template); o.RunWorker = false; });
+        _provider = services.BuildServiceProvider();
+        using var scope = _provider.CreateScope();
+        scope.ServiceProvider.GetRequiredService<ImportTestDb>().Database.EnsureCreated();
+    }
+
+    public void Dispose()
+    {
+        _provider.Dispose();
+        _sqlite.Dispose();
+    }
+
+    private async Task<T> In<T>(Func<IyuImportService, ImportTestDb, Task<T>> work)
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        return await work(scope.ServiceProvider.GetRequiredService<IyuImportService>(), scope.ServiceProvider.GetRequiredService<ImportTestDb>());
+    }
+
+    private Task In(Func<IyuImportService, ImportTestDb, Task> work) => In<bool>(async (s, db) => { await work(s, db); return true; });
+
+    private async Task Drain()
+    {
+        while (await In((s, _) => s.ProcessNextAsync())) { }
+    }
+
+    private async Task<string> Validated(string csv)
+    {
+        var job = await In((s, _) => s.StageCsvAsync("items-upload", new StringReader(csv), "upload.csv", "kim"));
+        await Drain();
+        return job.Id;
+    }
+
+    private async Task Seed(params object[] entities) => await In(async (_, db) =>
+    {
+        db.AddRange(entities);
+        await db.SaveChangesAsync();
+    });
+
+    private Task<List<ImportItem>> Items() => In((_, db) => db.Items.AsNoTracking().OrderBy(i => i.Code).ToListAsync());
+
+    [Fact]
+    public async Task Rows_keep_their_typed_values_and_issues_across_the_store()
+    {
+        await Seed(new StampedItem { Code = "S", Name = "s", Stamp = Guid.NewGuid() });
+        var id = await Validated("Code,Name,Qty,Day\nA,Apple,1.5,2026-12-13\nS,Stamped,2,\nB,,x,\n");
+
+        var (job, rows) = await In(async (s, _) => ((await s.FindAsync(id))!, await s.RowsAsync(id)));
+
+        Assert.Equal((ImportJobState.Validated, 3, 1, "kim", "upload.csv"), (job.State, job.RowCount, job.ErrorRowCount, job.CreatedBy, job.Source));
+        Assert.Equal(1.5m, rows[0].Get<decimal>("qty"));
+        Assert.Equal(new DateOnly(2026, 12, 13), rows[0].Get<DateOnly>("day"));
+        Assert.Contains(rows[1].Issues, i => i.Code == "stamped" && i.Severity == ImportIssueSeverity.Warning);
+        Assert.Contains(rows[2].Issues, i => i.Code == ImportIssueCodes.InvalidValue && i.Column == "qty");
+        Assert.Equal("x", rows[2].Raw["qty"]);
+    }
+
+    [Fact]
+    public async Task Commit_writes_and_revert_puts_back_created_updated_and_deleted_records()
+    {
+        await Seed(new ImportItem { Code = "U", Name = "Old", Qty = 1 }, new ImportItem { Code = "D", Name = "Doomed", Qty = 2 });
+        var id = await Validated("Code,Name,Qty\nN,New,3\nU,Updated,4\nD,-,0\n");
+
+        Assert.True((await In((s, _) => s.CommitAsync(id, "lee"))).Accepted);
+        await Drain();
+
+        Assert.Equal(["New", "Updated"], (await Items()).Select(i => i.Name));
+        var job = await In((s, _) => s.FindAsync(id));
+        Assert.Equal((ImportJobState.Committed, "lee"), (job!.State, job.CommittedBy));
+        Assert.Equal(3, await In((_, db) => db.Logs.CountAsync()));
+
+        Assert.True((await In((s, _) => s.RevertAsync(id, "park"))).Accepted);
+        await Drain();
+
+        var items = await Items();
+        Assert.Equal([("D", "Doomed", 2m), ("U", "Old", 1m)], items.Select(i => (i.Code, i.Name, i.Qty)));
+        Assert.Equal(0, await In((_, db) => db.Logs.CountAsync())); // created with keys the database made, removed by those keys
+        Assert.Equal(ImportJobState.Reverted, (await In((s, _) => s.FindAsync(id)))!.State);
+    }
+
+    [Fact]
+    public async Task A_refused_write_rolls_back_every_row_already_saved_and_keeps_the_issue_on_its_row()
+    {
+        ItemsTarget.RefuseCode = "B";
+        var id = await Validated("Code,Name,Qty\nA,Apple,1\nB,Banana,2\n");
+
+        await In((s, _) => s.CommitAsync(id));
+        await Drain();
+
+        Assert.Empty(await Items()); // A was saved by the target before B refused: the transaction took it back
+        Assert.Equal(0, await In((_, db) => db.Logs.CountAsync()));
+        var (job, rows) = await In(async (s, _) => ((await s.FindAsync(id))!, await s.RowsAsync(id)));
+        Assert.Equal((ImportJobState.Validated, 1), (job.State, job.ErrorRowCount));
+        Assert.Contains(rows.Single(r => r.Number == 3).Issues, i => i.Code == "taken");
+        Assert.Empty(await In((_, db) => db.Set<IyuImportEffectRow>().ToListAsync()));
+    }
+
+    [Fact]
+    public async Task A_record_changed_after_the_commit_refuses_the_whole_revert_by_its_values()
+    {
+        var id = await Validated("Code,Name,Qty\nA,Apple,1\nB,Banana,2\n");
+        await In((s, _) => s.CommitAsync(id));
+        await Drain();
+        await In(async (_, db) =>
+        {
+            (await db.Items.FindAsync("B"))!.Qty = 99;
+            await db.SaveChangesAsync();
+        });
+
+        await In((s, _) => s.RevertAsync(id));
+        await Drain();
+
+        var job = (await In((s, _) => s.FindAsync(id)))!;
+        Assert.Equal(ImportJobState.Committed, job.State);
+        var issue = Assert.Single(job.JobIssues);
+        Assert.Equal(ImportIssueCodes.ChangedSinceCommit, issue.Code);
+        Assert.Contains("ImportItem", issue.Message);
+        Assert.Equal(["A", "B"], (await Items()).Select(i => i.Code)); // never partial
+    }
+
+    [Fact]
+    public async Task A_record_with_a_concurrency_token_is_checked_by_its_token()
+    {
+        await Seed(new StampedItem { Code = "S", Name = "before", Stamp = Guid.NewGuid() });
+        var id = await Validated("Code,Name,Qty\nS,after,1\n");
+        await In((s, _) => s.CommitAsync(id));
+        await Drain();
+
+        // Another write changes the token (and nothing else the commit wrote would tell).
+        await In(async (_, db) =>
+        {
+            (await db.Stamped.FindAsync("S"))!.Stamp = Guid.NewGuid();
+            await db.SaveChangesAsync();
+        });
+        await In((s, _) => s.RevertAsync(id));
+        await Drain();
+        Assert.Equal(ImportJobState.Committed, (await In((s, _) => s.FindAsync(id)))!.State);
+    }
+
+    [Fact]
+    public async Task Revert_restores_a_token_tracked_record_when_nothing_moved()
+    {
+        await Seed(new StampedItem { Code = "S", Name = "before", Stamp = Guid.NewGuid() });
+        var id = await Validated("Code,Name,Qty\nS,after,1\n");
+        await In((s, _) => s.CommitAsync(id));
+        await Drain();
+
+        await In((s, _) => s.RevertAsync(id));
+        await Drain();
+
+        Assert.Equal(ImportJobState.Reverted, (await In((s, _) => s.FindAsync(id)))!.State);
+        Assert.Equal("before", await In((_, db) => db.Stamped.Select(s => s.Name).SingleAsync()));
+    }
+
+    [Fact]
+    public async Task A_worker_whose_claim_went_stale_writes_nothing()
+    {
+        var id = await Validated("Code,Name,Qty\nA,Apple,1\n");
+        await In((s, _) => s.CommitAsync(id));
+        var claimed = (await In((_, db) => new EFImportJobStore<ImportTestDb>(db, Microsoft.Extensions.Options.Options.Create(new IyuBulkImportOptions().AddTemplate(Template)))
+            .ClaimNextAsync("w1", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(1))))!;
+
+        // A second claim on the same version loses at the database.
+        var store = (ImportTestDb db) => new EFImportJobStore<ImportTestDb>(db, Microsoft.Extensions.Options.Options.Create(new IyuBulkImportOptions().AddTemplate(Template)));
+        Assert.False(await In((_, db) => store(db).TryUpdateAsync(claimed with { LeaseOwner = "w2" }, claimed.Version - 1)));
+
+        // Someone takes it over (the lease lapsed); w1 finishing with its version writes nothing at all.
+        Assert.True(await In((_, db) => store(db).TryUpdateAsync(claimed with { LeaseOwner = "w2", Version = claimed.Version + 1 }, claimed.Version)));
+        var outcome = await In(async (s, db) => await new EFImportCommitter<ImportTestDb>(db).CommitAsync(
+            claimed, claimed with { State = ImportJobState.Committed, Version = claimed.Version + 1 },
+            await s.RowsAsync(id), new ItemsTarget(db), new(claimed, Template)));
+
+        Assert.Equal(ImportWorkResult.Lost, outcome.Result);
+        Assert.Empty(await Items());
+        Assert.Equal(0, await In((_, db) => db.Logs.CountAsync()));
+    }
+
+    [Fact]
+    public async Task Two_claims_of_the_same_queued_job_give_it_to_one_worker()
+    {
+        var job = await In((s, _) => s.StageCsvAsync("items-upload", new StringReader("Code\nA\n")));
+        var store = (ImportTestDb db) => new EFImportJobStore<ImportTestDb>(db, Microsoft.Extensions.Options.Options.Create(new IyuBulkImportOptions().AddTemplate(Template)));
+        var now = DateTimeOffset.UtcNow;
+
+        var first = await In((_, db) => store(db).ClaimNextAsync("w1", now, now.AddMinutes(1)));
+        var second = await In((_, db) => store(db).ClaimNextAsync("w2", now, now.AddMinutes(1)));
+        var later = await In((_, db) => store(db).ClaimNextAsync("w2", now.AddMinutes(2), now.AddMinutes(3)));
+
+        Assert.Equal((job.Id, "w1"), (first!.Id, first.LeaseOwner));
+        Assert.Null(second);
+        Assert.Equal("w2", later!.LeaseOwner); // the lease lapsed
+    }
+
+    [Fact]
+    public async Task The_tables_can_be_added_to_a_context_the_host_does_not_edit()
+    {
+        using var sqlite = new SharedMemorySqlite();
+        var options = new DbContextOptionsBuilder<PlainDb>().UseSqlite(sqlite.ConnectionString).UseIyuBulkImportTables().Options;
+        await using var db = new PlainDb(options);
+
+        Assert.NotNull(db.Model.FindEntityType(typeof(IyuImportJobRow)));
+        Assert.Equal("IyuImportEffects", db.Model.FindEntityType(typeof(IyuImportEffectRow))!.GetTableName());
+        Assert.NotNull(db.Model.FindEntityType(typeof(ImportItem)));
+    }
+
+    public class PlainDb(DbContextOptions<PlainDb> options) : DbContext(options)
+    {
+        public DbSet<ImportItem> Items => Set<ImportItem>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<ImportItem>().HasKey(i => i.Code);
+    }
+}

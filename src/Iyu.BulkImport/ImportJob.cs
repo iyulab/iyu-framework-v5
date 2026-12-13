@@ -192,6 +192,10 @@ public sealed record ImportEffect(string Model, string Key, ImportEffectAction A
     /// <summary>The values before the commit, by property name, as the adapter writes them (null for <see cref="ImportEffectAction.Created"/>).</summary>
     public string? Before { get; init; }
 
+    /// <summary>The values right after the commit, as the adapter writes them (null for <see cref="ImportEffectAction.Deleted"/>).</summary>
+    /// <remarks>A revert compares the record with these when it has no concurrency token — what it changed since is what it refuses.</remarks>
+    public string? After { get; init; }
+
     /// <summary>The record's concurrency token right after the commit, when it has one. A revert finding another token refuses that record.</summary>
     public string? TokenAfter { get; init; }
 

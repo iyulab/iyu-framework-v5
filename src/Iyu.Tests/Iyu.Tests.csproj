@@ -37,6 +37,7 @@
     <ProjectReference Include="..\Iyu.ML\Iyu.ML.csproj" />
     <ProjectReference Include="..\Iyu.ML.EntityFrameworkCore\Iyu.ML.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\Iyu.BulkImport\Iyu.BulkImport.csproj" />
+    <ProjectReference Include="..\Iyu.BulkImport.EntityFrameworkCore\Iyu.BulkImport.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\Iyu.Notifications\Iyu.Notifications.csproj" />
     <ProjectReference Include="..\Iyu.Notifications.EntityFrameworkCore\Iyu.Notifications.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\Iyu.UBoard\Iyu.UBoard.csproj" />

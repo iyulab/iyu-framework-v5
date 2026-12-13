@@ -237,6 +237,7 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.Lowline` | `AddIyuLowline` — runs the [Lowline](https://github.com/iyulab/lowline) engine in the host over two ports the host registers for keeping its records; assumes no storage technology (Alpine images: the engine carries a musl build, and this package's tests pass on an x64 Alpine image) |
 | `Iyu.Lowline.EntityFrameworkCore` | `AddIyuLowline<TContext, TRecord, TTuning>` — the two ports over the application's own Entity Framework tables. Reference it only if the records live in your `DbContext` |
 | `Iyu.BulkImport` | `AddIyuBulkImport` — host-neutral bulk import of tabular input: a template declared in code, typed conversion, value rules kept as data, staged rows with per-row issues a person can fix, and a job that commits in one step and reverts in one step, worked by a queue; assumes no storage technology and reads csv itself (see «Importing tables people fill in») |
+| `Iyu.BulkImport.EntityFrameworkCore` | `AddIyuBulkImport<TContext>` — jobs, staged rows and the record of what a commit changed in tables the library ships (`ApplyIyuBulkImportTables`, or `UseIyuBulkImportTables` for a generated context), and commit and revert through the application's own `DbContext` in one transaction. Reference it only if the import lives in your `DbContext` |
 | `Iyu.Notifications` | `AddIyuNotifications` — host-neutral notification routing: events declared in code, recipients resolved from users and roles (and from kinds the application resolves itself), an inbox with read and handled state, and a record of events nobody could be reached for; assumes no storage technology (see «Telling people what happened») |
 | `Iyu.Notifications.EntityFrameworkCore` | `AddIyuNotifications<TContext, TInbox, TUnreached, TTarget>` — the inbox, the unreached record and the administrators' target table over the application's own Entity Framework tables (and, with a fifth type, their per-event switches). Reference it only if they live in your `DbContext` |
 | `Iyu.UBoard` | `AddIyuUBoard(o => o.Boards().Screen())` — host-neutral board storage and the screen that manages boards: boards as opaque JSON documents, an append-only revision history, saves that name the revision they worked from, a publication pointer with a history to fall back through, access rules the application owns, a port for an assistant's chat, and a list-and-editor screen the package carries; assumes no storage technology (see «Keeping boards and their history») |
@@ -2882,13 +2883,14 @@ validates them against your data and writes them through your own data access.
 
 ```csharp
 builder.Services.AddScoped<IImportTarget, StockCountTarget>();   // yours: what a row means, and how it is written
-builder.Services.AddIyuBulkImport(o => o.AddTemplate(new ImportTemplate("stock-count", target: "stock", columns:
+builder.Services.AddIyuBulkImport<AppDbContext>(o => o.AddTemplate(new ImportTemplate("stock-count", target: "stock", columns:
 [
     new("item", "Item code", Required: true) { Aliases = ["Code"] },
     new("qty", "Counted", ImportValueKind.Decimal, Required: true),
     new("shift", "Shift", ImportValueKind.Code) { Codes = ["DAY", "NIGHT"] },
 ])));
-// plus an IImportJobStore and an IImportCommitter — see below
+// the context maps the import tables: modelBuilder.ApplyIyuBulkImportTables() in OnModelCreating,
+// or options.UseIyuBulkImportTables() for a generated context you do not edit. The migrations are yours.
 
 var job = await imports.StageCsvAsync("stock-count", reader, source: file.FileName, userId: user);   // answers at once
 // the worker validates it; a person reads RowsAsync(job.Id), fixes rows with EditRowAsync, then:
@@ -2907,10 +2909,17 @@ await imports.RevertAsync(job.Id, user);   // later, if the upload was wrong: un
   Headers match by text or alias, ignoring case and spaces, in any order.
 - **Value rules are data.** An `IImportRuleSource` (optional) gives replacements a person can add without a release — «예» →
   `true`, «주간» → `DAY`. They are applied again at every validation, so a rule added after the upload fixes the rows it covers.
-- **Commit and revert are all or nothing.** `IImportCommitter` runs the target's write, records what it changed (each record's
-  key, action and previous values), and stores the job's new state in one transaction, written over the version the worker
-  claimed — so a worker that lost its lease writes nothing. A revert undoes the record in reverse order; a record another write
-  changed since the commit refuses the whole revert with an issue naming it. A revert is never partial.
+- **Commit and revert are all or nothing.** `IImportCommitter` runs the target's write, records what it changed, and stores the
+  job's new state in one transaction, written over the version the worker claimed — so a worker that lost its lease writes
+  nothing. A revert undoes the record in reverse order; a record another write changed since the commit refuses the whole revert
+  with an issue naming it. A revert is never partial.
+- **The target does not record how to undo itself.** Under `Iyu.BulkImport.EntityFrameworkCore` the target writes through your
+  `DbContext` (register it scoped — the committer's transaction runs on the same context), saving as often as it likes; the
+  committer watches the context save and records every entity added, changed or deleted, with its key, its values before and
+  after, and its concurrency token. A revert checks each record against the token when it has one, and against every value the
+  commit wrote when it does not, inside a serializable transaction so nothing changes between the check and the undo. Writes
+  that bypass the change tracker (`ExecuteUpdate`, raw SQL) are not seen and cannot be reverted; putting back a deleted record
+  re-inserts its key, which a database-generated key column may refuse.
 - **Failures keep the job.** A target that refuses a row on write, or throws, leaves nothing written and the job back where it
   was, with the issue on the row (or a `failed` issue on the job, whose message does not carry the exception — that goes to the
   host log). The next attempt clears it.
@@ -2919,6 +2928,8 @@ await imports.RevertAsync(job.Id, user);   // later, if the upload was wrong: un
   tab-separated paste. Reading spreadsheet files is a separate reader package's job — the stager takes a table of cells.
 - **The host does not start** without a template, with a template declared twice, without an `IImportJobStore` or an
   `IImportCommitter`, or with a template whose target is not registered.
+- **SQLite** cannot compare a `DateTimeOffset` column in SQL, which the worker's queue read does: map those columns as a number
+  (`DateTimeOffsetToBinaryConverter`) in a context that runs on SQLite. SQL Server and PostgreSQL need nothing.
 
 ## Keeping boards and their history (`Iyu.UBoard`)
 
