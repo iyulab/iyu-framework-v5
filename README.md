@@ -8,7 +8,7 @@ chat, scheduled reports, office-document template rendering, and document-to-PDF
 conversion.
 
 Targets .NET 10. The projects ship as separate NuGet packages and share one version, except
-`Iyu.Lowline`, `Iyu.Notifications`, `Iyu.UBoard` and `Iyu.BulkImport`, which do not depend on the rest and are each versioned on their own line.
+`Iyu.Lowline`, `Iyu.Notifications`, `Iyu.UBoard`, `Iyu.BulkImport` and `Iyu.AI`, which do not depend on the rest and are each versioned on their own line.
 
 ## Role in the stack
 
@@ -239,6 +239,8 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.BulkImport` | `AddIyuBulkImport` — host-neutral bulk import of tabular input: a template declared in code, typed conversion, value rules kept as data, staged rows with per-row issues a person can fix, and a job that commits in one step and reverts in one step, worked by a queue; assumes no storage technology and reads csv itself (see «Importing tables people fill in») |
 | `Iyu.BulkImport.Excel` | `StageExcelAsync` — one sheet of an `.xlsx` or `.xls` workbook into the staged table, typed cells turned into the text the template converts, bounded by the same limits (including what an `.xlsx` unpacks to) |
 | `Iyu.BulkImport.EntityFrameworkCore` | `AddIyuBulkImport<TContext>` — jobs, staged rows and the record of what a commit changed in tables the library ships (`ApplyIyuBulkImportTables`, or `UseIyuBulkImportTables` for a generated context), and commit and revert through the application's own `DbContext` in one transaction. Reference it only if the import lives in your `DbContext` |
+| `Iyu.AI` | `AddIyuAI` — the host's one model connection, which its AI features share: an `IChatClient` registered once under a key, every call run under the host's output limit, reasoning effort and time limit, and an empty or cut-off answer turned into an `AIAnswerException` naming the call's purpose; a scripted model for tests. Depends only on the `Microsoft.Extensions.AI` abstractions (see «Connecting a model») |
+| `Iyu.AI.IronHive` | `UseIronHive` — the model provider for `Iyu.AI` over IronProw and IronHive: any OpenAI-compatible service the host names, with its own address, key and model |
 | `Iyu.Notifications` | `AddIyuNotifications` — host-neutral notification routing: events declared in code, recipients resolved from users and roles (and from kinds the application resolves itself), an inbox with read and handled state, and a record of events nobody could be reached for; assumes no storage technology (see «Telling people what happened») |
 | `Iyu.Notifications.EntityFrameworkCore` | `AddIyuNotifications<TContext, TInbox, TUnreached, TTarget>` — the inbox, the unreached record and the administrators' target table over the application's own Entity Framework tables (and, with a fifth type, their per-event switches). Reference it only if they live in your `DbContext` |
 | `Iyu.UBoard` | `AddIyuUBoard(o => o.Boards().Screen())` — host-neutral board storage and the screen that manages boards: boards as opaque JSON documents, an append-only revision history, saves that name the revision they worked from, a publication pointer with a history to fall back through, access rules the application owns, a port for an assistant's chat, and a list-and-editor screen the package carries; assumes no storage technology (see «Keeping boards and their history») |
@@ -2874,6 +2876,45 @@ transaction you began on the same context an item is committed or rolled back wi
 - **SQLite** cannot order or compare a `DateTimeOffset` column in SQL, which the inbox listing and the clean-up do: map those
   columns as a number (`DateTimeOffsetToBinaryConverter`) in a context that runs on SQLite. SQL Server and PostgreSQL need nothing.
 
+## Connecting a model (`Iyu.AI`)
+
+An application that asks a model for something — a board assistant, a question about its data, a summary — needs the same
+connection every time: an address, a key and a model kept out of every request, a limit on what one answer may take, a time
+limit, and an agreed reading of an answer that came back empty or stopped at the limit. `Iyu.AI` sets that connection up once,
+and every AI feature of the host uses it.
+
+```csharp
+builder.Services.AddIyuAI(o => o.MaxOutputTokens = 2048)          // the host's policy; defaults below
+    .UseIronHive(m =>                                              // Iyu.AI.IronHive: any OpenAI-compatible service
+    {
+        m.BaseUrl = builder.Configuration["Model:BaseUrl"];         // https, or http on this machine
+        m.ApiKey = builder.Configuration["Model:ApiKey"];
+        m.Model = builder.Configuration["Model:Name"];
+    });
+
+// a feature, or your own code:
+var chat = services.GetRequiredKeyedService<IChatClient>(IyuAI.ServiceKey);
+var answer = await chat.GetResponseAsync(messages, new ChatOptions().WithPurpose("summary"));
+```
+
+- **One policy, filled in where the call is silent.** `MaxOutputTokens` (default 4,096), `ReasoningEffort` (default `None` — a
+  model that thinks first can spend the whole limit thinking and say nothing; `null` leaves it to the service) and `Timeout`
+  (default two minutes, a streamed answer included). A call that sets its own output limit or reasoning keeps it.
+- **An answer nobody can use is an exception, read the same way everywhere.** No text and no tool call is `AIAnswerException`
+  `empty`; an answer that stopped at the output limit is `truncated`; past the time limit is `timed_out` (the caller cancelling
+  stays an `OperationCanceledException`). A streamed answer is delivered as it comes and refused when it ends. The exception
+  carries the purpose the call was marked with (`WithPurpose`) and the finish reason, never the address or the conversation.
+  The purpose mark is taken off before the call reaches the model service.
+- **The connection is keyed.** It is registered under `IyuAI.ServiceKey`, which is what features resolve, and as the unkeyed
+  `IChatClient` only when the host has not registered one — a host whose own `IChatClient` serves something else keeps it.
+- **The host does not start** without a provider, or with an address that is neither https nor http on this machine, or without
+  a model; the message names what is missing and never a value. A host that reads the settings from configuration binds them
+  itself (`services.AddOptions<IronHiveModelOptions>().Bind(section)`).
+- **Tests and local runs need no model service.** `UseScripted(turn => …)` answers by script, the same turn always the same way;
+  `turn.Purpose` says which call it is, and answering `null` exercises the empty-answer path. Another provider is
+  `UseClient(name, sp => yourChatClient)`.
+- `Iyu.AI.IronHive` keeps IronProw on a container of its own, so its registrations do not land in the host's.
+
 ## Importing tables people fill in (`Iyu.BulkImport`)
 
 A business application that takes a spreadsheet of results, a stock count or a master list builds the same machinery each time:
@@ -3073,7 +3114,7 @@ actually touched — are in
 [CHANGELOG.md](https://github.com/iyulab/iyu-framework-v5/blob/main/CHANGELOG.md), a copy
 of which ships inside every package.
 
-All `Iyu.*` packages except `Iyu.Lowline`, `Iyu.Notifications`, `Iyu.UBoard` and `Iyu.BulkImport` (each on its own line, with its changelog shipped inside it) share one version, so a new number does not by itself mean the
+All `Iyu.*` packages except `Iyu.Lowline`, `Iyu.Notifications`, `Iyu.UBoard`, `Iyu.BulkImport` and `Iyu.AI` (each on its own line, with its changelog shipped inside it) share one version, so a new number does not by itself mean the
 code you depend on moved. Each release entry opens with **Packages affected**; if yours is
 not listed, the upgrade is a version bump and nothing else. When skipping releases, read
 every entry between your current version and the target — each one states its own breaking

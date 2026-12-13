@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>One model connection for a host and every AI feature in it: options, a start-up check, the host's IChatClient registered once with its output limit, reasoning effort and time limit, empty and truncated answers turned into an exception that names the call's purpose, and a scripted client for tests. Depends only on the Microsoft.Extensions.AI abstractions; a provider package supplies the model service.</Description>
+    <PackageTags>iyu;ai;llm;chat;microsoft-extensions-ai</PackageTags>
+    <RootNamespace>Iyu.AI</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The chat contract every provider and every feature meets. The abstractions only: the middleware library
+         (function invocation, logging, caching) is the caller's to add, and no model service is reached from here. -->
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="10.11.0" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Iyu.Tests" />
+  </ItemGroup>
+
+</Project>

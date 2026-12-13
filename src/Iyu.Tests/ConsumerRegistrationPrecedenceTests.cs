@@ -115,6 +115,9 @@ public class ConsumerRegistrationPrecedenceTests
                 o => o.AddTemplate(new Iyu.BulkImport.ImportTemplate("t", "t", [new("a", "A")]))),
             ["AddIyuBulkImport (Entity Framework)"] = s => Iyu.BulkImport.EntityFrameworkCore.IyuBulkImportEntityFrameworkCoreExtensions
                 .AddIyuBulkImport<Iyu.Tests.BulkImport.ImportTestDb>(s, o => o.AddTemplate(new Iyu.BulkImport.ImportTemplate("t", "t", [new("a", "A")]))),
+            ["AddIyuAI"] = s => Iyu.AI.IyuAIServiceCollectionExtensions.AddIyuAI(s).UseScripted(_ => "ok"),
+            ["AddIyuAI (IronHive)"] = s => Iyu.AI.IronHive.IyuAIIronHiveExtensions.UseIronHive(Iyu.AI.IyuAIServiceCollectionExtensions.AddIyuAI(s),
+                o => { o.BaseUrl = "https://models.example.test/v1"; o.Model = "m"; }),
             ["AddIyuNotifications"] = s => Iyu.Notifications.IyuNotificationsServiceCollectionExtensions.AddIyuNotifications(s, _ => { }),
             ["AddIyuNotifications (Entity Framework)"] = s => Iyu.Notifications.EntityFrameworkCore.IyuNotificationsEntityFrameworkCoreExtensions
                 .AddIyuNotifications<Iyu.Tests.Notifications.NotifTestDb, Iyu.Tests.Notifications.NotifInboxRow,
