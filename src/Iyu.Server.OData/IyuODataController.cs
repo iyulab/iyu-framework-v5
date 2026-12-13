@@ -142,7 +142,7 @@ public abstract class IyuODataController<TRead, TWrite> : IyuODataQueryControlle
 
         var write = await WriteSet.FirstOrDefaultAsync(e => e.Id == key, ct);
         if (write is null) return IyuEnableQueryAttribute.KeyNotFound();
-        var precondition = await MatchIfMatchAsync(key, write, ct);
+        var precondition = await MatchIfMatchAsync(write, ct);
         if (precondition.Failed) return PreconditionFailed();
 
         // Apply ONLY the properties the client actually set. Copying the full
@@ -300,7 +300,7 @@ public abstract class IyuODataController<TRead, TWrite> : IyuODataQueryControlle
 
         var write = await WriteSet.FirstOrDefaultAsync(e => e.Id == key, ct);
         if (write is null) return IyuEnableQueryAttribute.KeyNotFound();
-        var precondition = await MatchIfMatchAsync(key, write, ct);
+        var precondition = await MatchIfMatchAsync(write, ct);
         if (precondition.Failed) return PreconditionFailed();
 
         WriteSet.Remove(write);
@@ -342,122 +342,21 @@ public abstract class IyuODataController<TRead, TWrite> : IyuODataQueryControlle
         return excluded is null ? set : excluded.Union(set).ToHashSet(StringComparer.Ordinal);
     }
 
-    /// <summary>What an <c>If-Match</c> header decided before a write.</summary>
-    /// <param name="Failed">The header names no version of the row as it is now.</param>
-    /// <param name="Conditional">The header was honoured, so a concurrent change found at save time is
-    /// the same failure, not a conflict.</param>
-    private readonly record struct Precondition(bool Failed, bool Conditional);
-
     /// <summary>
-    /// Checks <c>If-Match</c> against the row's current ETag, for a set whose type has concurrency
-    /// properties — the sets this server answers with <c>@odata.etag</c>. Advertising an ETag and then
-    /// ignoring <c>If-Match</c> is what turned a client's stale write into a silent overwrite.
+    /// Checks <c>If-Match</c> for this request's set — see <see cref="IfMatchPrecondition"/>, which the same
+    /// check outside OData routes uses too.
     /// </summary>
-    /// <remarks>
-    /// <para>
-    /// No header, or a set without concurrency properties, leaves the write unconditional, as before.
-    /// <c>*</c> matches any existing row; the caller has already answered a missing one with 404.
-    /// </para>
-    /// <para>
-    /// The ETag is the read type's (it is what responses carry). Where the write type maps the same
-    /// property as an EF concurrency token, the save checks it too, so a change landing between this
-    /// check and the save fails the save rather than being overwritten — answered with the same 412.
-    /// Its original value is set to the version the client named, not the one this request happened to
-    /// load, so a row that changed between the load and the check is judged by the client's version.
-    /// </para>
-    /// </remarks>
-    private async Task<Precondition> MatchIfMatchAsync(Guid key, TWrite write, CancellationToken ct)
-    {
-        var ifMatch = Request.GetTypedHeaders().IfMatch;
-        if (ifMatch is not { Count: > 0 } || !HasConcurrencyProperties()) return default;
-        if (ifMatch.Any(t => t.Equals(EntityTagHeaderValue.Any))) return default;
-
-        var row = ReadSet.AsNoTracking().Where(e => e.Id == key);
-        foreach (var tag in ifMatch)
-        {
-            var etag = Request.GetETag<TRead>(tag);
-            if (etag is not { IsWellFormed: true } || !AlignToReadType(etag)) continue;
-            if (!await etag.ApplyTo(row).AnyAsync(ct)) continue;
-
-            var entry = Context.Entry(write);
-            foreach (var property in entry.Properties.Where(p => p.Metadata.IsConcurrencyToken))
-            {
-                var value = etag[property.Metadata.Name];
-                if (value is not null) property.OriginalValue = ToClrType(value, property.Metadata.ClrType);
-            }
-            return new Precondition(Failed: false, Conditional: true);
-        }
-        return new Precondition(Failed: true, Conditional: true);
-    }
-
-    /// <summary>
-    /// Gives each value an ETag carries the CLR type of the read type's property it stands for.
-    /// </summary>
-    /// <remarks>
-    /// An ETag value comes back typed by the EDM, which widens what it cannot represent — a
-    /// <c>uint</c> row version (how EF maps PostgreSQL's <c>xmin</c>) becomes <c>Edm.Int64</c>, so the
-    /// value is a <c>long</c>. <c>ETag.ApplyTo</c> then compares the <c>uint</c> property with a
-    /// <c>long</c> constant, an expression .NET refuses to build, and the request failed with 500.
-    /// Converting here is the comparison the ETag meant; the same value then seeds the write type's
-    /// original value, whose type is the read type's.
-    /// <para>
-    /// The ETag is the client's text: a value the property's type cannot hold (a negative number, one
-    /// past <c>uint.MaxValue</c>) names no version this row could have, so the tag is reported as not
-    /// matching — the request fails its precondition (412) instead of the server failing (500).
-    /// </para>
-    /// </remarks>
-    /// <returns><see langword="false"/> when a value cannot be the property's type.</returns>
-    private bool AlignToReadType(ETag etag)
+    private Task<Precondition> MatchIfMatchAsync(TWrite write, CancellationToken ct)
     {
         var model = Request.GetModel();
-        var source = Request.ODataFeature().Path?.NavigationSource();
-        if (model is null || source is null) return true;
-
-        foreach (var edmProperty in model.GetConcurrencyProperties(source))
-        {
-            var value = etag[edmProperty.Name];
-            var clr = typeof(TRead).GetProperty(edmProperty.Name)?.PropertyType;
-            if (value is null || clr is null) continue;
-            try
-            {
-                etag[edmProperty.Name] = ToClrType(value, clr);
-            }
-            catch (Exception ex) when (ex is OverflowException or FormatException or InvalidCastException)
-            {
-                return false;
-            }
-        }
-        return true;
+        if (model is null) return Task.FromResult(default(Precondition));
+        var etags = Request.GetRouteServices().GetRequiredService<IETagHandler>();
+        return new IfMatchPrecondition(model, etags).EvaluateAsync<TRead, TWrite>(
+            Request.ODataFeature().Path?.NavigationSource(), Request.GetTypedHeaders().IfMatch, Context, write, ct);
     }
 
-    private static object ToClrType(object value, Type clrType)
-    {
-        var target = Nullable.GetUnderlyingType(clrType) ?? clrType;
-        return target.IsInstanceOfType(value) || value is not IConvertible
-            ? value
-            : Convert.ChangeType(value, target, System.Globalization.CultureInfo.InvariantCulture);
-    }
-
-    private bool HasConcurrencyProperties()
-    {
-        var model = Request.GetModel();
-        var source = Request.ODataFeature().Path?.NavigationSource();
-        return model is not null && source is not null && model.GetConcurrencyProperties(source).Any();
-    }
-
-    /// <summary>Saves; <see langword="false"/> when a conditional write lost to a concurrent change.</summary>
-    private async Task<bool> SaveUnderPreconditionAsync(Precondition precondition, CancellationToken ct)
-    {
-        try
-        {
-            await Context.SaveChangesAsync(ct);
-            return true;
-        }
-        catch (DbUpdateConcurrencyException) when (precondition.Conditional)
-        {
-            return false;
-        }
-    }
+    private Task<bool> SaveUnderPreconditionAsync(Precondition precondition, CancellationToken ct)
+        => IfMatchPrecondition.SaveAsync(Context, precondition, ct);
 
     /// <summary>The <c>412</c> a write answers when <c>If-Match</c> names a version the row no longer has.</summary>
     private static ObjectResult PreconditionFailed()
