@@ -12,6 +12,8 @@ so one release moves both, and this changelog describes them both.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
 ### Added
 
 - `IronHiveModelOptions.UseGuard` — FluxGuard on every request before it leaves and every answer before it returns (the
