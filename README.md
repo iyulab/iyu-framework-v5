@@ -2183,16 +2183,21 @@ only the schedule is off, and the host logs that once at start.
 widget: `GET /api/vault-ai-embed/config` returns `{ enabled, origin, channelId }` (where to load the widget from, and which
 channel), and `POST /api/vault-ai-embed/token` asks the chat service for a short-lived token with the key the host holds —
 the key never reaches the browser, only the short-lived token and its expiry do. Loading the widget and handing it the token
-stays in your page. Nothing changes for a host that does not call it; it is also off until there is a channel to serve
-(`config` then answers `enabled: false` and `token` answers `503`), and like the rest of the module it maps nothing when
-`VaultAI:Url` is blank. The channel is `VaultAI:ChannelId` when you name one. A host that runs the folder chatbot engine can
+stays in your page. It needs the module's settings registered: `services.AddVaultAIEmbed(configuration)` registers them
+and the connection to the chat service and nothing else (the report module and the folder chatbot engine register the same, so
+a host that adds either may skip it — adding both is harmless). A host that sets `VaultAI:Url` but registers none of them fails
+when the routes are mapped, instead of mapping nothing. Nothing changes for a host that does not call it; it is also off until
+there is a channel to serve (`config` then answers `enabled: false` and `token` answers `503`), and like the rest of the module
+it maps nothing when `VaultAI:Url` is blank. The channel is `VaultAI:ChannelId` when you name one. A host that runs the folder chatbot engine can
 leave it blank: the routes then serve the channel the engine made (`{Prefix}all`, the one that answers from every chatbot's
 documents), read from the engine's record on each request — so nothing is copied out of the record, and a channel the engine
 makes again is picked up without a restart; until the engine has made it, `config` answers `enabled: false` with the
 chatbots' status. That channel is served to signed-in callers only, also where `VaultAI:AllowAnonymous` opens the routes.
-<!-- pinned-by: VaultAIEmbedTests.A_token_is_asked_for_with_the_servers_key_and_only_the_two_fields_it_needs_come_back, VaultAIEmbedEngineChannelTests.An_anonymous_caller_of_a_module_opened_to_anonymous_callers_does_not_get_the_engines_channel -->
+<!-- pinned-by: VaultAIEmbedTests.A_token_is_asked_for_with_the_servers_key_and_only_the_two_fields_it_needs_come_back, VaultAIEmbedEngineChannelTests.An_anonymous_caller_of_a_module_opened_to_anonymous_callers_does_not_get_the_engines_channel, VaultAIEmbedTests.A_host_that_sets_the_address_but_registers_nothing_fails_when_the_routes_are_mapped -->
 
 ```csharp
+builder.Services.AddVaultAIEmbed(builder.Configuration);   // not needed if AddVaultAIReports or AddVaultAIFolderChatbots is added
+// …
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapVaultAIEmbed();   // or app.MapVaultAIEmbed("/my/path")

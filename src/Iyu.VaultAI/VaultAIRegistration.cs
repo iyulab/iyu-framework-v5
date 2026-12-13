@@ -5,7 +5,7 @@ using Microsoft.Extensions.Options;
 namespace Iyu.VaultAI;
 
 /// <summary>
-/// What the report module and the folder chatbot engine share, registered once however many of them a host adds. Binding the
+/// What the report module, the folder chatbot engine and the embedded widget share, registered once however many of them a host adds. Binding the
 /// <c>VaultAI</c> section twice would not be harmless: the configuration binder appends to a list, so every entry of a list in it (the
 /// embed's allow list) would be there twice.
 /// </summary>
@@ -44,6 +44,10 @@ internal static class VaultAIRegistration
             .ConfigurePrimaryHttpMessageHandler(provider =>
                 VaultAIClient.CreateHandler(provider.GetRequiredService<IOptions<VaultAISettings>>().Value));
     }
+
+    /// <summary>Whether a host registered the settings — through any of the module's <c>Add…</c> calls.</summary>
+    public static bool SettingsRegistered(IServiceProvider provider)
+        => provider.GetService<IServiceProviderIsService>()?.IsService(typeof(SettingsBound)) == true;
 
     private static bool Once<TMarker>(IServiceCollection services) where TMarker : class
     {

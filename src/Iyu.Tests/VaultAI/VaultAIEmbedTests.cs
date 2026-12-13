@@ -52,7 +52,7 @@ public sealed class VaultAIEmbedTests : IDisposable
     private static Upstream Issuing(string body = """{"token":"short-lived-token","expiresAt":"2030-01-01T00:00:00Z"}""") =>
         Answering(HttpStatusCode.OK, body);
 
-    private WebApplicationBuilder Builder(Upstream upstream, (string Key, string? Value)[]? vaultAI = null)
+    private WebApplicationBuilder Builder(Upstream upstream, (string Key, string? Value)[]? vaultAI = null, bool withReports = false)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
@@ -70,7 +70,9 @@ public sealed class VaultAIEmbedTests : IDisposable
             .AddScheme<AuthenticationSchemeOptions, HeaderClaimAuthHandler>("Test", null);
         builder.Services.AddAuthorizationBuilder()
             .AddPolicy(Policy, p => p.RequireClaim("perm", Policy));
-        builder.Services.AddVaultAIReports(builder.Configuration);
+        // The widget alone is the host this module is built for; the report module adds the same settings (registered once).
+        builder.Services.AddVaultAIEmbed(builder.Configuration);
+        if (withReports) builder.Services.AddVaultAIReports(builder.Configuration);
         // Registered after the module's own, so this handler is the one the token call ends up using.
         builder.Services.AddHttpClient(VaultAIEmbedExtensions.HttpClientName)
             .ConfigurePrimaryHttpMessageHandler(() => upstream);
@@ -79,7 +81,7 @@ public sealed class VaultAIEmbedTests : IDisposable
 
     private async Task<HttpClient> Host(Upstream upstream, (string Key, string? Value)[]? vaultAI = null, bool withReports = false)
     {
-        var app = Builder(upstream, vaultAI).Build();
+        var app = Builder(upstream, vaultAI, withReports).Build();
         app.UseAuthentication();
         app.UseAuthorization();
         if (withReports) app.UseVaultAIReports();
@@ -232,6 +234,53 @@ public sealed class VaultAIEmbedTests : IDisposable
         Assert.Equal("", (string?)body["origin"]);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, token.StatusCode);
         Assert.Empty(upstream.Calls);
+    }
+
+    [Fact]
+    public void A_host_that_sets_the_address_but_registers_nothing_fails_when_the_routes_are_mapped()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["VaultAI:Url"] = "https://vault.example.test",
+            ["VaultAI:Token"] = ServerKey,
+        });
+        var app = builder.Build();
+        _apps.Add(app);
+
+        var ex = Assert.Throws<InvalidOperationException>(() => app.MapVaultAIEmbed());
+
+        Assert.Contains("AddVaultAIEmbed", ex.Message);
+        Assert.DoesNotContain(ServerKey, ex.Message);
+    }
+
+    [Fact]
+    public async Task A_host_that_registers_nothing_and_sets_no_address_maps_nothing_and_starts()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        var app = builder.Build();
+        app.MapVaultAIEmbed();
+        await app.StartAsync();
+        _apps.Add(app);
+
+        using var resp = await app.GetTestServer().CreateClient().GetAsync(ConfigPath);
+
+        Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_widget_and_the_report_module_together_bind_the_channel_list_once()
+    {
+        var client = await Host(Issuing(), withReports: true,
+            vaultAI: [("EmbedChannels:0:Id", "a"), ("EmbedChannels:0:Label", "A"), ("EmbedChannels:1:Id", "b")]);
+
+        using var resp = await client.SendAsync(Request(HttpMethod.Get, ChannelsPath));
+        var body = await resp.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        Assert.Equal(2, System.Text.Json.JsonDocument.Parse(body).RootElement.GetProperty("channels").GetArrayLength());
     }
 
     [Fact]

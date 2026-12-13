@@ -30,6 +30,10 @@ public static class VaultAIEmbedExtensions
     /// id is <c>404</c> and the chat service is not asked). Held to the module's one authorization rule: <c>VaultAI:AuthorizationPolicy</c> when named, any signed-in user
     /// otherwise, and <c>VaultAI:AllowAnonymous</c> is the only way to open it. Nothing changes for a host that does not
     /// call this. Maps nothing when <c>VaultAI:Url</c> is blank, like the rest of the module.
+    /// <para>
+    /// Needs the module's settings registered — <see cref="AddVaultAIEmbed"/>, or the report module or folder chatbot engine, which
+    /// register them too. A host that sets <c>VaultAI:Url</c> without any of them fails here rather than mapping nothing.
+    /// </para>
     /// </summary>
     /// <param name="endpoints">The route builder (for example the <c>WebApplication</c>).</param>
     /// <param name="pattern">The path to mount under. The default does not fall under the report API's path.</param>
@@ -40,6 +44,16 @@ public static class VaultAIEmbedExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(pattern);
 
         var group = endpoints.MapGroup(pattern);
+        if (!VaultAIRegistration.SettingsRegistered(endpoints.ServiceProvider))
+        {
+            // Unregistered settings read as defaults — a blank address — which used to map nothing in silence even where the host had
+            // set one. Without an address configured there is nothing to say; with one, the registration is what is missing.
+            var configured = endpoints.ServiceProvider.GetService<Microsoft.Extensions.Configuration.IConfiguration>()?["VaultAI:Url"];
+            if (string.IsNullOrWhiteSpace(configured)) return group;
+            throw new InvalidOperationException(
+                "VaultAI:Url is set but the module's settings are not registered, so the widget's routes cannot be mapped. "
+                + "Call services.AddVaultAIEmbed(configuration) (AddVaultAIReports or AddVaultAIFolderChatbots also register them).");
+        }
         var settings = endpoints.ServiceProvider.GetRequiredService<IOptions<VaultAISettings>>().Value;
         if (string.IsNullOrWhiteSpace(settings.Url))
             return group;
@@ -59,6 +73,25 @@ public static class VaultAIEmbedExtensions
         group.MapGet("channels", Channels);
         group.MapPost("channels/{id}/token", IssueChannelToken);
         return group;
+    }
+
+    /// <summary>
+    /// Registers what the widget's routes need — the <c>VaultAI</c> settings and the connection to the chat service — for a host that
+    /// embeds the widget without the report module or the folder chatbot engine (which register the same, so adding them together is
+    /// harmless). Registers no service of its own and starts nothing. With <c>VaultAI:Url</c> blank, only the settings are bound.
+    /// </summary>
+    /// <param name="services">The host's services.</param>
+    /// <param name="configuration">Configuration holding the <c>VaultAI</c> section.</param>
+    public static IServiceCollection AddVaultAIEmbed(this IServiceCollection services, Microsoft.Extensions.Configuration.IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
+
+        var vaultAI = configuration.GetSection("VaultAI");
+        VaultAIRegistration.AddSettings(services, vaultAI);
+        if (string.IsNullOrWhiteSpace(vaultAI[nameof(VaultAISettings.Url)])) return services;
+        VaultAIRegistration.AddConnection(services);
+        return services;
     }
 
     private static bool Connected(VaultAISettings s) => !string.IsNullOrWhiteSpace(s.Url) && !string.IsNullOrWhiteSpace(s.Token);

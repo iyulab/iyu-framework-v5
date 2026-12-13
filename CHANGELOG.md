@@ -31,6 +31,22 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.VaultAI` (`AddVaultAIEmbed`, `MapVaultAIEmbed`).
+
+### Fixed
+
+- **`Iyu.VaultAI`: a host that embeds the chat widget without the report module or the folder chatbot engine got no routes.**
+  `MapVaultAIEmbed` reads the module's settings, which only `AddVaultAIReports` and an enabled `AddVaultAIFolderChatbots`
+  registered; without either it read a blank address and mapped nothing, with no message, even where `VaultAI:Url` was set.
+  `MapVaultAIEmbed` now fails at start-up in that case, naming the call that is missing. A host that sets no address still maps
+  nothing, as before.
+
+### Added
+
+- **`Iyu.VaultAI`: `AddVaultAIEmbed(configuration)`** — registers what the widget's routes need (the `VaultAI` settings and the
+  connection to the chat service) and nothing else: no report scheduler, no folder engine. Adding it beside either of those is
+  harmless — the settings are bound once.
+
 ## [0.59.0] - 2026-12-13
 
 **Packages affected:** `Iyu.Server.OData` (`IfMatchPrecondition`), `Iyu.MainServer` (registers it).
