@@ -12,6 +12,8 @@ move theirs. The other `Iyu.*` packages share one number among themselves (see t
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
 ### Added
 
 - **`Iyu.BulkImport.Excel`** — a new package on this line. `StageExcelAsync` stages one sheet of an `.xlsx` or `.xls` workbook;
