@@ -12,6 +12,8 @@ so one release moves both, and this changelog describes them both.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-13
+
 ### Added
 
 - `Iyu.AI` — `AddIyuAI`: the host's one model connection, an `IChatClient` registered under `IyuAI.ServiceKey` (and as the
