@@ -1,21 +1,20 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Fills the Iyu.UBoard assistant port with IronHive.Agent and IronProw: a board's chat answered by any OpenAI-compatible model service the host names, with the host's own key, model and limits.</Description>
+    <Description>Fills the Iyu.UBoard assistant port with IronHive.Agent over the host's Iyu.AI model connection: a board's chat answered by whichever model the host connected, under the host's own limits.</Description>
     <PackageTags>iyu;board;assistant;ironhive;ironprow</PackageTags>
     <RootNamespace>Iyu.UBoard.IronHive</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- The loop that talks to the model, and the gateway to the model service behind it. Only this adapter carries them: the neutral
-         Iyu.UBoard package depends on no model library, so a host that wants another model library writes another adapter. -->
+    <!-- The loop that talks to the model. The model itself is the host's Iyu.AI connection: this package reaches no model service
+         and names no provider, so a host that connected one for any feature has connected it for the board too. -->
     <PackageReference Include="IronHive.Agent" Version="0.92.0" />
-    <PackageReference Include="IronProw.Core" Version="0.25.0" />
-    <PackageReference Include="IronProw.IronHive" Version="0.25.0" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Iyu.UBoard\Iyu.UBoard.csproj" />
+    <ProjectReference Include="..\Iyu.AI\Iyu.AI.csproj" />
   </ItemGroup>
 
   <ItemGroup>

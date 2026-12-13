@@ -31,7 +31,24 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.UBoard.IronHive` (dependencies only).
+**Packages affected:** `Iyu.UBoard.IronHive` (`AddIyuUBoardIronHive`; `IronHiveAssistantOptions` removed).
+
+### Breaking
+
+- **`Iyu.UBoard.IronHive` answers over the host's `Iyu.AI` model connection instead of a model service of its own.**
+  `AddIyuUBoardIronHive(o => { o.BaseUrl = …; o.ApiKey = …; o.Model = …; o.MaxOutputTokens = …; })` is now
+  `AddIyuUBoardIronHive()`, and the model is connected once for the whole host — every AI feature uses the same address, key,
+  model, limits and guard. `IronHiveAssistantOptions` is gone. Migrate:
+  ```csharp
+  services.AddIyuAI(o => o.MaxOutputTokens = 4096)           // was o.MaxOutputTokens
+      .UseIronHive(m => { m.BaseUrl = …; m.ApiKey = …; m.Model = …; m.UserAgent = …; m.Headers[…] = …; });
+  services.AddIyuUBoardIronHive();
+  ```
+  Reference `Iyu.AI.IronHive` 0.1.0 or later. Two differences: the address must be https, or http on this machine (a key
+  is no longer sent in clear across a network); and the reasoning effort comes from the connection (`None` by default, as
+  before). A host that connected no model does not start, and the message names `AddIyuAI`. An empty answer, one cut off at
+  the limit, a time-out and the connection's guard reach the caller as the kinds `empty`, `contextlimit`, `timeout` and
+  `guard`.
 
 ### Changed
 

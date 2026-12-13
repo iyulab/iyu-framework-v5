@@ -107,7 +107,7 @@ public class ConsumerRegistrationPrecedenceTests
                 .AddIyuUBoard<Iyu.Tests.UBoard.UBoardTestDb, Iyu.Tests.UBoard.UBoardRow, Iyu.Tests.UBoard.UBoardRevisionRow,
                     Iyu.Tests.UBoard.UBoardPublicationRow>(s),
             ["AddIyuUBoardMainServerCatalog"] = s => Iyu.UBoard.MainServer.IyuUBoardMainServerExtensions.AddIyuUBoardMainServerCatalog(s),
-            ["AddIyuUBoardIronHive"] = s => Iyu.UBoard.IronHive.IyuUBoardIronHiveExtensions.AddIyuUBoardIronHive(s, o => o.ApiKey = Key),
+            ["AddIyuUBoardIronHive"] = s => Iyu.UBoard.IronHive.IyuUBoardIronHiveExtensions.AddIyuUBoardIronHive(s),
             ["AddIyuLowline"] = s => Iyu.Lowline.IyuLowlineServiceCollectionExtensions.AddIyuLowline(s, _ => { }),
             ["AddIyuLowline (Entity Framework)"] = s => Iyu.Lowline.EntityFrameworkCore.IyuLowlineEntityFrameworkCoreExtensions
                 .AddIyuLowline<Iyu.Tests.Lowline.LowlineTestDb, Iyu.Tests.Lowline.LowlineTestRecord, Iyu.Tests.Lowline.LowlineTestTuning>(s, _ => { }),

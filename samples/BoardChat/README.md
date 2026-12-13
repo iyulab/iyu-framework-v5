@@ -33,12 +33,12 @@ over.
 
 ## The model
 
-The assistant's model is named in configuration, which `Program.cs` reads and hands to `AddIyuUBoardIronHive` (the library reads none
+The assistant's model is named in configuration, which `Program.cs` reads and hands to the host's model connection (`AddIyuAI(…).UseIronHive(…)`, which the assistant uses; the libraries read none
 itself); without it the host still runs, the screen has no chat, the turn route is not there, and `GET /uboard/access` says
 `assistant: false`:
 
 ```
-Model__BaseUrl=https://your-service.example/v1   # any OpenAI-compatible service
+Model__BaseUrl=https://your-service.example/v1   # any OpenAI-compatible service; https, or http on this machine
 Model__ApiKey=...
 Model__Name=the-model-to-use
 Model__MaxOutputTokens=4096                      # optional: the most a reply may take

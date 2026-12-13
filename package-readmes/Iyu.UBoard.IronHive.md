@@ -1,6 +1,6 @@
 # Iyu.UBoard.IronHive
 
-Fills the Iyu.UBoard assistant port with IronHive.Agent and IronProw: a board's chat answered by any OpenAI-compatible model service the host names, with the host's own key, model and limits.
+Fills the Iyu.UBoard assistant port with IronHive.Agent over the host's Iyu.AI model connection: a board's chat answered by whichever model the host connected, under the host's own limits.
 
 ```
 dotnet add package Iyu.UBoard.IronHive

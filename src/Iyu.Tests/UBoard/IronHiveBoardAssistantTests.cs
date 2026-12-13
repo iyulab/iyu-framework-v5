@@ -4,6 +4,8 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Iyu.AI;
+using Iyu.AI.IronHive;
 using Iyu.UBoard;
 using Iyu.UBoard.EntityFrameworkCore;
 using Iyu.UBoard.IronHive;
@@ -24,8 +26,8 @@ using static Iyu.Tests.UBoard.ScriptedModelService;
 namespace Iyu.Tests.UBoard;
 
 /// <summary>
-/// The IronHive adapter fills the assistant port with IronHive.Agent over a model service the host names. The model service here is a
-/// scripted stand-in on loopback: no key and no network, and every request the assistant sends it is kept to be read.
+/// The IronHive adapter fills the assistant port with IronHive.Agent over the host's Iyu.AI connection. The model service behind the
+/// connection here is a scripted stand-in on loopback: no key and no network, and every request the assistant sends it is kept to be read.
 /// </summary>
 public sealed class IronHiveBoardAssistantTests
 {
@@ -40,17 +42,19 @@ public sealed class IronHiveBoardAssistantTests
 
     private static ClaimsPrincipal Person(string name) => new(new ClaimsIdentity([new Claim(ClaimTypes.Name, name)], "Test"));
 
-    private static ServiceProvider Assistant(ScriptedModelService model, Action<IronHiveAssistantOptions>? adjust = null)
-    {
-        var services = new ServiceCollection();
-        services.AddIyuUBoardIronHive(o =>
+    private static void Connect(IServiceCollection services, ScriptedModelService model) =>
+        services.AddIyuAI(o => o.MaxOutputTokens = 777).UseIronHive(o =>
         {
             o.BaseUrl = model.BaseUrl;
             o.ApiKey = HostKey;
             o.Model = ModelName;
-            o.MaxOutputTokens = 777;
-            adjust?.Invoke(o);
         });
+
+    private static ServiceProvider Assistant(ScriptedModelService model)
+    {
+        var services = new ServiceCollection();
+        Connect(services, model);
+        services.AddIyuUBoardIronHive();
         return services.BuildServiceProvider();
     }
 
@@ -61,7 +65,7 @@ public sealed class IronHiveBoardAssistantTests
         new(Person("ann"), "plan", null, true, "Rules of the board language.", history, null, results, final, tools);
 
     [Fact]
-    public async Task A_message_is_answered_with_the_tools_the_model_asked_for_and_the_host_named_the_model_and_held_the_key_and_the_limits()
+    public async Task A_message_is_answered_with_the_tools_the_model_asked_for_over_the_host_connection_with_its_model_key_and_limits()
     {
         await using var model = await StartAsync();
         model.Script(Reply.Ask(("c1", "read_catalog", """{"entity":"Orders"}""")));
@@ -79,7 +83,7 @@ public sealed class IronHiveBoardAssistantTests
         var asked = Assert.Single(model.Requests);
         Assert.Equal(ModelName, (string?)asked.Body!["model"]);
         Assert.Equal($"Bearer {HostKey}", asked.Headers["authorization"]);
-        Assert.Equal("Iyu.UBoard.IronHive", asked.Headers["user-agent"]);
+        Assert.Equal("Iyu.AI.IronHive", asked.Headers["user-agent"]);
         Assert.Equal("none", (string?)asked.Body["reasoning_effort"]);
         Assert.Equal(false, (bool?)asked.Body["chat_template_kwargs"]!["enable_thinking"]);
         Assert.Equal(777, (int?)(asked.Body["max_completion_tokens"] ?? asked.Body["max_tokens"]));
@@ -182,46 +186,41 @@ public sealed class IronHiveBoardAssistantTests
     }
 
     [Fact]
-    public async Task The_model_service_is_the_adapters_own_and_does_not_become_the_hosts_chat_client()
+    public async Task Every_call_of_the_assistant_carries_its_purpose_so_a_scripted_model_can_answer_it()
     {
-        await using var model = await StartAsync();
-        using var provider = Assistant(model);
+        var services = new ServiceCollection();
+        services.AddIyuAI().UseScripted(t => t.Purpose == "board-assistant" ? "Board answer." : null);
+        services.AddIyuUBoardIronHive();
+        using var provider = services.BuildServiceProvider();
 
-        _ = provider.GetRequiredService<IBoardAssistant>();
+        var answer = await provider.GetRequiredService<IBoardAssistant>().TakeTurnAsync(Message("hi", Read));
 
-        Assert.Null(provider.GetService<IChatClient>());
+        Assert.Equal("Board answer.", answer.Text);
     }
 
     [Fact]
-    public async Task A_host_that_names_no_address_or_model_does_not_start_and_the_message_names_what_is_missing_and_never_a_value()
+    public async Task An_empty_answer_from_the_connection_is_a_failure_of_its_kind()
+    {
+        var services = new ServiceCollection();
+        services.AddIyuAI().UseScripted(_ => null);
+        services.AddIyuUBoardIronHive();
+        using var provider = services.BuildServiceProvider();
+
+        var failure = await Assert.ThrowsAsync<BoardAssistantException>(() => provider.GetRequiredService<IBoardAssistant>().TakeTurnAsync(Message("hi", Read)));
+
+        Assert.Equal(AIAnswerException.Empty, failure.Kind);
+    }
+
+    [Fact]
+    public async Task A_host_that_connected_no_model_does_not_start_and_is_told_which_call_is_missing()
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = "Production" });
-        builder.Services.AddIyuUBoardIronHive(o => o.ApiKey = HostKey);
+        builder.Services.AddIyuUBoardIronHive();
         using var app = builder.Build();
 
         var failure = await Assert.ThrowsAsync<OptionsValidationException>(() => app.StartAsync());
 
-        Assert.Contains("BaseUrl", failure.Message);
-        Assert.Contains("Model", failure.Message);
-        Assert.DoesNotContain(HostKey, failure.Message);
-    }
-
-    [Fact]
-    public async Task A_host_that_names_a_value_that_is_not_an_address_does_not_start_and_the_value_is_not_in_the_message()
-    {
-        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = "Production" });
-        builder.Services.AddIyuUBoardIronHive(o =>
-        {
-            o.BaseUrl = "ftp://user:hunter2@models.internal.example";
-            o.Model = ModelName;
-        });
-        using var app = builder.Build();
-
-        var failure = await Assert.ThrowsAsync<OptionsValidationException>(() => app.StartAsync());
-
-        Assert.Contains("BaseUrl", failure.Message);
-        Assert.DoesNotContain("hunter2", failure.Message);
-        Assert.DoesNotContain("models.internal.example", failure.Message);
+        Assert.Contains("AddIyuAI", failure.Message);
     }
 
     [Fact]
@@ -273,12 +272,8 @@ public sealed class IronHiveBoardAssistantTests
         builder.Services.AddDbContext<UBoardTestDb>(o => o.UseSqlite(connection));
         builder.Services.AddSingleton<IBoardAccess>(new Rules());
         builder.Services.AddIyuUBoard<UBoardTestDb, UBoardRow, UBoardRevisionRow, UBoardPublicationRow>();
-        builder.Services.AddIyuUBoardIronHive(o =>
-        {
-            o.BaseUrl = model.BaseUrl;
-            o.ApiKey = HostKey;
-            o.Model = ModelName;
-        });
+        Connect(builder.Services, model);
+        builder.Services.AddIyuUBoardIronHive();
         var app = builder.Build();
         using (var scope = app.Services.CreateScope())
             scope.ServiceProvider.GetRequiredService<UBoardTestDb>().Database.EnsureCreated();

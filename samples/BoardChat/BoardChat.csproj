@@ -17,6 +17,7 @@
     <ProjectReference Include="..\..\src\Iyu.UBoard.EntityFrameworkCore\Iyu.UBoard.EntityFrameworkCore.csproj" />
     <!-- The assistant: IronHive.Agent over a model service, behind the library's own turn route. -->
     <ProjectReference Include="..\..\src\Iyu.UBoard.IronHive\Iyu.UBoard.IronHive.csproj" />
+    <ProjectReference Include="..\..\src\Iyu.AI.IronHive\Iyu.AI.IronHive.csproj" />
     <ProjectReference Include="..\..\src\Iyu.UBoard.MainServer\Iyu.UBoard.MainServer.csproj" />
   </ItemGroup>
 

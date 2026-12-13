@@ -1,6 +1,8 @@
 using BoardChat;
 using BoardChat.Entities;
 using BoardChat.Server;
+using Iyu.AI;
+using Iyu.AI.IronHive;
 using Iyu.UBoard;
 using Iyu.UBoard.EntityFrameworkCore;
 using Iyu.UBoard.IronHive;
@@ -29,14 +31,17 @@ builder.Services.AddIyuUBoard<SalesDb>(boards => boards.Catalog(showUnreadable: 
 // Model__MaxOutputTokens for the reply limit); without a BaseUrl the page opens and the assistant is off.
 var model = builder.Configuration.GetSection("Model");
 if (model["BaseUrl"] is { Length: > 0 })
-    builder.Services.AddIyuUBoardIronHive(o =>
+{
+    // The host's one model connection (Iyu.AI); the board assistant, like any other AI feature, uses it.
+    builder.Services.AddIyuAI(o => o.MaxOutputTokens = model.GetValue("MaxOutputTokens", 4096)).UseIronHive(o =>
     {
-        o.BaseUrl = model["BaseUrl"];
+        o.BaseUrl = model["BaseUrl"];   // https, or http on this machine
         o.ApiKey = model["ApiKey"];
         o.Model = model["Name"] ?? "model";
-        o.MaxOutputTokens = model.GetValue("MaxOutputTokens", 4096);
         o.UserAgent = "iyu-boardchat-sample/0.1";
     });
+    builder.Services.AddIyuUBoardIronHive();
+}
 builder.Services.AddIyuUBoardMainServerCatalog();
 
 var app = builder.Build();

@@ -1,47 +1,28 @@
 using System.Text.Json;
 using IronHive.Agent.ErrorRecovery;
 using IronHive.Agent.Loop;
-using IronProw.Core;
-using IronProw.IronHive;
+using Iyu.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 
 namespace Iyu.UBoard.IronHive;
 
 /// <summary>
-/// <see cref="IBoardAssistant"/> over <c>IronHive.Agent</c>: the loop runs here, the model service is reached through IronProw, and the
-/// tools the caller declared are offered to the model as tools only the caller can run — so an answer is either the model's words or the
-/// tool calls the screen now has to make.
+/// <see cref="IBoardAssistant"/> over <c>IronHive.Agent</c>: the loop runs here, the model is the host's <c>Iyu.AI</c> connection, and
+/// the tools the caller declared are offered to the model as tools only the caller can run — so an answer is either the model's words
+/// or the tool calls the screen now has to make.
 /// </summary>
 /// <remarks>
-/// The model service is kept to this adapter: it is built on a service provider of its own, so it does not become the host's
-/// <c>IChatClient</c> or compete with one the host registers for something else.
+/// The output limit, reasoning effort and time limit are the connection's policy, the same for every feature of the host. Each call is
+/// marked with the purpose <c>"board-assistant"</c>.
 /// </remarks>
-internal sealed class IronHiveBoardAssistant : IBoardAssistant, IDisposable
+internal sealed class IronHiveBoardAssistant([FromKeyedServices(IyuAI.ServiceKey)] IChatClient chat) : IBoardAssistant
 {
+    /// <summary>The purpose every call of the board assistant carries.</summary>
+    internal const string Purpose = "board-assistant";
+
     // The conversation travels as the messages of Microsoft.Extensions.AI in the wire shape that library gives them.
     private static readonly JsonSerializerOptions Wire = AIJsonUtilities.DefaultOptions;
-
-    private readonly ServiceProvider _models;
-    private readonly IChatClient _chat;
-    private readonly int _maxOutputTokens;
-
-    public IronHiveBoardAssistant(IOptions<IronHiveAssistantOptions> options)
-    {
-        var settings = options.Value;
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddIronProw().AddIronHiveOpenAICompatible("model", 10, settings.Model!, config =>
-        {
-            config.BaseUrl = settings.BaseUrl;
-            config.ApiKey = settings.ApiKey;
-            config.Headers = new Dictionary<string, string>(settings.Headers) { ["User-Agent"] = settings.UserAgent };
-        });
-        _models = services.BuildServiceProvider();
-        _chat = _models.GetRequiredService<IChatClient>();
-        _maxOutputTokens = settings.MaxOutputTokens;
-    }
 
     public async Task<BoardAssistantAnswer> TakeTurnAsync(BoardAssistantTurn turn, CancellationToken cancellationToken = default)
     {
@@ -49,11 +30,8 @@ internal sealed class IronHiveBoardAssistant : IBoardAssistant, IDisposable
         {
             SystemPrompt = turn.System ?? "",
             Tools = [.. turn.Tools.Select(t => AIFunctionFactory.CreateDeclaration(t.Name, t.Description, t.Schema))],
-            // A model that thinks first spends the reply's tokens on it, and a long think can pass the time a gateway will wait.
-            Reasoning = new ReasoningOptions { Effort = ReasoningEffort.None },
-            MaxTokens = _maxOutputTokens,
         };
-        var loop = new AgentLoop(_chat.AsBuilder().UseFunctionInvocation().Build(), agent);
+        var loop = new AgentLoop(new Purposed(chat).AsBuilder().UseFunctionInvocation().Build(), agent);
 
         List<ChatMessage> history;
         try
@@ -89,15 +67,41 @@ internal sealed class IronHiveBoardAssistant : IBoardAssistant, IDisposable
                 Conversation(loop),
                 record?.Usage is { } usage ? JsonSerializer.SerializeToElement(usage, Wire) : null);
         }
+        catch (AIAnswerException ex)
+        {
+            // The connection's own reading: blocked by its guard, empty, cut off at the limit, or past the time limit.
+            throw new BoardAssistantException(ex.Code switch
+            {
+                AIAnswerException.Blocked => "guard",
+                AIAnswerException.TimedOut => "timeout",
+                AIAnswerException.Truncated => "contextlimit",
+                _ => ex.Code,
+            }, "the model could not answer a turn", ex);
+        }
         catch (Exception ex) when (ex is not (OperationCanceledException or BoardAssistantException))
         {
             // The kind the agent's own classifier found; what the service said (it may name the service) stays with the host.
-            var kind = ex is GuardException ? "guard" : new ErrorRecoveryService(new ErrorRecoveryConfig(), []).AnalyzeException(ex, "turn").Error.Category.ToString().ToLowerInvariant();
+            var kind = new ErrorRecoveryService(new ErrorRecoveryConfig(), []).AnalyzeException(ex, "turn").Error.Category.ToString().ToLowerInvariant();
             throw new BoardAssistantException(kind, "the model could not answer a turn", ex);
         }
     }
 
-    public void Dispose() => _models.Dispose();
+    // Marks every call the loop makes with the board assistant's purpose, for the connection's refusals and a scripted model.
+    private sealed class Purposed(IChatClient inner) : DelegatingChatClient(inner)
+    {
+        public override Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            base.GetResponseAsync(messages, Mark(options), cancellationToken);
+
+        public override IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            base.GetStreamingResponseAsync(messages, Mark(options), cancellationToken);
+
+        private static ChatOptions Mark(ChatOptions? options) => (options?.Clone() ?? new ChatOptions()).WithPurpose(Purpose);
+
+        // The connection is the host's; the assistant does not dispose it.
+        protected override void Dispose(bool disposing)
+        {
+        }
+    }
 
     private static List<JsonElement> Conversation(IAgentLoop loop) =>
         [.. loop.History.Where(m => m.Role != ChatRole.System).Select(m => JsonSerializer.SerializeToElement(m, Wire))];

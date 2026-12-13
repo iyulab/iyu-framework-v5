@@ -245,7 +245,7 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.Notifications.EntityFrameworkCore` | `AddIyuNotifications<TContext, TInbox, TUnreached, TTarget>` — the inbox, the unreached record and the administrators' target table over the application's own Entity Framework tables (and, with a fifth type, their per-event switches). Reference it only if they live in your `DbContext` |
 | `Iyu.UBoard` | `AddIyuUBoard(o => o.Boards().Screen())` — host-neutral board storage and the screen that manages boards: boards as opaque JSON documents, an append-only revision history, saves that name the revision they worked from, a publication pointer with a history to fall back through, access rules the application owns, a port for an assistant's chat, and a list-and-editor screen the package carries; assumes no storage technology (see «Keeping boards and their history») |
 | `Iyu.UBoard.EntityFrameworkCore` | `AddIyuUBoard<TContext, TBoard, TRevision, TPublication>` — the boards, their revisions and their publication history over the application's own `DbContext` tables |
-| `Iyu.UBoard.IronHive` | `AddIyuUBoardIronHive` — fills the board assistant's port with `IronHive.Agent` and IronProw: a board's chat answered by any OpenAI-compatible model service the host names |
+| `Iyu.UBoard.IronHive` | `AddIyuUBoardIronHive` — fills the board assistant's port with `IronHive.Agent` over the host's `Iyu.AI` model connection |
 | `Iyu.UBoard.MainServer` | `AddIyuUBoardMainServerCatalog` — what a board can be built from is the host's OData model, listed as the caller's read policies allow |
 | `Iyu.DocConvert` | `AddIyuDocConvert` — `IDocumentConverter.ConvertToPdfAsync`, backed by a self-hosted [Gotenberg](https://gotenberg.dev) instance |
 
@@ -3064,8 +3064,9 @@ history an answer returned with the next request, either `message` or the `resul
 as the person. Each turn is asked of `IBoardAccess` first: a board the caller may not view is 404, and a caller who may view but not edit gets an
 answer-only turn — the assistant is offered only the tools declared `"edits": false`, and the answer carries `"answerOnly": true`. That is
 the screen's own declaration, so it keeps an edit from being offered rather than preventing one; the save is what is refused (403).
-`Iyu.UBoard.IronHive` is an implementation over `IronHive.Agent` and IronProw: `services.AddIyuUBoardIronHive(o => { o.BaseUrl = …; o.ApiKey = …; o.Model = …; })`
-for any OpenAI-compatible model service — the address, key, model and reply limit are set there and nowhere else, and the host does not start without an address and a model.
+`Iyu.UBoard.IronHive` is an implementation over `IronHive.Agent` and the host's model connection: `services.AddIyuUBoardIronHive()` beside
+`services.AddIyuAI(…).UseIronHive(…)` (see «Connecting a model») — the address, key, model, reply limit and guard are the connection's, the same for
+every AI feature of the host, and the host does not start without one. Each call is marked with the purpose `board-assistant`.
 <!-- pinned-by: BoardAssistantTurnTests.A_caller_who_may_not_view_the_board_is_told_it_is_not_there_and_the_assistant_never_hears_of_it, BoardAssistantTurnTests.A_caller_who_may_view_but_not_edit_gets_an_answer_only_turn_and_the_assistant_is_offered_no_tool_that_edits, BoardAssistantTurnTests.A_caller_who_may_not_edit_still_cannot_change_the_board_by_running_an_edit_themselves -->
 
 **The screen.** `AddIyuUBoard(o => o.Boards().Screen())` makes `MapIyuUBoard` also serve a screen that manages boards, so the application writes no page:
