@@ -92,6 +92,18 @@ public static class MainServerExtensions
         // constructor injection — adding a constructor parameter would break every
         // generated controller subclass, which calls only `base(context)`.
         services.AddSingleton(options.ODataModel.Registry);
+        // The If-Match check for writes outside OData — the same model, ETag handler and time zone the OData
+        // route writes @odata.etag with, so a version read through OData is the one a dedicated endpoint checks.
+        services.TryAddSingleton(sp =>
+        {
+            var odata = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ODataOptions>>().Value;
+            var route = odata.RouteComponents[options.ODataRoutePrefix];
+            return new Iyu.Server.OData.IfMatchPrecondition(
+                route.EdmModel,
+                route.ServiceProvider.GetRequiredService<Microsoft.AspNetCore.OData.Abstracts.IETagHandler>(),
+                options.ODataModel.Registry,
+                odata.TimeZone);
+        });
         // The $search rule for endpoints outside OData (and the reference allowance the OData binder reads).
         services.TryAddTransient(sp => new Iyu.Server.OData.IyuSearch(
             options.ODataModel.Registry, sp.GetService<Microsoft.AspNetCore.Authorization.IAuthorizationService>()));

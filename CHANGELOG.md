@@ -31,6 +31,19 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.Server.OData` (`IfMatchPrecondition`), `Iyu.MainServer` (registers it).
+
+### Added
+
+- **`Iyu.Server.OData`: `IfMatchPrecondition`** — the `If-Match` check the OData write endpoints run, for writes that do
+  not go through them: a dedicated endpoint (`EvaluateAsync<TRead, TWrite>(request, db, write)`) or a worker handed the
+  version it acts on (`EvaluateAsync<TRead, TWrite>(db, write, etag)`). The version is the row's `@odata.etag`, so a
+  client reads through OData and writes elsewhere with the same string. `SaveAsync` replaces `SaveChangesAsync` so a
+  change landing between the check and the save loses too; `PreconditionFailed()` is the `412` as a problem details
+  body with `code` `PreconditionFailed`, the code the OData endpoints use; `ETagOf(row)` gives the version to return
+  after a write. `AddIyuMainServer` registers it from the OData route's model and ETag handler. The OData endpoints
+  now run the same implementation (no change in what they answer).
+
 ## [0.58.0] - 2026-12-12
 
 **Packages affected:** `Iyu.Data` (`DateTimeOffset` on PostgreSQL · `SqlStateReader`), `Iyu.MainServer` (registers it ·

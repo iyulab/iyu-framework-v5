@@ -1645,6 +1645,39 @@ is refused with `412` `PreconditionFailed` and nothing is written — read the r
 - **OData only.** The GraphQL endpoint carries no ETag — it emits reads only (see below), so writes, and
   with them `If-Match`, go through the OData set.
 
+#### Outside OData: `IfMatchPrecondition`
+
+A dedicated endpoint or a background worker that changes a served set's rows gets the same check — the same
+version string, the same `412` — from `IfMatchPrecondition`, which `AddIyuMainServer` registers:
+
+```csharp
+app.MapPost("/orders/{id:guid}/close", async (Guid id, HttpRequest request, AppDbContext db,
+    IfMatchPrecondition ifMatch, CancellationToken ct) =>
+{
+    var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == id, ct);
+    if (order is null) return Results.NotFound();
+
+    var precondition = await ifMatch.EvaluateAsync<OrderExt, Order>(request, db, order, ct); // before changing it
+    if (precondition.Failed) return IfMatchPrecondition.PreconditionFailed();
+
+    order.Closed = true;
+    if (!await IfMatchPrecondition.SaveAsync(db, precondition, ct)) return IfMatchPrecondition.PreconditionFailed();
+    return Results.NoContent();
+});
+```
+
+- **The type arguments are the pair** — the read type whose `@odata.etag` the client holds, and the write type
+  being changed. The read type must be a served set's.
+- **`SaveAsync`, not `SaveChangesAsync`.** The check sets the version the save compares against to the one the
+  client named, so a change landing between the check and the save makes `SaveAsync` return `false` — the same
+  `412`. Without a header the write is unconditional and a lost race stays `409 ConcurrencyConflict`.
+- **`PreconditionFailed()` is a problem details body with `code` `PreconditionFailed`** — the code the OData
+  endpoints answer with, written the way this server's other errors outside OData are.
+- **A worker passes the version it was handed:** `EvaluateAsync<OrderExt, Order>(db, order, etag)`. Text that is
+  not an entity tag, or a value no version can have, fails like a stale one.
+- **`ETagOf(row)`** gives a read row's version as OData would — to return in an `ETag` header after a write, so the
+  client need not read the row again.
+
 ### The namespace the model is published under
 
 `$metadata`, each payload's `@odata.type` and any type-cast segment name types under one EDM
