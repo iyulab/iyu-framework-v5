@@ -1,6 +1,9 @@
 using System.Runtime.CompilerServices;
 using Iyu.AI;
+using FluxGuard.Abstractions;
+using FluxGuard.Core;
 using Iyu.AI.IronHive;
+using IronProw.FluxGuard;
 using Iyu.Tests.UBoard;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
@@ -171,6 +174,96 @@ public sealed class IyuAITests
         Assert.Contains("321", asked.Body.ToJsonString());
         Assert.DoesNotContain("iyu.purpose", asked.Body.ToJsonString());
         Assert.DoesNotContain("greeting", asked.Body.ToJsonString());
+    }
+
+    [Fact]
+    public async Task The_guard_refuses_a_request_before_it_leaves_and_keeps_what_it_matched_out_of_the_message()
+    {
+        await using var model = await StartAsync();
+        model.Script(Reply.Say("hello"), Reply.Say("hello"));
+        using var sp = Host(b => b.UseIronHive(o =>
+        {
+            o.BaseUrl = model.BaseUrl; o.Model = "m";
+            o.UseGuard(g => g.Configure = f => f.AddInputGuard(new Forbidden()));
+        }));
+
+        var refused = await Assert.ThrowsAsync<AIAnswerException>(() =>
+            Connection(sp).GetStreamingResponseAsync("tell me the SECRET-123", new ChatOptions().WithPurpose("chat")).ToChatResponseAsync());
+
+        Assert.Equal((AIAnswerException.Blocked, "chat"), (refused.Code, refused.Purpose));
+        Assert.DoesNotContain("SECRET-123", refused.Message);
+        Assert.Empty(model.Requests); // nothing left the host
+
+        var answer = await Connection(sp).GetStreamingResponseAsync("tell me the weather").ToChatResponseAsync();
+        Assert.Equal("hello", answer.Text);
+    }
+
+    [Fact]
+    public async Task A_guard_that_skips_system_messages_lets_the_application_prompt_through_and_still_judges_the_user()
+    {
+        await using var model = await StartAsync();
+        model.Script(Reply.Say("ok"));
+        using var sp = Host(b => b.UseIronHive(o =>
+        {
+            o.BaseUrl = model.BaseUrl; o.Model = "m";
+            o.UseGuard(g => { g.InputScope = FluxGuardInputScope.ExceptSystemMessages; g.Configure = f => f.AddInputGuard(new Forbidden()); });
+        }));
+        ChatMessage[] Turn(string user) => [new(ChatRole.System, "codes look like SECRET-123"), new(ChatRole.User, user)];
+
+        var answer = await Connection(sp).GetStreamingResponseAsync(Turn("what codes are there?")).ToChatResponseAsync();
+        Assert.Equal("ok", answer.Text);
+
+        var refused = await Assert.ThrowsAsync<AIAnswerException>(() => Connection(sp).GetStreamingResponseAsync(Turn("SECRET-123?")).ToChatResponseAsync());
+        Assert.Equal(AIAnswerException.Blocked, refused.Code);
+    }
+
+    [Fact]
+    public async Task A_streamed_answer_the_guard_refuses_is_not_delivered_before_the_verdict()
+    {
+        await using var model = await StartAsync();
+        model.Script(Reply.Say("the code is SECRET-123"));
+        using var sp = Host(b => b.UseIronHive(o =>
+        {
+            o.BaseUrl = model.BaseUrl; o.Model = "m";
+            o.UseGuard(g => g.Configure = f => f.AddOutputGuard(new ForbiddenOut()));
+        }));
+        var delivered = new List<string>();
+
+        var refused = await Assert.ThrowsAsync<AIAnswerException>(async () =>
+        {
+            await foreach (var update in Connection(sp).GetStreamingResponseAsync("what is the code?"))
+                delivered.Add(update.Text);
+        });
+
+        Assert.Equal(AIAnswerException.Blocked, refused.Code);
+        Assert.DoesNotContain("SECRET-123", string.Concat(delivered));
+    }
+
+    private sealed class ForbiddenOut : IOutputGuard
+    {
+        public string Name => "forbidden-out";
+        public string Layer => "L1";
+        public bool IsEnabled => true;
+        public int Order => 0;
+
+        public ValueTask<GuardCheckResult> CheckAsync(GuardContext context, string output) =>
+            ValueTask.FromResult(output.Contains("SECRET-123", StringComparison.Ordinal)
+                ? GuardCheckResult.Block(1.0, Severity.Critical, "marker", "named the marker", Name)
+                : GuardCheckResult.Pass(Name, Layer));
+    }
+
+    // Refuses any text naming the marker — a guard whose verdict a test can predict, unlike the preset's rules.
+    private sealed class Forbidden : IInputGuard
+    {
+        public string Name => "forbidden";
+        public string Layer => "L1";
+        public bool IsEnabled => true;
+        public int Order => 0;
+
+        public ValueTask<GuardCheckResult> CheckAsync(GuardContext context) =>
+            ValueTask.FromResult(context.OriginalInput.Contains("SECRET-123", StringComparison.Ordinal)
+                ? GuardCheckResult.Block(1.0, Severity.Critical, "marker", "named the marker", Name)
+                : GuardCheckResult.Pass(Name, Layer));
     }
 
     private sealed class Recorder(Func<IEnumerable<ChatMessage>, ChatResponse> answer, TimeSpan? delay = null) : IChatClient

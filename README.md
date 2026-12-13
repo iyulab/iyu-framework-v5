@@ -240,7 +240,7 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.BulkImport.Excel` | `StageExcelAsync` — one sheet of an `.xlsx` or `.xls` workbook into the staged table, typed cells turned into the text the template converts, bounded by the same limits (including what an `.xlsx` unpacks to) |
 | `Iyu.BulkImport.EntityFrameworkCore` | `AddIyuBulkImport<TContext>` — jobs, staged rows and the record of what a commit changed in tables the library ships (`ApplyIyuBulkImportTables`, or `UseIyuBulkImportTables` for a generated context), and commit and revert through the application's own `DbContext` in one transaction. Reference it only if the import lives in your `DbContext` |
 | `Iyu.AI` | `AddIyuAI` — the host's one model connection, which its AI features share: an `IChatClient` registered once under a key, every call run under the host's output limit, reasoning effort and time limit, and an empty or cut-off answer turned into an `AIAnswerException` naming the call's purpose; a scripted model for tests. Depends only on the `Microsoft.Extensions.AI` abstractions (see «Connecting a model») |
-| `Iyu.AI.IronHive` | `UseIronHive` — the model provider for `Iyu.AI` over IronProw and IronHive: any OpenAI-compatible service the host names, with its own address, key and model |
+| `Iyu.AI.IronHive` | `UseIronHive` — the model provider for `Iyu.AI` over IronProw and IronHive: any OpenAI-compatible service the host names, with its own address, key and model, and FluxGuard on requests and answers when the host turns it on |
 | `Iyu.Notifications` | `AddIyuNotifications` — host-neutral notification routing: events declared in code, recipients resolved from users and roles (and from kinds the application resolves itself), an inbox with read and handled state, and a record of events nobody could be reached for; assumes no storage technology (see «Telling people what happened») |
 | `Iyu.Notifications.EntityFrameworkCore` | `AddIyuNotifications<TContext, TInbox, TUnreached, TTarget>` — the inbox, the unreached record and the administrators' target table over the application's own Entity Framework tables (and, with a fifth type, their per-event switches). Reference it only if they live in your `DbContext` |
 | `Iyu.UBoard` | `AddIyuUBoard(o => o.Boards().Screen())` — host-neutral board storage and the screen that manages boards: boards as opaque JSON documents, an append-only revision history, saves that name the revision they worked from, a publication pointer with a history to fall back through, access rules the application owns, a port for an assistant's chat, and a list-and-editor screen the package carries; assumes no storage technology (see «Keeping boards and their history») |
@@ -2902,7 +2902,7 @@ var answer = await chat.GetResponseAsync(messages, new ChatOptions().WithPurpose
   (default two minutes, a streamed answer included). A call that sets its own output limit or reasoning keeps it.
 - **An answer nobody can use is an exception, read the same way everywhere.** No text and no tool call is `AIAnswerException`
   `empty`; an answer that stopped at the output limit is `truncated`; past the time limit is `timed_out` (the caller cancelling
-  stays an `OperationCanceledException`). A streamed answer is delivered as it comes and refused when it ends. The exception
+  stays an `OperationCanceledException`). A streamed answer is delivered as it comes and refused when it ends. A provider's guard refusing the call is `blocked`. The exception
   carries the purpose the call was marked with (`WithPurpose`) and the finish reason, never the address or the conversation.
   The purpose mark is taken off before the call reaches the model service.
 - **The connection is keyed.** It is registered under `IyuAI.ServiceKey`, which is what features resolve, and as the unkeyed
@@ -2913,6 +2913,13 @@ var answer = await chat.GetResponseAsync(messages, new ChatOptions().WithPurpose
 - **Tests and local runs need no model service.** `UseScripted(turn => …)` answers by script, the same turn always the same way;
   `turn.Purpose` says which call it is, and answering `null` exercises the empty-answer path. Another provider is
   `UseClient(name, sp => yourChatClient)`.
+- **A guard, when the host turns it on.** `m.UseGuard(g => …)` runs FluxGuard on every request before it leaves and every
+  answer before it returns — the Standard preset (in-process rules, no network), with `g.InputScope`
+  (`ExceptSystemMessages` when the application alone writes its system prompt — then text from outside must never go there),
+  `g.FailMode`, `g.FlaggedAction` and `g.Configure` for thresholds or guards of your own. A streamed answer is held until the
+  whole of it has been judged (`g.StreamingOutput = AfterDelivery` streams as it arrives — then a refusal follows the text it
+  refused, and the caller must take back what it showed). A refusal is `AIAnswerException`
+  `blocked`; what the guard matched stays on the inner exception for your log, never in the message.
 - `Iyu.AI.IronHive` keeps IronProw on a container of its own, so its registrations do not land in the host's.
 
 ## Importing tables people fill in (`Iyu.BulkImport`)

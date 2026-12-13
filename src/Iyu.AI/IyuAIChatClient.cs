@@ -25,6 +25,10 @@ internal sealed class IyuAIChatClient(IChatClient provider, IyuAIOptions options
         {
             throw TimedOut(purpose, ex);
         }
+        catch (AIAnswerException ex) when (ex.Purpose is null && purpose is not null)
+        {
+            throw WithPurpose(ex, purpose);
+        }
 
         Check(purpose, response.FinishReason, Said(response.Messages.SelectMany(m => m.Contents)));
         return response;
@@ -50,6 +54,10 @@ internal sealed class IyuAIChatClient(IChatClient provider, IyuAIOptions options
             catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
             {
                 throw TimedOut(purpose, ex);
+            }
+            catch (AIAnswerException ex) when (ex.Purpose is null && purpose is not null)
+            {
+                throw WithPurpose(ex, purpose);
             }
 
             var update = updates.Current;
@@ -87,6 +95,10 @@ internal sealed class IyuAIChatClient(IChatClient provider, IyuAIOptions options
 
     private AIAnswerException TimedOut(string? purpose, Exception inner) =>
         new(AIAnswerException.TimedOut, purpose, null, $"The answer{For(purpose)} took longer than {options.Timeout}.", inner);
+
+    // A provider raises its refusal without the purpose, which is taken off before the call reaches it; it is put back here.
+    private static AIAnswerException WithPurpose(AIAnswerException ex, string purpose) =>
+        new(ex.Code, purpose, ex.FinishReason, $"{ex.Message.TrimEnd('.')} (for '{purpose}').", ex.InnerException ?? ex);
 
     private static string For(string? purpose) => purpose is null ? "" : $" for '{purpose}'";
 }

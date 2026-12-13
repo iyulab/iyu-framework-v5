@@ -18,6 +18,12 @@ public sealed class AIAnswerException : Exception
     /// <summary>The call took longer than <see cref="IyuAIOptions.Timeout"/>.</summary>
     public const string TimedOut = "timed_out";
 
+    /// <summary>
+    /// The provider's guard refused the request or the answer. What it matched stays on the inner exception, for the host's log: it
+    /// may be the very text the guard exists to keep out.
+    /// </summary>
+    public const string Blocked = "blocked";
+
     /// <summary>Creates the exception.</summary>
     public AIAnswerException(string code, string? purpose, ChatFinishReason? finishReason, string message, Exception? inner = null)
         : base(message, inner)
@@ -27,7 +33,7 @@ public sealed class AIAnswerException : Exception
         FinishReason = finishReason;
     }
 
-    /// <summary><see cref="Empty"/>, <see cref="Truncated"/> or <see cref="TimedOut"/>.</summary>
+    /// <summary><see cref="Empty"/>, <see cref="Truncated"/>, <see cref="TimedOut"/> or <see cref="Blocked"/>.</summary>
     public string Code { get; }
 
     /// <summary>What the call was for, as the caller marked it with <see cref="IyuAI.WithPurpose"/>; <see langword="null"/> when unmarked.</summary>

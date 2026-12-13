@@ -12,6 +12,18 @@ so one release moves both, and this changelog describes them both.
 
 ## [Unreleased]
 
+### Added
+
+- `IronHiveModelOptions.UseGuard` — FluxGuard on every request before it leaves and every answer before it returns (the
+  Standard preset, in-process rules), with its input scope (`ExceptSystemMessages` for an application that writes its system
+  prompt alone), fail mode, flagged action and further settings. A streamed answer is held until the whole of it has been
+  judged unless the host chooses `StreamingOutput = AfterDelivery`. A refusal is `AIAnswerException` `blocked`, carrying the
+  call's purpose; what the guard matched stays on the inner exception, never in the message.
+
+### Changed
+
+- `Iyu.AI.IronHive` now depends on IronProw 0.25.0 (was 0.21.1) and on `IronProw.FluxGuard` 0.25.0.
+
 ## [0.1.0] - 2026-12-13
 
 ### Added

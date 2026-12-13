@@ -11,6 +11,8 @@
          so a host that wants another provider names it with UseClient instead. -->
     <PackageReference Include="IronProw.Core" Version="0.25.0" />
     <PackageReference Include="IronProw.IronHive" Version="0.25.0" />
+    <!-- The input and output guard the gateway runs, when the host turns it on (IronHiveModelOptions.Guard). -->
+    <PackageReference Include="IronProw.FluxGuard" Version="0.25.0" />
     <!-- IronProw lives on a container of the connection's own, so its registrations stay out of the host's. -->
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.16" />

@@ -1,6 +1,6 @@
 # Iyu.AI.IronHive
 
-The model provider for Iyu.AI over IronProw and IronHive: any OpenAI-compatible model service the host names, with the host's own address, key and model.
+The model provider for Iyu.AI over IronProw and IronHive: any OpenAI-compatible model service the host names, with the host's own address, key and model, and FluxGuard on requests and answers when the host turns it on.
 
 ```
 dotnet add package Iyu.AI.IronHive

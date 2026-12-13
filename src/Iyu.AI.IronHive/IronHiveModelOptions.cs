@@ -1,4 +1,7 @@
 using System.Net;
+using FluxGuard;
+using IronProw.Core;
+using IronProw.FluxGuard;
 using Microsoft.Extensions.Options;
 
 namespace Iyu.AI.IronHive;
@@ -23,6 +26,48 @@ public sealed class IronHiveModelOptions
 
     /// <summary>Further headers sent to the service with every request.</summary>
     public IDictionary<string, string> Headers { get; } = new Dictionary<string, string>();
+
+    /// <summary>The guard the gateway runs on every request and answer; <see langword="null"/> (the default) runs none. Set it with <see cref="UseGuard"/>.</summary>
+    public IronHiveGuardOptions? Guard { get; private set; }
+
+    /// <summary>
+    /// Runs FluxGuard on every request before it leaves and on every answer before it returns — the Standard preset (in-process
+    /// pattern rules, no network), adjusted by <paramref name="configure"/>. A refusal is <c>AIAnswerException</c> <c>blocked</c>.
+    /// </summary>
+    public IronHiveModelOptions UseGuard(Action<IronHiveGuardOptions>? configure = null)
+    {
+        Guard ??= new IronHiveGuardOptions();
+        configure?.Invoke(Guard);
+        return this;
+    }
+}
+
+/// <summary>How the gateway's guard judges. The defaults are FluxGuard's own.</summary>
+public sealed class IronHiveGuardOptions
+{
+    /// <summary>
+    /// Which request messages are judged. <see cref="FluxGuardInputScope.ExceptSystemMessages"/> suits an application whose system
+    /// prompt it writes alone and that holds a schema or examples the input rules can mistake for a payload; text that arrives from
+    /// outside must then never be put in a system message.
+    /// </summary>
+    public FluxGuardInputScope InputScope { get; set; } = FluxGuardInputScope.AllMessages;
+
+    /// <summary>What an uncertain verdict does: <see cref="FluxGuardFailMode.Closed"/> (blocks) by default.</summary>
+    public FluxGuardFailMode FailMode { get; set; } = FluxGuardFailMode.Closed;
+
+    /// <summary>What a match FluxGuard flagged but passed does: <see cref="FluxGuardFlaggedAction.Allow"/> by default.</summary>
+    public FluxGuardFlaggedAction FlaggedAction { get; set; } = FluxGuardFlaggedAction.Allow;
+
+    /// <summary>
+    /// When a streamed answer reaches the caller relative to the output verdict. <see cref="GuardedStreamingOutput.HoldUntilJudged"/>
+    /// by default: nothing is delivered until the whole answer has been judged, so a refused answer is never shown. Choose
+    /// <see cref="GuardedStreamingOutput.AfterDelivery"/> to stream as it arrives — then a refusal comes after the text it refused, and
+    /// the caller must take back what it showed.
+    /// </summary>
+    public GuardedStreamingOutput StreamingOutput { get; set; } = GuardedStreamingOutput.HoldUntilJudged;
+
+    /// <summary>Adds or overrides FluxGuard settings after the Standard preset: thresholds, guards of the host's own.</summary>
+    public Action<FluxGuardBuilder>? Configure { get; set; }
 }
 
 internal sealed class IronHiveModelOptionsValidator : IValidateOptions<IronHiveModelOptions>

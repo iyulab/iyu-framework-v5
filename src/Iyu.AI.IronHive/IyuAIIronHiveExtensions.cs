@@ -1,4 +1,6 @@
+using System.Runtime.CompilerServices;
 using IronProw.Core;
+using IronProw.FluxGuard;
 using IronProw.IronHive;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
@@ -46,14 +48,54 @@ internal sealed class IronHiveChatClient : DelegatingChatClient
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddIronProw().AddIronHiveOpenAICompatible("model", 10, settings.Model!, config =>
+        var gateway = services.AddIronProw().AddIronHiveOpenAICompatible("model", 10, settings.Model!, config =>
         {
             config.BaseUrl = settings.BaseUrl;
             config.ApiKey = settings.ApiKey;
             config.Headers = new Dictionary<string, string>(settings.Headers) { ["User-Agent"] = settings.UserAgent };
         });
+        if (settings.Guard is { } guard)
+        {
+            gateway.UseFluxGuard(guard.Configure, guard.FailMode, guard.FlaggedAction, guard.InputScope);
+            gateway.Configure(o => o.GuardStreamingOutput = guard.StreamingOutput);
+        }
         return services.BuildServiceProvider();
     }
+
+    public override async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await base.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
+        }
+        catch (GuardException ex)
+        {
+            throw Blocked(ex);
+        }
+    }
+
+    public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await using var updates = base.GetStreamingResponseAsync(messages, options, cancellationToken).GetAsyncEnumerator(cancellationToken);
+        while (true)
+        {
+            try
+            {
+                if (!await updates.MoveNextAsync().ConfigureAwait(false))
+                    yield break;
+            }
+            catch (GuardException ex)
+            {
+                throw Blocked(ex);
+            }
+            yield return updates.Current;
+        }
+    }
+
+    // The reason names what the guard matched — possibly the text it exists to keep out — so it stays on the inner exception.
+    private static AIAnswerException Blocked(GuardException ex) =>
+        new(AIAnswerException.Blocked, null, null, "The model's guard refused the call.", ex);
 
     protected override void Dispose(bool disposing)
     {
