@@ -12,6 +12,16 @@ move theirs. The other `Iyu.*` packages share one number among themselves (see t
 
 ## [Unreleased]
 
+### Added
+
+- `IyuImportService.LimitsFor(templateKey)` (`ImportReadLimits`) — the limits a reader applies while building the table, the same
+  ones `StageCsvAsync` uses. A reader in another package bounds its input through this public surface.
+
+### Changed
+
+- `Iyu.BulkImport.Excel` reads its limits through `LimitsFor` instead of members internal to `Iyu.BulkImport`, so it keeps working
+  with a later `Iyu.BulkImport` whose internals change.
+
 ## [0.2.0] - 2026-12-13
 
 ### Added

@@ -21,9 +21,8 @@ public static class IyuImportServiceExcelExtensions
         string? userId = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(service);
-        var options = service.Options;
-        var template = service.Template(templateKey);
-        var table = ExcelTable.Read(workbook, sheet, options.MaxRows + template.HeaderRow, options.MaxInputChars, options.MaxColumns);
+        var limits = service.LimitsFor(templateKey);
+        var table = ExcelTable.Read(workbook, sheet, limits.MaxRows, limits.MaxChars, limits.MaxColumns);
         return service.StageAsync(templateKey, table, source, userId, cancellationToken);
     }
 }

@@ -18,7 +18,6 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Iyu.Tests" />
-    <InternalsVisibleTo Include="Iyu.BulkImport.Excel" />
   </ItemGroup>
 
 </Project>

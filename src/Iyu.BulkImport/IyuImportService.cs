@@ -85,8 +85,8 @@ public sealed class IyuImportService
         string templateKey, TextReader csv, string? source = null, string? userId = null, char separator = ',',
         CancellationToken cancellationToken = default)
     {
-        var template = Template(templateKey);
-        var table = CsvTable.Read(csv, separator, _options.MaxRows + template.HeaderRow, _options.MaxInputChars, _options.MaxColumns);
+        var limits = LimitsFor(templateKey);
+        var table = CsvTable.Read(csv, separator, limits.MaxRows, limits.MaxChars, limits.MaxColumns);
         return StageAsync(templateKey, table, source, userId, cancellationToken);
     }
 
@@ -289,10 +289,16 @@ public sealed class IyuImportService
         return rows.Select(r => byRow[r.Number].Any() ? r with { Issues = [.. r.Issues, .. byRow[r.Number]] } : r).ToList();
     }
 
-    // For a reader in an adapter package (a sheet reader) to bound its input by the same limits StageCsvAsync uses.
-    internal IyuBulkImportOptions Options => _options;
+    /// <summary>
+    /// The limits a reader applies while it builds the table for <paramref name="templateKey"/> — the same ones
+    /// <see cref="StageCsvAsync"/> uses — so a reader in another package (a spreadsheet reader) stops at a limit instead of after it.
+    /// </summary>
+    /// <param name="templateKey">A declared template.</param>
+    /// <exception cref="ArgumentException">No template is declared under <paramref name="templateKey"/>.</exception>
+    public ImportReadLimits LimitsFor(string templateKey) =>
+        new(_options.MaxRows + Template(templateKey).HeaderRow, _options.MaxInputChars, _options.MaxColumns);
 
-    internal ImportTemplate Template(string templateKey) =>
+    private ImportTemplate Template(string templateKey) =>
         _options.Templates.FirstOrDefault(t => string.Equals(t.Key, templateKey, StringComparison.OrdinalIgnoreCase))
         ?? throw new ArgumentException($"No import template '{templateKey}' is declared.", nameof(templateKey));
 
@@ -303,3 +309,9 @@ public sealed class IyuImportService
     private async Task<IReadOnlyList<ImportValueRule>> RulesAsync(ImportTemplate template, CancellationToken cancellationToken) =>
         _rules is null ? [] : await _rules.RulesAsync(template.Key, cancellationToken);
 }
+
+/// <summary>What a reader may take from an input for one template.</summary>
+/// <param name="MaxRows">The most rows, the header rows included.</param>
+/// <param name="MaxChars">The most characters of text — a reader of a binary format reads it as bytes of the file, and of what it unpacks to.</param>
+/// <param name="MaxColumns">The most cells in one row.</param>
+public sealed record ImportReadLimits(int MaxRows, long MaxChars, int MaxColumns);
