@@ -271,7 +271,7 @@ public static class ImportStager
                     value = date;
                     return null;
                 }
-                if (TrySerial(text, out var serialDate) && serialDate.TimeOfDay == TimeSpan.Zero)
+                if ((TryDateTime(text, out var serialDate) || TrySerial(text, out serialDate)) && serialDate.TimeOfDay == TimeSpan.Zero)
                 {
                     value = DateOnly.FromDateTime(serialDate);
                     return null;
@@ -295,6 +295,11 @@ public static class ImportStager
                 if (TryDateTime(text, out var moment) || TrySerial(text, out moment))
                 {
                     value = moment;
+                    return null;
+                }
+                if (DateOnly.TryParseExact(text, DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var midnight))
+                {
+                    value = midnight.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
                     return null;
                 }
                 return invalid;

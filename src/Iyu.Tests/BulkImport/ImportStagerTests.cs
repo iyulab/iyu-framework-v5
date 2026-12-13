@@ -106,6 +106,14 @@ public class ImportStagerTests
         Assert.Equal(new DateTime(2026, 12, 13, 8, 30, 0), Single("stamp", "46369.354166666664").Get<DateTime>("stamp"));
     }
 
+    [Fact]
+    public void A_date_alone_is_midnight_in_a_date_time_column_and_a_midnight_date_time_is_a_date()
+    {
+        Assert.Equal(new DateTime(2026, 12, 13), Single("stamp", "2026-12-13").Get<DateTime>("stamp"));
+        Assert.Equal(new DateOnly(2026, 12, 13), Single("day", "2026-12-13 00:00:00").Get<DateOnly>("day"));
+        Assert.Contains(Single("day", "2026-12-13 08:30").Issues, i => i.Code == ImportIssueCodes.InvalidValue);
+    }
+
     [Theory]
     [InlineData("qty", "12.5", ImportIssueCodes.InvalidValue)]
     [InlineData("qty", "abc", ImportIssueCodes.InvalidValue)]
