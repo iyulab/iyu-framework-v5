@@ -31,6 +31,14 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.UBoard.IronHive` (dependencies only).
+
+### Changed
+
+- **`Iyu.UBoard.IronHive` depends on IronHive.Agent 0.92.0 (was 0.85.0) and IronProw 0.25.0 (was 0.21.1).** No change to its
+  surface. IronHive.Agent 0.93 and later need IronHive 0.84 or later, which the providers IronProw 0.25.0 brings do not yet
+  accept, so a host that references `Iyu.AI.IronHive` beside it resolves one IronHive.
+
 ## [0.60.0] - 2026-12-13
 
 **Packages affected:** `Iyu.VaultAI` (`AddVaultAIEmbed`, `MapVaultAIEmbed`).
