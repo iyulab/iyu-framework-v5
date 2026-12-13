@@ -237,6 +237,7 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.Lowline` | `AddIyuLowline` — runs the [Lowline](https://github.com/iyulab/lowline) engine in the host over two ports the host registers for keeping its records; assumes no storage technology (Alpine images: the engine carries a musl build, and this package's tests pass on an x64 Alpine image) |
 | `Iyu.Lowline.EntityFrameworkCore` | `AddIyuLowline<TContext, TRecord, TTuning>` — the two ports over the application's own Entity Framework tables. Reference it only if the records live in your `DbContext` |
 | `Iyu.BulkImport` | `AddIyuBulkImport` — host-neutral bulk import of tabular input: a template declared in code, typed conversion, value rules kept as data, staged rows with per-row issues a person can fix, and a job that commits in one step and reverts in one step, worked by a queue; assumes no storage technology and reads csv itself (see «Importing tables people fill in») |
+| `Iyu.BulkImport.Excel` | `StageExcelAsync` — one sheet of an `.xlsx` or `.xls` workbook into the staged table, typed cells turned into the text the template converts, bounded by the same limits (including what an `.xlsx` unpacks to) |
 | `Iyu.BulkImport.EntityFrameworkCore` | `AddIyuBulkImport<TContext>` — jobs, staged rows and the record of what a commit changed in tables the library ships (`ApplyIyuBulkImportTables`, or `UseIyuBulkImportTables` for a generated context), and commit and revert through the application's own `DbContext` in one transaction. Reference it only if the import lives in your `DbContext` |
 | `Iyu.Notifications` | `AddIyuNotifications` — host-neutral notification routing: events declared in code, recipients resolved from users and roles (and from kinds the application resolves itself), an inbox with read and handled state, and a record of events nobody could be reached for; assumes no storage technology (see «Telling people what happened») |
 | `Iyu.Notifications.EntityFrameworkCore` | `AddIyuNotifications<TContext, TInbox, TUnreached, TTarget>` — the inbox, the unreached record and the administrators' target table over the application's own Entity Framework tables (and, with a fifth type, their per-event switches). Reference it only if they live in your `DbContext` |
@@ -2925,7 +2926,14 @@ await imports.RevertAsync(job.Id, user);   // later, if the upload was wrong: un
   host log). The next attempt clears it.
 - **Input is bounded.** `MaxRows` (default 50,000), `MaxInputChars` (64 million) and `MaxColumns` (1,000) are enforced while
   reading, not after — one enormous row or a quote that never closes stops at the limit; `CsvTable` reads RFC 4180 csv and a
-  tab-separated paste. Reading spreadsheet files is a separate reader package's job — the stager takes a table of cells.
+  tab-separated paste. The stager takes a table of cells, so another reader is another package.
+- **Spreadsheets come through `Iyu.BulkImport.Excel`.** `StageExcelAsync(templateKey, stream, sheet)` reads one sheet of an
+  `.xlsx` or `.xls` (`ExcelTable.SheetNames` lists them for a picker) under the same limits, `MaxInputChars` read as bytes — of
+  the file, of what an `.xlsx` unpacks to (counted as it unpacks rather than taken from the sizes it declares), and of the cell
+  text the sheet yields (a string stored once can fill any number of cells). Typed cells
+  become the text the conversion reads: whole numbers without a decimal point, dates, times and date-times in ISO form, an error
+  cell as its error text (so a typed column refuses `#DIV/0!` instead of reading it as empty), a formula as its last value.
+  An encrypted workbook — with a password, or with the spreadsheet's default one — or an unreadable file is `ImportInputException` `malformed`; a sheet name that is not there is `no_sheet`.
 - **The host does not start** without a template, with a template declared twice, without an `IImportJobStore` or an
   `IImportCommitter`, or with a template whose target is not registered.
 - **SQLite** cannot compare a `DateTimeOffset` column in SQL, which the worker's queue read does: map those columns as a number

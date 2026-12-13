@@ -125,6 +125,9 @@ public sealed class ImportInputException : Exception
     /// <summary>The input is not well-formed in its format.</summary>
     public const string Malformed = "malformed";
 
+    /// <summary>The input has no sheet of the name asked for, or no sheet at all.</summary>
+    public const string NoSheet = "no_sheet";
+
     /// <summary>Creates the exception.</summary>
     /// <param name="code">One of the codes above, or a reader's own.</param>
     /// <param name="message">What a person reads.</param>

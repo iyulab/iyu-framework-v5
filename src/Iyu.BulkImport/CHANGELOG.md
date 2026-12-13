@@ -8,9 +8,23 @@ All notable changes to this package are documented in this file. The format is b
 **`Iyu.BulkImport` is versioned on its own line.** It does not reference `Iyu.Core`, Entity Framework Core or
 `Iyu.MainServer`, so a change to those packages does not move this version, and a release of this package does not
 move theirs. The other `Iyu.*` packages share one number among themselves (see the repository's `CHANGELOG.md`).
-`Iyu.BulkImport.EntityFrameworkCore` ships on this same line, so one release moves both, and this changelog describes both.
+`Iyu.BulkImport.EntityFrameworkCore` and `Iyu.BulkImport.Excel` ship on this same line, so one release moves all of them, and this changelog describes them all.
 
 ## [Unreleased]
+
+### Added
+
+- **`Iyu.BulkImport.Excel`** — a new package on this line. `StageExcelAsync` stages one sheet of an `.xlsx` or `.xls` workbook;
+  `ExcelTable.Read` and `ExcelTable.SheetNames` read one without the service. Typed cells become the text the template converts
+  (whole numbers without a decimal point, ISO dates and times, error cells as their error text). The file, what an `.xlsx`
+  unpacks to (counted as it unpacks), and the cell text a sheet yields are bounded by `MaxInputChars`. An encrypted workbook is
+  refused as `malformed`, including one saved with the spreadsheet's default password.
+- `ImportInputException.NoSheet` (`no_sheet`) — the workbook has no sheet of the name asked for.
+
+### Changed
+
+- A `DateTime` column reads a date with no time as midnight, and a `Date` column reads a date-time whose time is midnight — a
+  spreadsheet shows a date-time cell holding only a date that way, and either form was refused before.
 
 ## [0.1.0] - 2026-12-13
 

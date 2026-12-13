@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Spreadsheet input for Iyu.BulkImport - reads a sheet of an .xlsx or .xls workbook into the staged table, with the cell values a spreadsheet stores (numbers, dates, times, true/false, errors) turned into text the template converts.</Description>
+    <PackageTags>iyu;import;bulk;staging;excel;xlsx;xls</PackageTags>
+    <RootNamespace>Iyu.BulkImport.Excel</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Reads only: .xlsx and the older .xls, row by row, with no writing or formatting features and no dependency of its own. -->
+    <PackageReference Include="ExcelDataReader" Version="3.9.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Iyu.BulkImport\Iyu.BulkImport.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Iyu.Tests" />
+  </ItemGroup>
+
+</Project>

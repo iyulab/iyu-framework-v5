@@ -1,0 +1,7 @@
+<Project>
+
+  <!-- Same version line as Iyu.BulkImport, which this adapter belongs to: one `bulkimport-v` tag publishes it with the others, and one
+       changelog (src/Iyu.BulkImport/CHANGELOG.md) describes them all. Everything is imported from that file, so they cannot disagree. -->
+  <Import Project="$(MSBuildThisFileDirectory)../Iyu.BulkImport/Directory.Build.props" />
+
+</Project>

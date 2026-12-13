@@ -3,7 +3,7 @@
   <!-- Host-neutral line. Iyu.BulkImport does not reference Iyu.Core, EF Core or MainServer, so it carries its own version and its
        own changelog instead of riding the shared Iyu.* number: a change to the core packages must not make a consumer of this
        package re-pin, and the reverse. Everything else comes from the repository-level props.
-       The adapter package (Iyu.BulkImport.EntityFrameworkCore) is on the same line, so one tag publishes both. -->
+       The adapter packages (Iyu.BulkImport.EntityFrameworkCore, Iyu.BulkImport.Excel) are on the same line, so one tag publishes them all. -->
   <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
 
   <PropertyGroup>

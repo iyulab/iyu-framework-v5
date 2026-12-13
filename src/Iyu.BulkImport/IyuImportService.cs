@@ -289,7 +289,10 @@ public sealed class IyuImportService
         return rows.Select(r => byRow[r.Number].Any() ? r with { Issues = [.. r.Issues, .. byRow[r.Number]] } : r).ToList();
     }
 
-    private ImportTemplate Template(string templateKey) =>
+    // For a reader in an adapter package (a sheet reader) to bound its input by the same limits StageCsvAsync uses.
+    internal IyuBulkImportOptions Options => _options;
+
+    internal ImportTemplate Template(string templateKey) =>
         _options.Templates.FirstOrDefault(t => string.Equals(t.Key, templateKey, StringComparison.OrdinalIgnoreCase))
         ?? throw new ArgumentException($"No import template '{templateKey}' is declared.", nameof(templateKey));
 
