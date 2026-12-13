@@ -31,6 +31,8 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+## [0.60.0] - 2026-12-13
+
 **Packages affected:** `Iyu.VaultAI` (`AddVaultAIEmbed`, `MapVaultAIEmbed`).
 
 ### Fixed
