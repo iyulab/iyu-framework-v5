@@ -241,7 +241,7 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.BulkImport.EntityFrameworkCore` | `AddIyuBulkImport<TContext>` — jobs, staged rows and the record of what a commit changed in tables the library ships (`ApplyIyuBulkImportTables`, or `UseIyuBulkImportTables` for a generated context), and commit and revert through the application's own `DbContext` in one transaction. Reference it only if the import lives in your `DbContext` |
 | `Iyu.AI` | `AddIyuAI` — the host's one model connection, which its AI features share: an `IChatClient` registered once under a key, every call run under the host's output limit, reasoning effort and time limit, and an empty or cut-off answer turned into an `AIAnswerException` naming the call's purpose; a scripted model for tests. Depends only on the `Microsoft.Extensions.AI` abstractions (see «Connecting a model») |
 | `Iyu.AI.IronHive` | `UseIronHive` — the model provider for `Iyu.AI` over IronProw and IronHive: any OpenAI-compatible service the host names, with its own address, key and model, and FluxGuard on requests and answers when the host turns it on |
-| `Iyu.DataQuery` | `PostgreSqlGuard`, `AnswerEvidence`, `CodeBlock` — questions about the application's data answered from what the caller may see: a guard for the SQL a model writes, a check that an answer states only what its result holds, the code block out of a model's reply, and `AddIyuDataQuery` — the flow that joins them over the host's model connection and an engine adapter's read-only executor. Not published yet; the first release comes with its PostgreSQL executor (see «Questions about data») |
+| `Iyu.DataQuery` | `PostgreSqlGuard`, `AnswerEvidence`, `CodeBlock` — questions about the application's data answered from what the caller may see: a guard for the SQL a model writes, a check that an answer states only what its result holds, the code block out of a model's reply, and `AddIyuDataQuery` — the flow that joins them over the host's model connection and an engine adapter's read-only executor (see «Questions about data») |
 | `Iyu.DataQuery.PostgreSql` | `AddIyuDataQueryPostgreSql` — the PostgreSQL executor: a statement runs as a read role that can read only the registered views, in a read-only transaction with a time limit, with the caller's scope where the views read it and the statement cannot reach it; the role's bounds are checked on every run. Same line as `Iyu.DataQuery` |
 | `Iyu.Notifications` | `AddIyuNotifications` — host-neutral notification routing: events declared in code, recipients resolved from users and roles (and from kinds the application resolves itself), an inbox with read and handled state, and a record of events nobody could be reached for; assumes no storage technology (see «Telling people what happened») |
 | `Iyu.Notifications.EntityFrameworkCore` | `AddIyuNotifications<TContext, TInbox, TUnreached, TTarget>` — the inbox, the unreached record and the administrators' target table over the application's own Entity Framework tables (and, with a fifth type, their per-event switches). Reference it only if they live in your `DbContext` |
@@ -2926,8 +2926,6 @@ var answer = await chat.GetResponseAsync(messages, new ChatOptions().WithPurpose
 
 ## Questions about data (`Iyu.DataQuery`)
 
-> Not published yet: `Iyu.DataQuery` and its PostgreSQL executor `Iyu.DataQuery.PostgreSql` go out together.
-
 A question in words about an application's data — «spending by category last month», «projects running late» — becomes SQL a model
 writes, and that SQL is untrusted input. The boundary is the database: a read role that can read only views registered for the
 purpose, and views that filter rows to the caller's scope. `Iyu.DataQuery` adds what every application asking such questions would
@@ -2984,8 +2982,14 @@ var answer = await dataQuery.AskAsync("Spending by category last month?", user, 
   connection may — the password goes to the server only as a SCRAM verifier — revokes and grants; turn it off when the database's
   owner does that, and apply `PostgreSqlDataQuerySetup.ScopeObjectsSql(options)` with the schema when the views are applied from files.
 - **The words are the host's to change.** `DataQueryPrompts` holds every prompt in plain English; derive from it and register the
-  derived class for another language or vocabulary. `progress` reports each step (`sql`, `guard`, `rewrite`, `run`, `answer`,
-  `check`) with what is safe to show.
+  derived class for another language or vocabulary. `progress` reports each step (`shortcut`, `sql`, `guard`, `rewrite`, `run`,
+  `answer`, `check`) with what is safe to show.
+- **The application's own statements.** Derive from `DataQueryShortcuts` and register the derived class: `BeforeModelAsync` offers a
+  statement before the model is asked — a template an administrator registered, a lookup of the application's own — and
+  `InsteadOfCannotAnswerAsync` one to run when the model says the views cannot answer. Both offer a statement, never an answer: it
+  meets the same guard, runs as the caller and its answer meets the same evidence check; refused or rejected, it ends there with no
+  rewrite. Values go as parameters, never into the text — `new DataQueryStatement("… WHERE placed >= $1 AND placed < $2", [from, to])`.
+  `answer.Shortcut` names the one the answer came from.
 - **The pieces stand alone.** The guard, the evidence check and `CodeBlock` run without the flow:
 
 ```csharp

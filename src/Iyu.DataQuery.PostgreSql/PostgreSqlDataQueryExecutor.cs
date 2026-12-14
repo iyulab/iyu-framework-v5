@@ -49,11 +49,11 @@ public sealed class PostgreSqlDataQueryExecutor : IDataQueryExecutor, IAsyncDisp
     }
 
     /// <inheritdoc />
-    public async Task<DataQueryResult> RunAsync(string sql, ClaimsPrincipal caller, CancellationToken cancellationToken)
+    public async Task<DataQueryResult> RunAsync(DataQueryStatement statement, ClaimsPrincipal caller, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(sql);
+        ArgumentNullException.ThrowIfNull(statement);
         ArgumentNullException.ThrowIfNull(caller);
-        var body = sql.Trim();
+        var body = statement.Sql.Trim();
         if (body.EndsWith(';')) body = body[..^1];
         if (string.IsNullOrEmpty(_options.ConnectionString) || string.IsNullOrEmpty(_options.ReaderPassword))
             throw Unavailable("the read connection is not configured (a connection string and the read role's password)");
@@ -67,7 +67,7 @@ public sealed class PostgreSqlDataQueryExecutor : IDataQueryExecutor, IAsyncDisp
         {
             try
             {
-                return await RunOnReaderAsync(scope, body, cancellationToken).ConfigureAwait(false);
+                return await RunOnReaderAsync(scope, body, statement.Parameters, cancellationToken).ConfigureAwait(false);
             }
             catch (DataQueryExecutionException e) when (_options.SetUp
                 && e.Code is DataQueryExecutionException.Denied or DataQueryExecutionException.Unavailable)
@@ -75,7 +75,7 @@ public sealed class PostgreSqlDataQueryExecutor : IDataQueryExecutor, IAsyncDisp
                 // A registered view created after the grants were made (a deployment that applies the schema after the host starts), or a
                 // role that drifted: set up again, and run again only when that changed something — a reach for a table stays refused.
                 if (await SetUpAsync(force: false, cancellationToken).ConfigureAwait(false) != PostgreSqlDataQuerySetup.Outcome.MadeReady) throw;
-                return await RunOnReaderAsync(scope, body, cancellationToken).ConfigureAwait(false);
+                return await RunOnReaderAsync(scope, body, statement.Parameters, cancellationToken).ConfigureAwait(false);
             }
         }
         finally
@@ -150,7 +150,7 @@ public sealed class PostgreSqlDataQueryExecutor : IDataQueryExecutor, IAsyncDisp
         return NpgsqlDataSource.Create(builder.ConnectionString);
     });
 
-    private async Task<DataQueryResult> RunOnReaderAsync(string scope, string body, CancellationToken cancellationToken)
+    private async Task<DataQueryResult> RunOnReaderAsync(string scope, string body, IReadOnlyList<object?> parameters, CancellationToken cancellationToken)
     {
         NpgsqlConnection reader;
         try
@@ -180,7 +180,7 @@ public sealed class PostgreSqlDataQueryExecutor : IDataQueryExecutor, IAsyncDisp
             }
             try
             {
-                return await QueryAsync(reader, body, cancellationToken).ConfigureAwait(false);
+                return await QueryAsync(reader, body, parameters, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -221,7 +221,7 @@ public sealed class PostgreSqlDataQueryExecutor : IDataQueryExecutor, IAsyncDisp
         }
     }
 
-    private async Task<DataQueryResult> QueryAsync(NpgsqlConnection reader, string body, CancellationToken cancellationToken)
+    private async Task<DataQueryResult> QueryAsync(NpgsqlConnection reader, string body, IReadOnlyList<object?> parameters, CancellationToken cancellationToken)
     {
         NpgsqlTransaction transaction;
         try
@@ -261,8 +261,10 @@ public sealed class PostgreSqlDataQueryExecutor : IDataQueryExecutor, IAsyncDisp
             // One command: a batch command is never split at «;». Lines of its own, so a trailing line comment cannot swallow the limit.
             // The server's limit decides; the client waits a little longer, so the server's refusal is the one that arrives.
             await using var batch = new NpgsqlBatch(reader, transaction) { Timeout = (int)Math.Ceiling(_options.StatementTimeout.TotalSeconds) + 5 };
-            batch.BatchCommands.Add(new NpgsqlBatchCommand(string.Create(CultureInfo.InvariantCulture,
-                $"SELECT * FROM (\n{body}\n) AS iyu_query LIMIT {_options.MaxRows + 1}")));
+            var command = new NpgsqlBatchCommand(string.Create(CultureInfo.InvariantCulture,
+                $"SELECT * FROM (\n{body}\n) AS iyu_query LIMIT {_options.MaxRows + 1}"));
+            foreach (var value in parameters) command.Parameters.Add(new NpgsqlParameter { Value = value ?? DBNull.Value });
+            batch.BatchCommands.Add(command);
             var rows = new List<IReadOnlyDictionary<string, object?>>();
             string[] columns;
             try

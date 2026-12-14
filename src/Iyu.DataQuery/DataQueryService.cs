@@ -46,10 +46,14 @@ public sealed record DataQueryAnswer(
     IReadOnlyList<string> Views,
     DataQueryResult? Result,
     string? Code,
-    IReadOnlyList<string> Unknown);
+    IReadOnlyList<string> Unknown)
+{
+    /// <summary>The application's statement the answer came from (<see cref="DataQueryShortcuts"/>); <c>null</c> when the model wrote it.</summary>
+    public DataQueryShortcut? Shortcut { get; init; }
+}
 
 /// <summary>A step of a question, reported as it happens — for a screen that shows progress, or a log.</summary>
-/// <param name="Name">The step: <c>sql</c>, <c>guard</c>, <c>rewrite</c>, <c>run</c>, <c>answer</c>, <c>check</c>.</param>
+/// <param name="Name">The step: <c>shortcut</c>, <c>sql</c>, <c>guard</c>, <c>rewrite</c>, <c>run</c>, <c>answer</c>, <c>check</c>.</param>
 /// <param name="Detail">What the step produced that is safe to show: the statement, a code, a row count. Never the scope.</param>
 public sealed record DataQueryStage(string Name, string? Detail);
 
@@ -82,6 +86,7 @@ public sealed class DataQueryService(
     IDataQueryExecutor executor,
     IDataViewAccess access,
     DataQueryPrompts prompts,
+    DataQueryShortcuts shortcuts,
     IOptions<DataQueryOptions> options,
     TimeProvider clock)
 {
@@ -110,6 +115,9 @@ public sealed class DataQueryService(
         var allowed = views.Select(v => v.Name).ToHashSet(StringComparer.Ordinal);
         var context = new DataQueryContext(question, views, DateOnly.FromDateTime(clock.GetLocalNow().DateTime));
 
+        if (await shortcuts.BeforeModelAsync(context, caller, cancellationToken).ConfigureAwait(false) is { } first)
+            return await RunShortcutAsync(context, first, allowed, caller, settings, progress, cancellationToken).ConfigureAwait(false);
+
         List<ChatMessage> conversation = [new(ChatRole.System, prompts.SqlInstructions(context)), new(ChatRole.User, question)];
         var rewritesLeft = Math.Max(0, settings.Rewrites);
         while (true)
@@ -117,7 +125,12 @@ public sealed class DataQueryService(
             var reply = await chat.GetResponseAsync(conversation, new ChatOptions().WithPurpose(SqlPurpose), cancellationToken).ConfigureAwait(false);
             var sql = CodeBlock.Extract(reply.Text, "sql");
             progress?.Report(new DataQueryStage("sql", sql));
-            if (prompts.SaysCannotAnswer(sql)) return Ended(DataQueryOutcome.CannotAnswer);
+            if (prompts.SaysCannotAnswer(sql))
+            {
+                return await shortcuts.InsteadOfCannotAnswerAsync(context, caller, cancellationToken).ConfigureAwait(false) is { } instead
+                    ? await RunShortcutAsync(context, instead, allowed, caller, settings, progress, cancellationToken).ConfigureAwait(false)
+                    : Ended(DataQueryOutcome.CannotAnswer);
+            }
 
             var check = guard.Check(sql, allowed);
             progress?.Report(new DataQueryStage("guard", check.Code ?? "ok"));
@@ -153,6 +166,32 @@ public sealed class DataQueryService(
                 return new DataQueryAnswer(DataQueryOutcome.Empty, prompts.EmptyAnswer(context), sql, check.Views, result, null, []);
             return await AnswerAsync(context, sql, check.Views, result, settings, progress, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    // The application's statement takes the model's road from the guard on: refused or rejected, it ends there — no model wrote it, so none
+    // is asked to write it again.
+    private async Task<DataQueryAnswer> RunShortcutAsync(DataQueryContext context, DataQueryShortcut shortcut, HashSet<string> allowed, ClaimsPrincipal caller,
+        DataQueryOptions settings, IProgress<DataQueryStage>? progress, CancellationToken cancellationToken)
+    {
+        var sql = shortcut.Statement.Sql;
+        progress?.Report(new DataQueryStage("shortcut", shortcut.Name));
+        var check = guard.Check(sql, allowed);
+        progress?.Report(new DataQueryStage("guard", check.Code ?? "ok"));
+        if (!check.Ok) return Ended(DataQueryOutcome.Refused, sql: sql, views: check.Views, code: check.Code) with { Shortcut = shortcut };
+        DataQueryResult result;
+        try
+        {
+            result = await executor.RunAsync(shortcut.Statement, caller, cancellationToken).ConfigureAwait(false);
+        }
+        catch (DataQueryExecutionException e)
+        {
+            return Ended(DataQueryOutcome.Failed, sql: sql, views: check.Views, code: e.Code) with { Shortcut = shortcut };
+        }
+        progress?.Report(new DataQueryStage("run", result.Rows.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        var answer = result.Rows.Count == 0
+            ? new DataQueryAnswer(DataQueryOutcome.Empty, prompts.EmptyAnswer(context), sql, check.Views, result, null, [])
+            : await AnswerAsync(context, sql, check.Views, result, settings, progress, cancellationToken).ConfigureAwait(false);
+        return answer with { Shortcut = shortcut };
     }
 
     private async Task<DataQueryAnswer> AnswerAsync(DataQueryContext context, string sql, IReadOnlyList<string> read, DataQueryResult result,

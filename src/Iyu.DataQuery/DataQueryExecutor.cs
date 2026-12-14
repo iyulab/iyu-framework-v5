@@ -16,9 +16,24 @@ namespace Iyu.DataQuery;
 /// </remarks>
 public interface IDataQueryExecutor
 {
-    /// <summary>Runs <paramref name="sql"/> for <paramref name="caller"/>.</summary>
+    /// <summary>Runs <paramref name="statement"/> for <paramref name="caller"/>.</summary>
     /// <exception cref="DataQueryExecutionException">The statement could not run; <see cref="DataQueryExecutionException.Code"/> says why.</exception>
-    Task<DataQueryResult> RunAsync(string sql, ClaimsPrincipal caller, CancellationToken cancellationToken);
+    Task<DataQueryResult> RunAsync(DataQueryStatement statement, ClaimsPrincipal caller, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// A statement to run: its text and the values of its positional parameters (<c>$1</c>, <c>$2</c> … in PostgreSQL), so that a value — a
+/// period from a template, say — is sent as a value and never spliced into the text. A statement the model writes has none.
+/// </summary>
+/// <param name="Sql">The text, as the guard checked it.</param>
+/// <param name="Parameters">The value of each parameter, in order: text, a number, a boolean, a <see cref="DateOnly"/>, a <see cref="DateTime"/> or <c>null</c>.</param>
+public sealed record DataQueryStatement(string Sql, IReadOnlyList<object?> Parameters)
+{
+    /// <summary>A statement without parameters.</summary>
+    public DataQueryStatement(string sql) : this(sql, []) { }
+
+    /// <summary>A statement without parameters.</summary>
+    public static implicit operator DataQueryStatement(string sql) => new(sql);
 }
 
 /// <summary>Rows a statement returned.</summary>

@@ -36,6 +36,7 @@ public sealed class DataQueryServiceTests
     {
         public List<ScriptedTurn> Turns { get; } = [];
         public List<string> Ran { get; } = [];
+        public List<IReadOnlyList<object?>> Parameters { get; } = [];
         public Queue<string> SqlReplies { get; } = new();
         public string AnswerReply { get; set; } = "";
         public Queue<Func<string, DataQueryResult>> Results { get; } = new();
@@ -62,11 +63,12 @@ public sealed class DataQueryServiceTests
 
         private sealed class Executor(Harness h) : IDataQueryExecutor
         {
-            public Task<DataQueryResult> RunAsync(string sql, ClaimsPrincipal caller, CancellationToken cancellationToken)
+            public Task<DataQueryResult> RunAsync(DataQueryStatement statement, ClaimsPrincipal caller, CancellationToken cancellationToken)
             {
                 Assert.Same(Caller, caller);
-                h.Ran.Add(sql);
-                return Task.FromResult(h.Results.Dequeue()(sql));
+                h.Ran.Add(statement.Sql);
+                h.Parameters.Add(statement.Parameters);
+                return Task.FromResult(h.Results.Dequeue()(statement.Sql));
             }
         }
 
@@ -335,6 +337,92 @@ public sealed class DataQueryServiceTests
         Assert.Equal("Nothing.", (await service.AskAsync("Trips?", Caller)).Text);
     }
 
+    [Fact]
+    public async Task A_template_runs_with_its_values_as_parameters_and_the_model_writes_only_the_answer()
+    {
+        var h = new Harness { AnswerReply = "Travel 1,350,000 and operations 1,200,000." };
+        h.Results.Enqueue(Rows(TwoCategories));
+        var template = new DataQueryShortcut(
+            new DataQueryStatement("SELECT category, sum(amount) AS total FROM q_invoice WHERE booked >= $1 AND booked < $2 GROUP BY category",
+                [new DateOnly(2026, 11, 1), new DateOnly(2026, 12, 1)]),
+            "Expenses by category", "tpl-7");
+        var stages = new List<DataQueryStage>();
+
+        var answer = await h.Build(more: s => s.AddSingleton<DataQueryShortcuts>(new Fixed(before: template)))
+            .AskAsync("Spending by category last month?", Caller, new SyncProgress(stages));
+
+        Assert.Equal(DataQueryOutcome.Answered, answer.Outcome);
+        Assert.Same(template, answer.Shortcut);
+        Assert.Equal([template.Statement.Sql], h.Ran);
+        Assert.Equal(template.Statement.Parameters, h.Parameters.Single());
+        Assert.Equal([DataQueryService.AnswerPurpose], h.Turns.Select(t => t.Purpose));
+        Assert.Equal(["shortcut", "guard", "run", "answer", "check"], stages.Select(s => s.Name));
+    }
+
+    [Fact]
+    public async Task A_shortcut_meets_the_guard_like_the_models_statement_and_is_not_rewritten()
+    {
+        var h = new Harness();
+        var reach = new DataQueryShortcut("SELECT sum(salary) FROM q_payroll");
+
+        var answer = await h.Build(more: s => s.AddSingleton<DataQueryShortcuts>(new Fixed(before: reach))).AskAsync("Payroll?", Caller);
+
+        Assert.Equal(DataQueryOutcome.Refused, answer.Outcome);
+        Assert.Equal(SqlGuardCodes.ViewNotAllowed, answer.Code);
+        Assert.Same(reach, answer.Shortcut);
+        Assert.Empty(h.Ran);
+        Assert.Empty(h.Turns);
+    }
+
+    [Fact]
+    public async Task A_shortcut_the_database_rejects_fails_without_asking_the_model_to_write_it_again()
+    {
+        var h = new Harness();
+        h.Results.Enqueue(Throws(DataQueryExecutionException.InvalidQuery));
+
+        var answer = await h.Build(more: s => s.AddSingleton<DataQueryShortcuts>(new Fixed(before: new("SELECT amt FROM q_invoice"))))
+            .AskAsync("Spending?", Caller);
+
+        Assert.Equal(DataQueryOutcome.Failed, answer.Outcome);
+        Assert.Equal(DataQueryExecutionException.InvalidQuery, answer.Code);
+        Assert.Empty(h.Turns);
+    }
+
+    [Fact]
+    public async Task When_the_model_cannot_answer_the_applications_default_statement_runs_instead()
+    {
+        var h = new Harness { AnswerReply = "2 open trips." };
+        h.SqlReplies.Enqueue("CANNOT_ANSWER");
+        h.Results.Enqueue(Rows(new Dictionary<string, object?> { ["n"] = 2 }));
+        var instead = new DataQueryShortcut("SELECT count(*) AS n FROM q_order", "My open trips");
+
+        var answer = await h.Build(more: s => s.AddSingleton<DataQueryShortcuts>(new Fixed(instead: instead))).AskAsync("What is on my plate?", Caller);
+
+        Assert.Equal(DataQueryOutcome.Answered, answer.Outcome);
+        Assert.Same(instead, answer.Shortcut);
+        Assert.Equal(["SELECT count(*) AS n FROM q_order"], h.Ran);
+    }
+
+    [Fact]
+    public async Task Without_a_default_a_question_the_model_cannot_answer_ends_so()
+    {
+        var h = new Harness();
+        h.SqlReplies.Enqueue("CANNOT_ANSWER");
+
+        var answer = await h.Build().AskAsync("Weather?", Caller);
+
+        Assert.Equal(DataQueryOutcome.CannotAnswer, answer.Outcome);
+        Assert.Null(answer.Shortcut);
+        Assert.Empty(h.Ran);
+    }
+
+    private sealed class Fixed(DataQueryShortcut? before = null, DataQueryShortcut? instead = null) : DataQueryShortcuts
+    {
+        public override ValueTask<DataQueryShortcut?> BeforeModelAsync(DataQueryContext context, ClaimsPrincipal caller, CancellationToken cancellationToken) => ValueTask.FromResult(before);
+
+        public override ValueTask<DataQueryShortcut?> InsteadOfCannotAnswerAsync(DataQueryContext context, ClaimsPrincipal caller, CancellationToken cancellationToken) => ValueTask.FromResult(instead);
+    }
+
     private sealed class Plainer : DataQueryPrompts
     {
         public override string EmptyAnswer(DataQueryContext context) => "Nothing.";
@@ -342,7 +430,7 @@ public sealed class DataQueryServiceTests
 
     private sealed class ThrowingExecutor : IDataQueryExecutor
     {
-        public Task<DataQueryResult> RunAsync(string sql, ClaimsPrincipal caller, CancellationToken cancellationToken) => throw new InvalidOperationException("not reached");
+        public Task<DataQueryResult> RunAsync(DataQueryStatement statement, ClaimsPrincipal caller, CancellationToken cancellationToken) => throw new InvalidOperationException("not reached");
     }
 
     private sealed class FixedAccess(IReadOnlyList<DataView> views) : IDataViewAccess

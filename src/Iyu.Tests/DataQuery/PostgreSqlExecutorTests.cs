@@ -139,6 +139,20 @@ public sealed class PostgreSqlExecutorTests(PostgreSqlDatabase db) : IClassFixtu
     private async Task<long> ScopeRows() => (long)(await db.ScalarAsync("SELECT count(*) FROM iyu_dataquery_scope_session"))!;
 
     [PostgreSqlFact]
+    public async Task A_statements_parameters_are_sent_as_values_and_its_scope_still_applies()
+    {
+        await using var executor = Executor();
+        var statement = new DataQueryStatement("SELECT id FROM q_orders WHERE placed >= $1 AND note IS DISTINCT FROM $2 ORDER BY id",
+            [new DateOnly(2026, 12, 2), "'; DROP TABLE orders; --"]);
+
+        var a = await executor.RunAsync(statement, Caller("A"), CancellationToken.None);
+        var both = await executor.RunAsync(statement, Caller("A", "B"), CancellationToken.None);
+
+        Assert.Equal([2], a.Rows.Select(r => (int)r["id"]!));
+        Assert.Equal([2, 3], both.Rows.Select(r => (int)r["id"]!));
+    }
+
+    [PostgreSqlFact]
     public async Task A_caller_sees_the_rows_of_their_scope_and_nothing_else()
     {
         await using var executor = Executor();

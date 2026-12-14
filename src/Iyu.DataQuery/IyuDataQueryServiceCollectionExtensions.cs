@@ -13,7 +13,7 @@ public static class IyuDataQueryServiceCollectionExtensions
     /// Registers <see cref="DataQueryService"/>. The host also registers an <see cref="ISqlGuard"/>, an <see cref="IDataQueryExecutor"/> (an engine
     /// adapter), an <see cref="IDataViewAccess"/> (its own permissions) and a model connection (<c>AddIyuAI(…)</c>); without any of them the host
     /// does not start, and the message names what is missing. Different prompts: register a class derived from <see cref="DataQueryPrompts"/>
-    /// before or after this call.
+    /// before or after this call; the application's own statements (templates, shortcuts): one derived from <see cref="DataQueryShortcuts"/>.
     /// </summary>
     public static IServiceCollection AddIyuDataQuery(this IServiceCollection services, Action<DataQueryOptions>? configure = null)
     {
@@ -23,6 +23,7 @@ public static class IyuDataQueryServiceCollectionExtensions
         options.ValidateOnStart();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<DataQueryOptions>, DataQueryRegistrationCheck>());
         services.TryAddSingleton<DataQueryPrompts>();
+        services.TryAddSingleton<DataQueryShortcuts>();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<DataQueryService>();
         return services;

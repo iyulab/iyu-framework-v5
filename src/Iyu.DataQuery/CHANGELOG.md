@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Breaking
+
+- `IDataQueryExecutor.RunAsync` takes a `DataQueryStatement` — the text and the values of its positional parameters — instead of a
+  string. An executor reads `statement.Sql` where it read the string and sends `statement.Parameters` with it. A call that passes a
+  string still compiles: a string converts to a statement without parameters.
+
+### Added
+
+- `DataQueryShortcuts`: the application's own statements in the flow — `BeforeModelAsync` (a registered template, a lookup of its own)
+  and `InsteadOfCannotAnswerAsync` (a default for a question the model cannot turn into SQL). Either offers a statement, never an
+  answer: it meets the same guard, runs as the caller and its answer meets the same evidence check; refused or rejected, it ends
+  without a rewrite. `DataQueryAnswer.Shortcut` names it; progress reports a `shortcut` step.
+- `Iyu.DataQuery.PostgreSql`: a statement's parameters are sent as values.
+
 ## [0.1.0] - 2026-12-14
 
 ### Added
