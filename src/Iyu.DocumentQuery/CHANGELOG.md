@@ -1,0 +1,29 @@
+# Changelog — Iyu.DocumentQuery
+
+`Iyu.DocumentQuery` and its index adapters (`Iyu.DocumentQuery.FluxIndex`) are versioned on their own line, separate from the other
+`Iyu.*` packages. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+### Added
+
+- `Iyu.DocumentQuery`: evidence from an application's own documents, limited to what the caller may see. The application supplies its
+  documents through `IDocumentSource` (list the ids in use, read documents by id); `AddIyuDocumentQuery<TSource>()` registers
+  `DocumentQueryService`:
+  - `SyncAsync(id)` after a document's save has committed, `DeleteAsync(id)` after its delete — the index follows; a failure leaves the
+    document saved and only its evidence late.
+  - `ReconcileAsync()` compares every document in use with the index and writes again the ones that differ; a background worker runs it
+    once after the host has started and then every `ReconcileInterval` (10 minutes by default), one process at a time.
+  - `SearchAsync(question, scopes)` searches only the given scopes (an empty list searches nothing and embeds nothing) and returns
+    `DocumentCitation`s read from the documents as they are now: a passage whose document is gone, not in use, out of scope or changed
+    since it was indexed is not returned.
+  - Every passage carries a stamp of its document's title, scope, content and the chunker's version, so a change to any of them indexes
+    the document again.
+  - The default chunker starts a passage at a Markdown heading or at a line matching `Chunking.HeadingPatterns`, and cuts a passage longer
+    than `Chunking.MaxLength` (600) at sentence ends. Replace `IDocumentChunker` to split differently.
+  - `MinScore` (none by default — the index's own default applies) and `QueryText` (an instruction around the question) are options; the
+    package ships no per-model values.
+  - Without an index adapter the host does not start, and the message names what is missing.
+- `Iyu.DocumentQuery.FluxIndex`: the index on FluxIndex with its PostgreSQL store. Its connection pool is separate from the application's
+  and small (2 by default); search closes, with a logged reason, when pgvector is older than 0.8 or when the stored vectors were made by a
+  different embedding model than the one configured.

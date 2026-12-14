@@ -40,6 +40,8 @@
     <ProjectReference Include="..\Iyu.AI.IronHive\Iyu.AI.IronHive.csproj" />
     <ProjectReference Include="..\Iyu.DataQuery\Iyu.DataQuery.csproj" />
     <ProjectReference Include="..\Iyu.DataQuery.PostgreSql\Iyu.DataQuery.PostgreSql.csproj" />
+    <ProjectReference Include="..\Iyu.DocumentQuery\Iyu.DocumentQuery.csproj" />
+    <ProjectReference Include="..\Iyu.DocumentQuery.FluxIndex\Iyu.DocumentQuery.FluxIndex.csproj" />
     <ProjectReference Include="..\Iyu.BulkImport\Iyu.BulkImport.csproj" />
     <ProjectReference Include="..\Iyu.BulkImport.EntityFrameworkCore\Iyu.BulkImport.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\Iyu.BulkImport.Excel\Iyu.BulkImport.Excel.csproj" />

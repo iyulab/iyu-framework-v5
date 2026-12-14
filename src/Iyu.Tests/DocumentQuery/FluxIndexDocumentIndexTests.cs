@@ -1,0 +1,252 @@
+using Iyu.DocumentQuery;
+using Iyu.DocumentQuery.FluxIndex;
+using Iyu.Tests.DataQuery;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using Npgsql;
+using Xunit;
+
+namespace Iyu.Tests.DocumentQuery;
+
+/// <summary>
+/// A deterministic embedding: character bigrams hashed into a small vector, so texts sharing words are close. No network, same vector for
+/// the same text.
+/// </summary>
+internal sealed class BigramEmbeddingGenerator(string modelId = "bigram-64") : IEmbeddingGenerator<string, Embedding<float>>
+{
+    public const int Dimensions = 64;
+
+    public Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(IEnumerable<string> values, EmbeddingGenerationOptions? options = null, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(values.Select(v => new Embedding<float>(Embed(v)) { ModelId = modelId })));
+
+    private static float[] Embed(string text)
+    {
+        var v = new double[Dimensions];
+        var s = text.ToLowerInvariant();
+        for (var i = 0; i < s.Length - 1; i++)
+        {
+            if (char.IsWhiteSpace(s[i]) || char.IsWhiteSpace(s[i + 1])) continue;
+            var h = unchecked((int)2166136261u);
+            h = unchecked((h ^ s[i]) * 16777619);
+            h = unchecked((h ^ s[i + 1]) * 16777619);
+            v[(int)((uint)h % Dimensions)] += 1;
+        }
+        var norm = Math.Sqrt(v.Sum(x => x * x));
+        return [.. v.Select(x => (float)(norm == 0 ? 0 : x / norm))];
+    }
+
+    public object? GetService(Type serviceType, object? serviceKey = null) =>
+        serviceKey is null && serviceType == typeof(EmbeddingGeneratorMetadata) ? new EmbeddingGeneratorMetadata("test", null, modelId, Dimensions)
+        : serviceKey is null && serviceType.IsInstanceOfType(this) ? this : null;
+
+    public void Dispose() { }
+}
+
+/// <summary>A throwaway database with the pgvector extension, dropped afterwards. Needs a server image that ships pgvector.</summary>
+public sealed class VectorDatabase : IAsyncLifetime
+{
+    public string Database { get; } = "iyu_docq_" + Guid.NewGuid().ToString("N")[..10];
+
+    public string ConnectionString => new NpgsqlConnectionStringBuilder(PostgreSqlDatabase.AdminConnectionString) { Database = Database }.ConnectionString;
+
+    public FluxIndexDocumentIndex Index(string model = "bigram-64", Action<FluxIndexDocumentQueryOptions>? configure = null)
+    {
+        var options = new FluxIndexDocumentQueryOptions
+        {
+            ConnectionString = ConnectionString,
+            Embedding = b => b.UseEmbeddingGenerator(new BigramEmbeddingGenerator(model)),
+        };
+        configure?.Invoke(options);
+        return new FluxIndexDocumentIndex(options);
+    }
+
+    public async Task InitializeAsync()
+    {
+        if (string.IsNullOrEmpty(PostgreSqlDatabase.AdminConnectionString))
+        {
+            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI")))
+                throw new InvalidOperationException("IYU_TEST_POSTGRES must be set under CI: the document index's tests need a live server.");
+            return;
+        }
+        await using (var admin = new NpgsqlConnection(PostgreSqlDatabase.AdminConnectionString))
+        {
+            await admin.OpenAsync();
+            await using var create = new NpgsqlCommand($"CREATE DATABASE {Database}", admin);
+            await create.ExecuteNonQueryAsync();
+        }
+        await using var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync();
+        await using var extension = new NpgsqlCommand("CREATE EXTENSION IF NOT EXISTS vector", connection);
+        await extension.ExecuteNonQueryAsync();
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (string.IsNullOrEmpty(PostgreSqlDatabase.AdminConnectionString)) return;
+        NpgsqlConnection.ClearAllPools();
+        await using var admin = new NpgsqlConnection(PostgreSqlDatabase.AdminConnectionString);
+        await admin.OpenAsync();
+        await using var drop = new NpgsqlCommand($"DROP DATABASE IF EXISTS {Database} WITH (FORCE)", admin);
+        await drop.ExecuteNonQueryAsync();
+    }
+}
+
+public sealed class FluxIndexDocumentIndexTests(VectorDatabase db) : IClassFixture<VectorDatabase>
+{
+    private static DocumentQueryService Service(MemoryDocumentSource source, IDocumentIndex index)
+    {
+        var options = new DocumentQueryOptions();
+        return new DocumentQueryService(source, index, new DocumentChunker(options.Chunking), Options.Create(options));
+    }
+
+    [PostgreSqlFact]
+    public async Task A_document_is_indexed_found_within_its_scope_replaced_and_deleted()
+    {
+        await using var index = db.Index();
+        var source = new MemoryDocumentSource();
+        source.Put(new SourceDocument("travel", "Travel rules", "hr", "# Hotel\nA hotel night is paid up to 100.\n# Meals\nLunch is paid up to 10."));
+        source.Put(new SourceDocument("board", "Board minutes", "board", "# Hotel\nThe board discussed the hotel contract."));
+        var service = Service(source, index);
+        Assert.Equal(IndexState.Ready, await index.CheckAsync(default));
+        Assert.True(await service.SyncAsync("travel"));
+        Assert.True(await service.SyncAsync("board"));
+        Assert.False(await service.SyncAsync("travel"));
+        Assert.Equal(2, (await index.GetPassageIdsAsync("travel", default)).Count);
+
+        var hr = await service.SearchAsync("hotel night paid", ["hr"], top: 5);
+        Assert.NotEmpty(hr);
+        Assert.All(hr, c => Assert.Equal("travel", c.DocumentId));
+        Assert.Equal("Hotel", hr[0].Heading);
+        Assert.Equal("A hotel night is paid up to 100.", hr[0].Content);
+
+        // The store applies the scope filter: the raw hits hold only the asked scope.
+        var raw = await index.SearchAsync("hotel", ["board"], 10, null, default);
+        Assert.NotEmpty(raw);
+        Assert.All(raw, h => Assert.Equal("board", h.Scope));
+
+        source.Put(new SourceDocument("travel", "Travel rules", "hr", "# Hotel\nA hotel night is paid up to 120."));
+        Assert.True(await service.SyncAsync("travel"));
+        var ids = await index.GetPassageIdsAsync("travel", default);
+        Assert.Equal(service.PassagesOf(source.Documents["travel"]).Select(p => p.Id).ToHashSet(), ids);
+        Assert.Equal("A hotel night is paid up to 120.", (await service.SearchAsync("hotel night paid", ["hr"]))[0].Content);
+
+        await service.DeleteAsync("travel");
+        Assert.Empty(await index.GetPassageIdsAsync("travel", default));
+    }
+
+    [PostgreSqlFact]
+    public async Task Search_closes_when_the_index_was_built_with_another_embedding_model()
+    {
+        // A database of its own: the recorded model is the store's, and the other tests use the shared one's.
+        var own = new VectorDatabase();
+        await own.InitializeAsync();
+        try
+        {
+            await ModelSwitchAsync(own);
+        }
+        finally
+        {
+            await own.DisposeAsync();
+        }
+    }
+
+    private static async Task ModelSwitchAsync(VectorDatabase own)
+    {
+        var source = new MemoryDocumentSource();
+        source.Put(new SourceDocument("rules", "Rules", "hr", "Overtime is paid at 150 percent."));
+        await using (var first = own.Index("model-a"))
+            await Service(source, first).SyncAsync("rules");
+
+        await using var second = own.Index("model-b");
+        var state = await second.CheckAsync(default);
+        Assert.False(state.Open);
+        Assert.Contains("model-a", state.Reason);
+        Assert.Empty(await Service(source, second).SearchAsync("overtime", ["hr"]));
+        Assert.True((await Service(source, second).ReconcileAsync()).Skipped);
+    }
+
+    [PostgreSqlFact]
+    public async Task A_host_indexes_its_documents_in_the_background_and_searches_several_scopes()
+    {
+        var own = new VectorDatabase();
+        await own.InitializeAsync();
+        try
+        {
+            var source = new MemoryDocumentSource();
+            source.Put(new SourceDocument("travel", "Travel rules", "hr", "# Hotel\nA hotel night is paid up to 100."));
+            source.Put(new SourceDocument("pay", "Pay rules", "finance", "# Hotel\nA hotel night is booked by finance."));
+            source.Put(new SourceDocument("board", "Board minutes", "board", "# Hotel\nThe board discussed the hotel night."));
+            for (var i = 0; i < 6; i++) source.Put(new SourceDocument($"note{i}", $"Note {i}", "hr", $"Parking spot {i} is reserved."));
+
+            var builder = Host.CreateApplicationBuilder();
+            builder.Services.AddSingleton(source);
+            builder.Services.AddScoped<IDocumentSource>(sp => sp.GetRequiredService<MemoryDocumentSource>());
+            builder.Services.AddIyuDocumentQueryFluxIndex(o =>
+            {
+                o.ConnectionString = own.ConnectionString;   // the default pool cap (2): the reconcile lock holds one of them
+                o.Embedding = b => b.UseEmbeddingGenerator(new BigramEmbeddingGenerator());
+            });
+            builder.Services.AddIyuDocumentQuery<MemoryDocumentSource>(o => { o.ReconcileInterval = TimeSpan.Zero; o.ReconcileBatchSize = 4; });
+            using var host = builder.Build();
+            await host.StartAsync();
+            var index = host.Services.GetRequiredService<IDocumentIndex>();
+            var deadline = DateTime.UtcNow.AddSeconds(60);
+            while ((await index.GetPassageIdsAsync("note5", default)).Count == 0 && DateTime.UtcNow < deadline) await Task.Delay(100);
+
+            await using var scope = host.Services.CreateAsyncScope();
+            var service = scope.ServiceProvider.GetRequiredService<DocumentQueryService>();
+            var both = await service.SearchAsync("hotel night", ["hr", "finance"], top: 10);
+            Assert.Contains(both, c => c.DocumentId == "travel");                       // hr
+            Assert.Contains(both, c => c.DocumentId == "pay");                          // finance
+            Assert.All(both, c => Assert.Contains(c.Scope, new[] { "hr", "finance" }));  // never board
+            Assert.All(both, c => Assert.InRange(c.Score, -1, 1));
+
+            var raw = await index.SearchAsync("hotel night", ["hr", "finance"], 10, null, default);
+            Assert.Equal(["finance", "hr"], raw.Select(h => h.Scope).Distinct().Order());   // the store matches any of the scopes
+            Assert.Empty(await index.SearchAsync("hotel night", ["hr", "finance"], 10, 0.999, default));
+
+            var pass = await service.ReconcileAsync();
+            Assert.Equal(new DocumentReconcileResult(9, 0, 0), pass);     // the background pass already wrote all nine
+            await host.StopAsync();
+        }
+        finally
+        {
+            await own.DisposeAsync();
+        }
+    }
+
+    [PostgreSqlFact]
+    public async Task One_process_reconciles_at_a_time()
+    {
+        await using var a = db.Index();
+        await using var b = db.Index();
+        await using (var held = await a.TryLockReconcileAsync(default))
+        {
+            Assert.NotNull(held);
+            Assert.Null(await b.TryLockReconcileAsync(default));
+        }
+        await using var again = await b.TryLockReconcileAsync(default);
+        Assert.NotNull(again);
+    }
+
+    [PostgreSqlFact]
+    public async Task The_index_pool_is_separate_named_and_capped()
+    {
+        var options = new FluxIndexDocumentQueryOptions { ConnectionString = db.ConnectionString, Embedding = _ => { } };
+        var pooled = new NpgsqlConnectionStringBuilder(FluxIndexDocumentIndex.PoolConnectionString(options));
+        Assert.Equal(("iyu-document-query", 2, false), (pooled.ApplicationName, pooled.MaxPoolSize, pooled.Enlist));
+        await using var index = db.Index();
+        Assert.True(await index.PgvectorVersionAsync(default) >= FluxIndexDocumentIndex.MinimumPgvector);
+    }
+
+    [Fact]
+    public void Missing_settings_are_refused_at_registration()
+    {
+        Assert.Throws<InvalidOperationException>(() => FluxIndexDocumentIndex.Validate(new FluxIndexDocumentQueryOptions { Embedding = _ => { } }));
+        Assert.Throws<InvalidOperationException>(() => FluxIndexDocumentIndex.Validate(new FluxIndexDocumentQueryOptions { ConnectionString = "Host=x" }));
+        Assert.Throws<InvalidOperationException>(() => FluxIndexDocumentIndex.Validate(
+            new FluxIndexDocumentQueryOptions { ConnectionString = "Host=x", Embedding = _ => { }, MaxPoolSize = 0 }));
+    }
+}

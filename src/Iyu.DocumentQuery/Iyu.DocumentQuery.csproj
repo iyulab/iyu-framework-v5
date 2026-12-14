@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Evidence from an application's own documents, limited to what the caller may see: documents are split into passages and kept in an index that follows the application's document table, a search runs only over the caller's scopes, and every passage it returns is checked against the document as it is now — still in use, still in scope, unchanged — before it is given as a citation. The application supplies the documents through one port; an index adapter (Iyu.DocumentQuery.FluxIndex) supplies the index.</Description>
+    <PackageTags>iyu;ai;rag;retrieval;citations</PackageTags>
+    <RootNamespace>Iyu.DocumentQuery</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Iyu.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -243,6 +243,8 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.AI.IronHive` | `UseIronHive` — the model provider for `Iyu.AI` over IronProw and IronHive: any OpenAI-compatible service the host names, with its own address, key and model, and FluxGuard on requests and answers when the host turns it on |
 | `Iyu.DataQuery` | `PostgreSqlGuard`, `AnswerEvidence`, `CodeBlock` — questions about the application's data answered from what the caller may see: a guard for the SQL a model writes, a check that an answer states only what its result holds, the code block out of a model's reply, and `AddIyuDataQuery` — the flow that joins them over the host's model connection and an engine adapter's read-only executor (see «Questions about data») |
 | `Iyu.DataQuery.PostgreSql` | `AddIyuDataQueryPostgreSql` — the PostgreSQL executor: a statement runs as a read role that can read only the registered views, in a read-only transaction with a time limit, with the caller's scope where the views read it and the statement cannot reach it; the role's bounds are checked on every run. Same line as `Iyu.DataQuery` |
+| `Iyu.DocumentQuery` | `AddIyuDocumentQuery<TSource>` — questions answered from the application's own documents: an index that follows the document table, search only over the caller's scopes, and every citation checked against the document as it is now |
+| `Iyu.DocumentQuery.FluxIndex` | `AddIyuDocumentQueryFluxIndex` — the index on FluxIndex's PostgreSQL (pgvector) store, with a pool of its own; search closes when pgvector is too old or the embedding model changed |
 | `Iyu.Notifications` | `AddIyuNotifications` — host-neutral notification routing: events declared in code, recipients resolved from users and roles (and from kinds the application resolves itself), an inbox with read and handled state, and a record of events nobody could be reached for; assumes no storage technology (see «Telling people what happened») |
 | `Iyu.Notifications.EntityFrameworkCore` | `AddIyuNotifications<TContext, TInbox, TUnreached, TTarget>` — the inbox, the unreached record and the administrators' target table over the application's own Entity Framework tables (and, with a fifth type, their per-event switches). Reference it only if they live in your `DbContext` |
 | `Iyu.UBoard` | `AddIyuUBoard(o => o.Boards().Screen())` — host-neutral board storage and the screen that manages boards: boards as opaque JSON documents, an append-only revision history, saves that name the revision they worked from, a publication pointer with a history to fall back through, access rules the application owns, a port for an assistant's chat, and a list-and-editor screen the package carries; assumes no storage technology (see «Keeping boards and their history») |
@@ -3076,6 +3078,53 @@ var evidence = AnswerEvidence.Check(answer, new { rows, totals = AnswerEvidence.
   and group counts a summary may state count only when they are in the evidence (`TotalsOf`, `CountsOf`). `EvidenceLanguage.Korean`
   also reads Korean dates, day ranges, ranks and 만 · 억 amounts.
 - **`CodeBlock.Extract(reply, "sql")`** takes the one block to use out of a model's reply, whatever its fences and explanation.
+
+## Evidence from documents (`Iyu.DocumentQuery`)
+
+A question answered from an application's own documents — rules, manuals, notices — needs passages to cite, and a citation is only
+worth giving if the caller may read the document and the document still says it. An index is a copy, and a copy lags: a save it has
+not seen yet, a delete that failed, a document moved to another department. `Iyu.DocumentQuery` keeps the index following the
+application's document table, and decides every citation from the document as it is now, never from the index alone.
+
+```csharp
+builder.Services.AddIyuDocumentQueryFluxIndex(o =>                    // the index, in the application's PostgreSQL (pgvector 0.8 or later)
+{
+    o.ConnectionString = appConnectionString;
+    o.Embedding = b => b.UseEmbeddingGenerator(embeddingGenerator);   // the module ships no model
+});
+builder.Services.AddIyuDocumentQuery<MyDocuments>(o => o.MinScore = 0.35);   // MyDocuments : IDocumentSource, over your own table
+
+await documentQuery.SyncAsync(document.Id);                           // after the document's own save has committed
+var citations = await documentQuery.SearchAsync(question, scopesOfThisCaller);
+// each: DocumentId, Title, Scope, Heading, Seq, Content (read from the document now), Score
+```
+
+- **The application's documents stay the application's.** `IDocumentSource` reads them — `GetAsync(ids)` returns each as
+  `SourceDocument(Id, Title, Scope, Content, Active)`, and `ListActiveIdsAsync(after, limit)` pages the ids of those in use. It is
+  registered scoped, so it can use the application's `DbContext`. A document id may not contain `:`.
+- **A passage carries the document's stamp.** Documents are split into passages (`DocumentChunker`: a new passage at each Markdown
+  heading and at any line `Chunking.HeadingPatterns` matches, cut at sentence ends past `Chunking.MaxLength`, default 600 characters).
+  Each passage's id holds a stamp of the document's title, scope, content and the chunker's settings, so the set of ids alone says
+  whether the index matches the document. `SyncAsync` writes only when it does not, and removes the passages of a document that is
+  gone or out of use.
+- **Search returns only what the caller may see, as it is now.** An empty list of scopes searches nothing — there is no unfiltered
+  search. The index filters by the caller's scopes, and then every hit is checked against the document read again: a document no
+  longer in use, moved out of the caller's scopes or changed since the passage was indexed gives no citation. The citation's text
+  is the document's current passage, not the indexed copy. `MinScore` drops weak hits; its right value depends on the embedding model
+  and the documents, so measure it on your own questions. `QueryText` wraps a question before it is embedded, for models that want an
+  instruction on the query side only.
+- **The index catches up by itself.** A save whose `SyncAsync` failed is saved all the same; only its evidence is late. A background
+  reconcile runs once the host has started (never during start-up) and then every `ReconcileInterval` (default 10 minutes; zero runs
+  the first pass only; `BackgroundReconcile = false` turns it off), pages the documents in use and repairs what differs. One process
+  reconciles at a time (a PostgreSQL advisory lock); a document that fails is counted and tried again next time.
+  `ReconcileAsync()` runs a pass on demand and says what it did. The passages of a document deleted while its delete failed stay in
+  the index until `DeleteAsync(id)` removes them; search never returns them.
+- **Search closes rather than answer wrongly** (`Iyu.DocumentQuery.FluxIndex`). When the database's pgvector is older than 0.8 (a
+  filtered search could return fewer passages than asked) or the stored vectors were made by another embedding model than the
+  configured one, search returns nothing and reconcile does not run, with the reason logged; switch the index to the new model with
+  FluxIndex first. The index uses a connection pool of its own (`MaxPoolSize`, default 2, named by `ApplicationName`), which counts
+  against the role's connection limit beside the application's pool. `AutoMigrate = false` when a schema tool owns the database.
+- **Without an index adapter the host does not start**, and the message names what is missing.
 
 ## Importing tables people fill in (`Iyu.BulkImport`)
 
