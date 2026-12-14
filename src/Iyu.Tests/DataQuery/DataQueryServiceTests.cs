@@ -207,6 +207,43 @@ public sealed class DataQueryServiceTests
     }
 
     [Fact]
+    public async Task A_cut_off_result_gives_no_totals_counts_or_row_count_to_state()
+    {
+        IReadOnlyDictionary<string, object?>[] first = [.. Enumerable.Range(1, 3).Select(i => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?>
+            { ["category"] = "TRV", ["amount"] = 100m * i })];
+        DataQueryResult CutOff(string _) => new(["category", "amount"], first, Truncated: true);
+
+        async Task<(DataQueryAnswer Answer, Harness H)> Ask(string reply)
+        {
+            var h = new Harness { AnswerReply = reply };
+            h.SqlReplies.Enqueue("SELECT category, amount FROM q_invoice");
+            h.Results.Enqueue(CutOff);
+            return (await h.Build().AskAsync("Lines?", Caller), h);
+        }
+
+        var (sum, h) = await Ask("The lines add up to 600.");
+        Assert.Equal(DataQueryOutcome.Unverified, sum.Outcome);
+        Assert.DoesNotContain("Totals:", h.Turns[1].LastUserText);
+        Assert.Contains("the result has more", h.Turns[1].LastUserText);
+        Assert.Equal(DataQueryOutcome.Unverified, (await Ask("There are 3 lines.")).Answer.Outcome);
+        Assert.Equal(DataQueryOutcome.Answered, (await Ask("The largest line shown is 300.")).Answer.Outcome);
+    }
+
+    [Theory]
+    [InlineData("CANNOT_ANSWER.")]
+    [InlineData("CANNOT_ANSWER — the views hold no weather.")]
+    [InlineData("```sql\nCANNOT_ANSWER\n```")]
+    public async Task The_cannot_answer_mark_is_read_as_the_replys_first_word(string reply)
+    {
+        var h = new Harness();
+        h.SqlReplies.Enqueue(reply);
+        Assert.Equal(DataQueryOutcome.CannotAnswer, (await h.Build().AskAsync("Weather tomorrow?", Caller)).Outcome);
+    }
+
+    [Fact]
+    public void A_word_that_only_starts_with_the_mark_is_not_it() => Assert.False(new DataQueryPrompts().SaysCannotAnswer("CANNOT_ANSWERS"));
+
+    [Fact]
     public async Task Rewrites_zero_asks_once()
     {
         var h = new Harness();
@@ -242,7 +279,7 @@ public sealed class DataQueryServiceTests
         var prompt = h.Turns[1].LastUserText;
         Assert.Contains("\"amount\":600", prompt);
         Assert.DoesNotContain("unit_price\":42", prompt);
-        Assert.Contains("Rows: 3 (cut off)", prompt);
+        Assert.Contains("Rows: 3, the first 2 shown (cut off)", prompt);
         Assert.DoesNotContain("\"amount\":300", prompt);
     }
 

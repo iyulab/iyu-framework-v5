@@ -9,7 +9,10 @@ namespace Iyu.DataQuery;
 /// </summary>
 /// <remarks>
 /// An implementation sets <c>standard_conforming_strings = on</c> (or its engine's equivalent) for the transaction, because the guard's
-/// reading of string literals assumes it; it sends the statement as one command, never splits it, and caps the rows it returns.
+/// reading of string literals assumes it; it sends the statement as one command, never splits it, and caps the rows it returns. The guard
+/// passes one trailing semicolon and a trailing line comment, so an implementation that wraps the statement (to cap rows) drops that
+/// semicolon and puts the statement on lines of its own, so a comment cannot swallow what follows it. It reports a cut-off result as
+/// <see cref="DataQueryResult.Truncated"/>.
 /// </remarks>
 public interface IDataQueryExecutor
 {

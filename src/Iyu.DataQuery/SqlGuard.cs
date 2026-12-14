@@ -49,6 +49,8 @@ public interface ISqlGuard
 {
     /// <summary>Checks one statement against the views the caller may read.</summary>
     /// <param name="sql">The statement as the model wrote it.</param>
-    /// <param name="allowedViews">The registered views this caller may read.</param>
+    /// <param name="allowedViews">The registered views this caller may read — every one of them registered with the guard.</param>
+    /// <exception cref="ArgumentException">A view in <paramref name="allowedViews"/> is not registered: the host's two lists disagree, which a
+    /// refusal would hide as the model's mistake.</exception>
     SqlGuardResult Check(string sql, IReadOnlyCollection<string> allowedViews);
 }

@@ -112,6 +112,8 @@ public sealed class PostgreSqlGuard : ISqlGuard
     public SqlGuardResult Check(string sql, IReadOnlyCollection<string> allowedViews)
     {
         ArgumentNullException.ThrowIfNull(allowedViews);
+        if (allowedViews.FirstOrDefault(v => !_views.Contains(v)) is { } unregistered)
+            throw new ArgumentException($"The view '{unregistered}' is allowed for the caller but not registered with the guard.", nameof(allowedViews));
         var views = new List<string>();
         var functions = new List<string>();
         try

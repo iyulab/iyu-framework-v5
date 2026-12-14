@@ -24,8 +24,9 @@ public sealed class AnswerEvidenceTests
         var bad = AnswerEvidence.Check("2026-10 total is 2,550,000", new { rows, count = 2, period = new { from = "2026-10-01", to = "2026-10-31" } });
         Assert.False(bad.Ok);
         Assert.Equal(["2550000"], bad.Unknown);
-        // Trailing decimal zeros are the same value (numeric(14,2) 12.50 = 12.5).
+        // Trailing decimal zeros are the same value (numeric(14,2) 12.50 = 12.5), on either side.
         Assert.True(AnswerEvidence.Check("12.5 on hand", new { rows = new[] { new Dictionary<string, object?> { ["on_hand"] = 12.50m } } }).Ok);
+        Assert.True(AnswerEvidence.Check("12.50 on hand", new { rows = new[] { new Dictionary<string, object?> { ["on_hand"] = 12.5m } } }).Ok);
     }
 
     [Fact]
@@ -114,6 +115,15 @@ public sealed class AnswerEvidenceTests
         Assert.True(AnswerEvidence.Check("38 requests are past their limit.", json).Ok);
         Assert.True(AnswerEvidence.Check("38 requests are past their limit.", new { overdueRequests = delays }).Ok);
         Assert.Equal(["39"], AnswerEvidence.Check("39 requests are past their limit.", json).Unknown);
+    }
+
+    [Fact]
+    public void A_partial_list_gives_its_items_but_not_its_length()
+    {
+        var rows = Enumerable.Range(1, 3).Select(i => new Dictionary<string, object?> { ["amount"] = 1000m * i }).ToList();
+        Assert.True(AnswerEvidence.Check("The largest shown is 3,000.", new { rows = new PartialList(rows) }).Ok);
+        Assert.Equal(["3"], AnswerEvidence.Check("There are 3 lines.", new { rows = new PartialList(rows) }).Unknown);
+        Assert.True(AnswerEvidence.Check("There are 3 lines.", new { rows }).Ok);
     }
 
     [Fact]

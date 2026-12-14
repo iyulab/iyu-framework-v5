@@ -48,6 +48,13 @@ public sealed class EvidenceLanguage
 public sealed record CountedValues(IReadOnlyCollection<int> Values);
 
 /// <summary>
+/// A list cut off before its end — the first rows of a larger result. Its items count as evidence; its length does not, because «N rows» of
+/// a cut-off list is not a fact about the whole.
+/// </summary>
+/// <param name="Items">The items there are.</param>
+public sealed record PartialList(System.Collections.IEnumerable Items);
+
+/// <summary>
 /// Checks that an answer written from a query result states nothing the result does not hold. The answer and the evidence are read into the
 /// same tokens: a UUID or a code (a word that starts with a letter and holds a digit, such as <c>KX480</c> or <c>R7-QC-2</c>) is compared
 /// whole and its digits are not numbers; a date or a month is compared with the evidence's dates (date values, date text, a period given);
@@ -333,6 +340,9 @@ public static partial class AnswerEvidence
             case bool or Guid: return;
             case CountedValues counted:
                 foreach (var n in counted.Values) AddNumber(n, pool);
+                return;
+            case PartialList partial:
+                foreach (var x in partial.Items) Add(x, pool, depth + 1, language);
                 return;
             case JsonNode node: AddJson(node, pool, depth, language); return;
             case JsonElement el: AddJson(JsonNode.Parse(el.GetRawText()), pool, depth, language); return;

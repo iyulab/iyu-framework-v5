@@ -108,6 +108,13 @@ public sealed class SqlGuardTests
     }
 
     [Fact]
+    public void A_caller_view_the_guard_does_not_know_is_the_hosts_error_not_a_refusal()
+    {
+        var e = Assert.Throws<ArgumentException>(() => Guard.Check("SELECT 1", ["q_order", "q_orders"]));
+        Assert.Contains("q_orders", e.Message);
+    }
+
+    [Fact]
     public void Ordinary_aggregate_questions_pass()
     {
         Passes("SELECT category, sum(amount) AS total FROM q_invoice WHERE status = 'PAID' GROUP BY category ORDER BY total DESC");

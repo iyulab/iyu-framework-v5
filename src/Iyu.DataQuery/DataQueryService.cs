@@ -117,7 +117,7 @@ public sealed class DataQueryService(
             var reply = await chat.GetResponseAsync(conversation, new ChatOptions().WithPurpose(SqlPurpose), cancellationToken).ConfigureAwait(false);
             var sql = CodeBlock.Extract(reply.Text, "sql");
             progress?.Report(new DataQueryStage("sql", sql));
-            if (sql.Trim() == prompts.CannotAnswerMark) return Ended(DataQueryOutcome.CannotAnswer);
+            if (prompts.SaysCannotAnswer(sql)) return Ended(DataQueryOutcome.CannotAnswer);
 
             var check = guard.Check(sql, allowed);
             progress?.Report(new DataQueryStage("guard", check.Code ?? "ok"));
@@ -158,7 +158,9 @@ public sealed class DataQueryService(
     private async Task<DataQueryAnswer> AnswerAsync(DataQueryContext context, string sql, IReadOnlyList<string> read, DataQueryResult result,
         DataQueryOptions settings, IProgress<DataQueryStage>? progress, CancellationToken cancellationToken)
     {
-        var totals = AnswerEvidence.TotalsOf(result.Rows);
+        // A result the executor cut off holds the first rows only: their sums, counts and number are not the whole's, so they are neither
+        // offered to the model nor accepted from it. Below the cap the totals are of every row, also those the prompt does not carry.
+        var totals = result.Truncated ? new Dictionary<string, decimal>() : AnswerEvidence.TotalsOf(result.Rows);
         // The prompt names only totals that mean something; the check accepts any right value.
         var notAdditive = context.Views.Where(v => read.Contains(v.Name)).SelectMany(v => v.Columns).Where(c => !c.Additive).Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
         var shownTotals = totals.Where(t => !notAdditive.Contains(t.Key)).ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal);
@@ -170,7 +172,9 @@ public sealed class DataQueryService(
         var reply = await chat.GetResponseAsync(messages, new ChatOptions().WithPurpose(AnswerPurpose), cancellationToken).ConfigureAwait(false);
         progress?.Report(new DataQueryStage("answer", null));
 
-        var evidence = new { question = context.Question, rows = result.Rows, count = result.Rows.Count, totals, counted = AnswerEvidence.CountsOf(result.Rows) };
+        object evidence = result.Truncated
+            ? new { question = context.Question, rows = new PartialList(result.Rows) }
+            : new { question = context.Question, rows = result.Rows, count = result.Rows.Count, totals, counted = AnswerEvidence.CountsOf(result.Rows) };
         var verdict = AnswerEvidence.Check(reply.Text, evidence, settings.Language);
         progress?.Report(new DataQueryStage("check", verdict.Ok ? "ok" : "unverified"));
         return verdict.Ok

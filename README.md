@@ -2948,10 +2948,16 @@ var answer = await dataQuery.AskAsync("Spending by category last month?", user, 
   from the result (purpose `data-query-answer`) → the evidence check. One rewrite (`Rewrites`) when the guard caught a slip — a
   made-up view, something unreadable, a function off the list — or the database rejected the statement; a reach for a table, a view
   outside the caller's set or a write ends the question with no second try. No rows is said without the model. An answer that states
-  something its result does not hold is withheld as `Unverified`, and the rows are there to show instead.
+  something its result does not hold is withheld as `Unverified`, and the rows are there to show instead. A result the executor cut
+  off gives the model no totals, and its sums, counts and row count are not accepted from the answer — they would be of the first
+  rows, not the whole.
+- **One list of views.** The caller's views must all be registered with the guard; one that is not throws, because a refusal would
+  pass the host's mismatch off as the model's mistake.
 - **The executor is the boundary** (`IDataQueryExecutor`, an engine adapter): a read role's own connection, a read-only transaction
   with a time limit, the caller's scope where the views read it, a cap on rows. Its failures have codes (`invalid_query`,
-  `timed_out`, `denied`, `busy`, `unavailable`); it never falls back to the application's own connection.
+  `timed_out`, `denied`, `busy`, `unavailable`); it never falls back to the application's own connection. The guard lets one trailing
+  semicolon and a trailing line comment through, so an executor that wraps the statement drops the one and puts the statement on
+  lines of its own.
 - **The words are the host's to change.** `DataQueryPrompts` holds every prompt in plain English; derive from it and register the
   derived class for another language or vocabulary. `progress` reports each step (`sql`, `guard`, `rewrite`, `run`, `answer`,
   `check`) with what is safe to show.

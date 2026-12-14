@@ -43,7 +43,18 @@ public class DataQueryPrompts
     /// <summary>The system prompt for writing the answer from the result.</summary>
     public virtual string AnswerInstructions(DataQueryContext context) =>
         "Answer the user's question from the query result below, in a few sentences. State only numbers, dates and codes that appear in the "
-        + "result or the totals given; do not compute new ones. Use the labels of coded values. If the result was cut off, say the answer covers the rows shown.";
+        + "result or the totals given; do not compute new ones. Use the labels of coded values. If the result was cut off, say the answer covers "
+        + "the rows shown and state no total or count of the whole.";
+
+    /// <summary>Whether the model's reply to the SQL prompt says the views cannot answer: <see cref="CannotAnswerMark"/> as the reply's first
+    /// word, whatever follows it.</summary>
+    public virtual bool SaysCannotAnswer(string reply)
+    {
+        ArgumentNullException.ThrowIfNull(reply);
+        var text = reply.TrimStart();
+        return text.StartsWith(CannotAnswerMark, StringComparison.Ordinal)
+            && (text.Length == CannotAnswerMark.Length || !(char.IsLetterOrDigit(text[CannotAnswerMark.Length]) || text[CannotAnswerMark.Length] == '_'));
+    }
 
     /// <summary>The user prompt carrying the question, the result (at most <paramref name="rowsShown"/> rows) and the totals of columns that add up.</summary>
     public virtual string AnswerPrompt(DataQueryContext context, DataQueryResult result, int rowsShown, IReadOnlyDictionary<string, decimal> totals)
@@ -54,7 +65,9 @@ public class DataQueryPrompts
         var shown = result.Rows.Take(rowsShown).ToList();
         var sb = new StringBuilder();
         sb.AppendLine(CultureInfo.InvariantCulture, $"Question: {context.Question}");
-        sb.AppendLine(CultureInfo.InvariantCulture, $"Rows: {result.Rows.Count}{(result.Truncated || shown.Count < result.Rows.Count ? " (cut off)" : "")}");
+        sb.AppendLine(result.Truncated
+            ? string.Create(CultureInfo.InvariantCulture, $"Rows: the first {result.Rows.Count} only — the result has more (cut off)")
+            : string.Create(CultureInfo.InvariantCulture, $"Rows: {result.Rows.Count}{(shown.Count < result.Rows.Count ? $", the first {shown.Count} shown (cut off)" : "")}"));
         sb.AppendLine("Result (JSON):");
         sb.AppendLine(JsonSerializer.Serialize(shown));
         if (totals.Count > 0) sb.AppendLine(CultureInfo.InvariantCulture, $"Totals: {JsonSerializer.Serialize(totals)}");
