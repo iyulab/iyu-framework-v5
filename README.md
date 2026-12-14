@@ -2945,7 +2945,7 @@ builder.Services.AddIyuDataQueryPostgreSql(registry, o =>            // the guar
 builder.Services.AddIyuDataQuery(o => o.Language = EvidenceLanguage.Korean);
 
 var answer = await dataQuery.AskAsync("Spending by category last month?", user, progress);
-// answer.Outcome: Answered | Empty | Unverified (show answer.Result) | CannotAnswer | Refused | Failed | NoViews
+// answer.Outcome: Answered | Empty | Unverified (show answer.Result) | CannotAnswer | Refused | Failed | NoViews | Branched | AskSeparately
 ```
 
 - **The flow.** The caller's views (`IDataViewAccess` — names, a description the model reads, columns with their codes, which columns
@@ -2982,8 +2982,8 @@ var answer = await dataQuery.AskAsync("Spending by category last month?", user, 
   connection may — the password goes to the server only as a SCRAM verifier — revokes and grants; turn it off when the database's
   owner does that, and apply `PostgreSqlDataQuerySetup.ScopeObjectsSql(options)` with the schema when the views are applied from files.
 - **The words are the host's to change.** `DataQueryPrompts` holds every prompt in plain English; derive from it and register the
-  derived class for another language or vocabulary. `progress` reports each step (`shortcut`, `sql`, `guard`, `period`, `rewrite`,
-  `run`, `answer`, `check`) with what is safe to show.
+  derived class for another language or vocabulary. `progress` reports each step (`split`, `branch`, `shortcut`, `sql`, `guard`,
+  `period`, `rewrite`, `run`, `answer`, `check`) with what is safe to show.
 - **The application's own statements.** Derive from `DataQueryShortcuts` and register the derived class: `BeforeModelAsync` offers a
   statement before the model is asked — a template an administrator registered, a lookup of the application's own — and
   `InsteadOfCannotAnswerAsync` one to run when the model says the views cannot answer. Both offer a statement, never an answer: it
@@ -2997,6 +2997,13 @@ var answer = await dataQuery.AskAsync("Spending by category last month?", user, 
   the state now — and `answer.PeriodIsNow` says so. Otherwise the first statement runs, `answer.PeriodIgnored` is set and the answer is
   told not to present the result as that period's. `answer.Period` is the period when the statement used it; `context.Period` reaches
   `DataQueryShortcuts` for a template to bind.
+- **Questions that ask several things.** A question the model cannot turn into one statement — or one `DataQueryPrompts.LooksCompound`
+  says asks several things (the default says none does; telling is a language's) — is split once by the model (purpose
+  `data-query-split`, at most `MaxBranches`, default 3; below 2 never). Each part takes the whole road on its own — shortcuts, period,
+  guard, evidence — and is never split again. `Branched`: `answer.Parts` holds each part's answer and `answer.Text` joins them.
+  `AskSeparately`: no part could be answered, and `answer.FollowUps` holds the parts to ask one at a time.
+- **Something to offer instead.** A question that cannot be answered (`CannotAnswer`, or a made-up view twice) carries
+  `answer.FollowUps` — the labels of the caller's views by default; override `DataQueryPrompts.Suggestions` to offer whole questions.
 - **The pieces stand alone.** The guard, the evidence check and `CodeBlock` run without the flow:
 
 ```csharp

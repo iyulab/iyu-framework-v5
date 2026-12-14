@@ -125,6 +125,47 @@ public class DataQueryPrompts
         return sb.ToString();
     }
 
+    /// <summary>Whether <paramref name="question"/> plainly asks several things at once («progress, delays and costs last week») — then it is
+    /// split before a statement is written. Telling so is a language's: the default says no, and a question is split only when the model
+    /// says the views cannot answer it.</summary>
+    public virtual bool LooksCompound(string question) => false;
+
+    /// <summary>The system prompt that splits a question asking several things into questions asking one each.</summary>
+    public virtual string SplitInstructions(DataQueryContext context, int maxParts)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return string.Create(CultureInfo.InvariantCulture,
+            $"If the user's question about data asks several different things at once, split it into at most {maxParts} short questions that each ask one thing. ")
+            + "Name in each the data it reads, by one of these: " + string.Join(", ", context.Views.Select(v => v.Label)) + ". "
+            + "Keep conditions such as periods and subjects in every question. If it asks one thing, give an empty list. "
+            + "Reply with JSON only: {\"questions\": [\"...\"]}";
+    }
+
+    /// <summary>The questions in the model's reply to <see cref="SplitInstructions"/>; empty when it gave none or none can be read.</summary>
+    public virtual IReadOnlyList<string> ParseSplit(string reply)
+    {
+        ArgumentNullException.ThrowIfNull(reply);
+        try
+        {
+            using var json = JsonDocument.Parse(CodeBlock.Extract(reply, "json"));
+            return json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("questions", out var list) && list.ValueKind == JsonValueKind.Array
+                ? [.. list.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!)]
+                : [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>What to offer a caller whose question could not be answered — choices that would be. The default: the names of the views
+    /// they may query. An application offers whole questions in its own words.</summary>
+    public virtual IReadOnlyList<string> Suggestions(DataQueryContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return [.. context.Views.Select(v => v.Label).Distinct(StringComparer.Ordinal)];
+    }
+
     /// <summary>The answer when the statement found no rows — said without the model.</summary>
     public virtual string EmptyAnswer(DataQueryContext context) => "No data matches the question.";
 

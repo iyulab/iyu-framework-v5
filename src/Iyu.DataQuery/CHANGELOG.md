@@ -23,6 +23,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   it names the period and passes the guard. A period that includes today may be the state now (`KEEP`, `PeriodIsNow`); otherwise an
   unfiltered result is answered as not that period's (`PeriodIgnored`). `DataQueryAnswer.Period`, the `period` progress step, and the
   period's days accepted as evidence. `DataQueryContext` carries `Period`.
+- Questions that ask several things: split once by the model (`SplitPurpose`, `MaxBranches`, default 3) when it cannot write one
+  statement, or first when `DataQueryPrompts.LooksCompound` says so (default: never). Each part takes the whole flow on its own and is
+  not split again. New outcomes `Branched` (`Parts`, joined `Text`) and `AskSeparately` (`FollowUps` = the parts).
+- `DataQueryAnswer.FollowUps` on a question that cannot be answered: `DataQueryPrompts.Suggestions`, by default the labels of the
+  caller's views.
 
 ## [0.1.0] - 2026-12-14
 

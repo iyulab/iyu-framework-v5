@@ -39,6 +39,8 @@ public sealed class DataQueryServiceTests
         public List<IReadOnlyList<object?>> Parameters { get; } = [];
         public Queue<string> SqlReplies { get; } = new();
         public string AnswerReply { get; set; } = "";
+        public Queue<string> AnswerReplies { get; } = new();
+        public Queue<string> SplitReplies { get; } = new();
         public Queue<Func<string, DataQueryResult>> Results { get; } = new();
         public IReadOnlyList<DataView> Views { get; set; } = [Expense, Trip];
 
@@ -48,7 +50,12 @@ public sealed class DataQueryServiceTests
             services.AddIyuAI().UseScripted(turn =>
             {
                 Turns.Add(turn);
-                return turn.Purpose == DataQueryService.SqlPurpose ? SqlReplies.Dequeue() : AnswerReply;
+                return turn.Purpose switch
+                {
+                    DataQueryService.SqlPurpose => SqlReplies.Dequeue(),
+                    DataQueryService.SplitPurpose => SplitReplies.Count > 0 ? SplitReplies.Dequeue() : "{\"questions\": []}",
+                    _ => AnswerReplies.Count > 0 ? AnswerReplies.Dequeue() : AnswerReply,
+                };
             });
             var options = new PostgreSqlGuardOptions { ViewPrefix = "q_" };
             options.Views.UnionWith(["q_invoice", "q_order", "q_payroll"]);
@@ -518,6 +525,93 @@ public sealed class DataQueryServiceTests
         Assert.True(ThisWeek.IsUsedBy("SELECT * FROM q_order WHERE departed >= $1 OR departed < '2026-12-21'"));
         Assert.False(ThisWeek.IsUsedBy("SELECT * FROM q_order WHERE departed >= current_date"));
         Assert.Throws<ArgumentException>(() => new DataQueryPeriod(new DateOnly(2026, 12, 2), new DateOnly(2026, 12, 1)));
+    }
+
+    [Fact]
+    public async Task A_question_the_application_says_asks_several_things_is_split_and_each_part_answered_on_its_own_road()
+    {
+        var h = new Harness();
+        h.SplitReplies.Enqueue("```json\n{\"questions\": [\"Expenses by category?\", \"How many trips?\"]}\n```");
+        h.SqlReplies.Enqueue("SELECT category, sum(amount) AS total FROM q_invoice GROUP BY category");
+        h.SqlReplies.Enqueue("SELECT count(*) AS n FROM q_order");
+        h.Results.Enqueue(Rows(TwoCategories));
+        h.Results.Enqueue(Rows(new Dictionary<string, object?> { ["n"] = 4 }));
+        h.AnswerReplies.Enqueue("Travel 1,350,000, operations 1,200,000.");
+        h.AnswerReplies.Enqueue("4 trips.");
+        var stages = new List<DataQueryStage>();
+
+        var answer = await h.Build(more: s => s.AddSingleton<DataQueryPrompts, Compound>())
+            .AskAsync("Expenses and trips?", Caller, new SyncProgress(stages));
+
+        Assert.Equal(DataQueryOutcome.Branched, answer.Outcome);
+        Assert.Equal(["Expenses by category?", "How many trips?"], answer.Parts.Select(p => p.Question));
+        Assert.All(answer.Parts, p => Assert.Equal(DataQueryOutcome.Answered, p.Outcome));
+        Assert.Equal("Travel 1,350,000, operations 1,200,000.\n\n4 trips.", answer.Text);
+        Assert.Equal(["q_invoice", "q_order"], answer.Views);
+        Assert.Equal(DataQueryService.SplitPurpose, h.Turns[0].Purpose);
+        Assert.Single(h.Turns, t => t.Purpose == DataQueryService.SplitPurpose);
+        Assert.Equal(["split", "branch", "branch"], stages.Select(st => st.Name));
+    }
+
+    [Fact]
+    public async Task A_question_the_model_cannot_answer_is_split_once_and_unanswerable_parts_are_offered_one_at_a_time()
+    {
+        var h = new Harness();
+        h.SqlReplies.Enqueue("CANNOT_ANSWER");
+        h.SplitReplies.Enqueue("{\"questions\": [\"Progress?\", \"Delays?\", \"Progress?\"]}");
+        h.SqlReplies.Enqueue("CANNOT_ANSWER");
+        h.SqlReplies.Enqueue("CANNOT_ANSWER");
+
+        var answer = await h.Build().AskAsync("Progress and delays?", Caller);
+
+        Assert.Equal(DataQueryOutcome.AskSeparately, answer.Outcome);
+        Assert.Equal(["Progress?", "Delays?"], answer.FollowUps);
+        Assert.Equal(2, answer.Parts.Count);
+        Assert.Single(h.Turns, t => t.Purpose == DataQueryService.SplitPurpose);   // a part is never split again
+        Assert.Empty(h.Ran);
+    }
+
+    [Fact]
+    public async Task A_question_that_cannot_be_answered_or_split_offers_the_callers_views_as_choices()
+    {
+        var h = new Harness();
+        h.SqlReplies.Enqueue("CANNOT_ANSWER");
+
+        var answer = await h.Build().AskAsync("How is it going?", Caller);
+
+        Assert.Equal(DataQueryOutcome.CannotAnswer, answer.Outcome);
+        Assert.Equal(["Expenses", "Trips"], answer.FollowUps);
+    }
+
+    [Fact]
+    public async Task A_made_up_view_twice_ends_with_the_callers_views_as_choices()
+    {
+        var h = new Harness();
+        h.SqlReplies.Enqueue("SELECT count(*) FROM q_purchase");
+        h.SqlReplies.Enqueue("SELECT count(*) FROM q_purchase");
+
+        var answer = await h.Build().AskAsync("Purchases?", Caller);
+
+        Assert.Equal(DataQueryOutcome.Refused, answer.Outcome);
+        Assert.Equal(SqlGuardCodes.UnknownView, answer.Code);
+        Assert.Equal(["Expenses", "Trips"], answer.FollowUps);
+    }
+
+    [Fact]
+    public async Task Below_two_branches_a_question_is_never_split()
+    {
+        var h = new Harness();
+        h.SqlReplies.Enqueue("CANNOT_ANSWER");
+
+        var answer = await h.Build(o => o.MaxBranches = 1, s => s.AddSingleton<DataQueryPrompts, Compound>()).AskAsync("Expenses and trips?", Caller);
+
+        Assert.Equal(DataQueryOutcome.CannotAnswer, answer.Outcome);
+        Assert.DoesNotContain(h.Turns, t => t.Purpose == DataQueryService.SplitPurpose);
+    }
+
+    private sealed class Compound : DataQueryPrompts
+    {
+        public override bool LooksCompound(string question) => question.Contains(" and ", StringComparison.Ordinal);
     }
 
     private sealed class FixedPeriod(DataQueryPeriod? period) : IDataQueryPeriodReader

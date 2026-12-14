@@ -29,6 +29,14 @@ public enum DataQueryOutcome
 
     /// <summary>The caller may query no view.</summary>
     NoViews,
+
+    /// <summary>The question asked several things; it was split and at least one part answered. <see cref="DataQueryAnswer.Parts"/> holds
+    /// each part's own answer and <see cref="DataQueryAnswer.Text"/> joins the texts.</summary>
+    Branched,
+
+    /// <summary>The question asked several things and no part could be answered; <see cref="DataQueryAnswer.FollowUps"/> holds the parts, to
+    /// be asked one at a time.</summary>
+    AskSeparately,
 }
 
 /// <summary>What a question came to.</summary>
@@ -62,6 +70,17 @@ public sealed record DataQueryAnswer(
     /// <summary>The question named a period the statement does not filter by — no view could, or the model did not when asked again. The
     /// answer was told not to present the result as that period's; a screen should say so too.</summary>
     public bool PeriodIgnored { get; init; }
+
+    /// <summary>On a part of a split question, the part's question; <c>null</c> on the answer to what was asked.</summary>
+    public string? Question { get; init; }
+
+    /// <summary>On <see cref="DataQueryOutcome.Branched"/> and <see cref="DataQueryOutcome.AskSeparately"/>, each part's answer; otherwise empty.</summary>
+    public IReadOnlyList<DataQueryAnswer> Parts { get; init; } = [];
+
+    /// <summary>What to offer the caller next: the parts to ask one at a time (<see cref="DataQueryOutcome.AskSeparately"/>), or choices
+    /// that would answer when the question could not be (<see cref="DataQueryOutcome.CannotAnswer"/>, a made-up view) —
+    /// <see cref="DataQueryPrompts.Suggestions"/>. Empty otherwise.</summary>
+    public IReadOnlyList<string> FollowUps { get; init; } = [];
 }
 
 /// <summary>A step of a question, reported as it happens — for a screen that shows progress, or a log.</summary>
@@ -78,6 +97,9 @@ public sealed class DataQueryOptions
 
     /// <summary>The most rows the answer prompt carries. Default 50.</summary>
     public int RowsInAnswerPrompt { get; set; } = 50;
+
+    /// <summary>The most parts a question that asks several things is split into; below 2, questions are never split. Default 3.</summary>
+    public int MaxBranches { get; set; } = 3;
 
     /// <summary>The written forms the evidence check reads besides the shared ones. Default <see cref="EvidenceLanguage.None"/>.</summary>
     public EvidenceLanguage Language { get; set; } = EvidenceLanguage.None;
@@ -109,6 +131,9 @@ public sealed class DataQueryService(
     /// <summary>The purpose of the call that writes the answer.</summary>
     public const string AnswerPurpose = "data-query-answer";
 
+    /// <summary>The purpose of the call that splits a question asking several things.</summary>
+    public const string SplitPurpose = "data-query-split";
+
     // Refusals a second try can fix: a made-up view, something unreadable, a function off the list, a second statement, a locking or INTO clause.
     // A reach for a table, a view outside the caller's set, a write or a catalog lookup is the question's intent, not a slip.
     private static readonly HashSet<string> Rewritable = new(StringComparer.Ordinal)
@@ -126,8 +151,21 @@ public sealed class DataQueryService(
         var views = await access.ViewsForAsync(caller, cancellationToken).ConfigureAwait(false);
         if (views.Count == 0) return Ended(DataQueryOutcome.NoViews);
         var allowed = views.Select(v => v.Name).ToHashSet(StringComparer.Ordinal);
+        return await AskOneAsync(question, caller, views, allowed, settings, progress, Math.Max(0, settings.MaxBranches) >= 2, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<DataQueryAnswer> AskOneAsync(string question, ClaimsPrincipal caller, IReadOnlyList<DataView> views, HashSet<string> allowed,
+        DataQueryOptions settings, IProgress<DataQueryStage>? progress, bool maySplit, CancellationToken cancellationToken)
+    {
         var today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
         var context = new DataQueryContext(question, views, today, periods.Read(question, today));
+
+        // A question the application says asks several things is split before anything else; a split that finds one thing leaves it whole.
+        if (maySplit && prompts.LooksCompound(question))
+        {
+            maySplit = false;
+            if (await BranchAsync(context, caller, allowed, settings, progress, cancellationToken).ConfigureAwait(false) is { } branched) return branched;
+        }
 
         if (await shortcuts.BeforeModelAsync(context, caller, cancellationToken).ConfigureAwait(false) is { } first)
             return await RunShortcutAsync(context, first, allowed, caller, settings, progress, cancellationToken).ConfigureAwait(false);
@@ -142,9 +180,12 @@ public sealed class DataQueryService(
             progress?.Report(new DataQueryStage("sql", sql));
             if (prompts.SaysCannotAnswer(sql))
             {
-                return await shortcuts.InsteadOfCannotAnswerAsync(context, caller, cancellationToken).ConfigureAwait(false) is { } instead
-                    ? await RunShortcutAsync(context, instead, allowed, caller, settings, progress, cancellationToken).ConfigureAwait(false)
-                    : Ended(DataQueryOutcome.CannotAnswer);
+                if (await shortcuts.InsteadOfCannotAnswerAsync(context, caller, cancellationToken).ConfigureAwait(false) is { } instead)
+                    return await RunShortcutAsync(context, instead, allowed, caller, settings, progress, cancellationToken).ConfigureAwait(false);
+                // One statement cannot answer a question that asks several things — the commonest reason a model gives up.
+                if (maySplit && await BranchAsync(context, caller, allowed, settings, progress, cancellationToken).ConfigureAwait(false) is { } branched)
+                    return branched;
+                return Ended(DataQueryOutcome.CannotAnswer) with { FollowUps = prompts.Suggestions(context) };
             }
 
             var check = guard.Check(sql, allowed);
@@ -157,7 +198,8 @@ public sealed class DataQueryService(
                     progress?.Report(new DataQueryStage("rewrite", check.Code));
                     continue;
                 }
-                return Ended(DataQueryOutcome.Refused, sql: sql, views: check.Views, code: check.Code);
+                return Ended(DataQueryOutcome.Refused, sql: sql, views: check.Views, code: check.Code)
+                    with { FollowUps = check.Code == SqlGuardCodes.UnknownView ? prompts.Suggestions(context) : [] };
             }
 
             // A period the statement does not filter by is asked about once: a total over all time read as one period's is the wrong
@@ -207,6 +249,31 @@ public sealed class DataQueryService(
                 : await AnswerAsync(context, sql, check.Views, result, settings, progress, cancellationToken, period.Ignored).ConfigureAwait(false);
             return answer with { Period = period.Used(sql) ? context.Period : null, PeriodIsNow = period.IsNow, PeriodIgnored = period.Ignored };
         }
+    }
+
+    // Splits the question once and answers each part on its own road — the same flow, without another split. Null when the split found
+    // fewer than two parts.
+    private async Task<DataQueryAnswer?> BranchAsync(DataQueryContext context, ClaimsPrincipal caller, HashSet<string> allowed, DataQueryOptions settings,
+        IProgress<DataQueryStage>? progress, CancellationToken cancellationToken)
+    {
+        List<ChatMessage> messages = [new(ChatRole.System, prompts.SplitInstructions(context, settings.MaxBranches)), new(ChatRole.User, context.Question)];
+        var reply = await chat.GetResponseAsync(messages, new ChatOptions().WithPurpose(SplitPurpose), cancellationToken).ConfigureAwait(false);
+        var questions = prompts.ParseSplit(reply.Text)
+            .Select(q => q.Trim()).Where(q => q.Length > 0 && !string.Equals(q, context.Question.Trim(), StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal).Take(settings.MaxBranches).ToList();
+        progress?.Report(new DataQueryStage("split", questions.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        if (questions.Count < 2) return null;
+
+        var parts = new List<DataQueryAnswer>(questions.Count);
+        foreach (var part in questions)
+        {
+            progress?.Report(new DataQueryStage("branch", part));
+            var answer = await AskOneAsync(part, caller, context.Views, allowed, settings, progress: null, maySplit: false, cancellationToken).ConfigureAwait(false);
+            parts.Add(answer with { Question = part });
+        }
+        return parts.Any(p => p.Outcome is DataQueryOutcome.Answered or DataQueryOutcome.Empty)
+            ? new DataQueryAnswer(DataQueryOutcome.Branched, string.Join("\n\n", parts.Where(p => p.Text is not null).Select(p => p.Text)), null, [.. parts.SelectMany(p => p.Views).Distinct(StringComparer.Ordinal)], null, null, []) { Parts = parts }
+            : Ended(DataQueryOutcome.AskSeparately) with { Parts = parts, FollowUps = questions };
     }
 
     // What became of the question's period: checked once, then kept as the state now, applied by a rewrite, or ignored.
