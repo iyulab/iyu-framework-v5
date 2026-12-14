@@ -416,6 +416,115 @@ public sealed class DataQueryServiceTests
         Assert.Empty(h.Ran);
     }
 
+    private static readonly DataView DatedTrip = new("q_order", "Trips", "One business trip.",
+        [new("order_no", "text", "Trip number"), new("departed", "date", "Day of departure"), new("cost", "number", "Cost")]);
+
+    private static readonly DataQueryPeriod November = new(new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 30));
+
+    private static readonly DataQueryPeriod ThisWeek = new(new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 20));
+
+    [Fact]
+    public async Task A_questions_period_is_given_as_dates_and_a_statement_that_uses_it_runs_as_written()
+    {
+        var h = new Harness { AnswerReply = "3 trips from 2026-11-01 to 2026-11-30.", Views = [Expense, DatedTrip] };
+        h.SqlReplies.Enqueue("SELECT count(*) AS n FROM q_order WHERE departed >= '2026-11-01' AND departed < '2026-12-01'");
+        h.Results.Enqueue(Rows(new Dictionary<string, object?> { ["n"] = 3 }));
+
+        var answer = await h.Build(more: s => s.AddSingleton<IDataQueryPeriodReader>(new FixedPeriod(November))).AskAsync("Trips last month?", Caller);
+
+        Assert.Equal(DataQueryOutcome.Answered, answer.Outcome);
+        Assert.Equal(November, answer.Period);
+        Assert.False(answer.PeriodIgnored);
+        Assert.Contains("The question's period is 2026-11-01 to 2026-11-30", h.Turns[0].Messages[0].Text);
+        Assert.Equal([DataQueryService.SqlPurpose, DataQueryService.AnswerPurpose], h.Turns.Select(t => t.Purpose));
+    }
+
+    [Fact]
+    public async Task A_statement_that_ignores_the_period_is_asked_for_again_once_and_the_one_that_uses_it_runs()
+    {
+        var h = new Harness { AnswerReply = "Trips cost 900 in total.", Views = [Expense, DatedTrip] };
+        h.SqlReplies.Enqueue("SELECT sum(amount) AS total FROM q_invoice");
+        h.SqlReplies.Enqueue("SELECT sum(cost) AS total FROM q_order WHERE departed BETWEEN '2026-11-01' AND '2026-11-30'");
+        h.Results.Enqueue(Rows(new Dictionary<string, object?> { ["total"] = 900m }));
+        var stages = new List<DataQueryStage>();
+
+        var answer = await h.Build(more: s => s.AddSingleton<IDataQueryPeriodReader>(new FixedPeriod(November)))
+            .AskAsync("Cost last month?", Caller, new SyncProgress(stages));
+
+        Assert.Equal(DataQueryOutcome.Answered, answer.Outcome);
+        Assert.Equal(["SELECT sum(cost) AS total FROM q_order WHERE departed BETWEEN '2026-11-01' AND '2026-11-30'"], h.Ran);
+        Assert.Equal(November, answer.Period);
+        var asked = h.Turns[1].LastUserText;
+        Assert.Contains("q_invoice (Expenses) has no date column", asked);
+        Assert.DoesNotContain("KEEP", asked);   // a past period cannot be the state now
+        Assert.Contains(stages, st => st is { Name: "period", Detail: "applied" });
+    }
+
+    [Fact]
+    public async Task A_period_that_includes_today_may_be_the_state_now_and_the_first_statement_runs()
+    {
+        var h = new Harness { AnswerReply = "2 trips are open.", Views = [Expense, DatedTrip] };
+        h.SqlReplies.Enqueue("SELECT count(*) AS n FROM q_order WHERE order_no LIKE 'OPEN%'");
+        h.SqlReplies.Enqueue("KEEP");
+        h.Results.Enqueue(Rows(new Dictionary<string, object?> { ["n"] = 2 }));
+
+        var answer = await h.Build(more: s => s.AddSingleton<IDataQueryPeriodReader>(new FixedPeriod(ThisWeek))).AskAsync("Open trips this week?", Caller);
+
+        Assert.Equal(DataQueryOutcome.Answered, answer.Outcome);
+        Assert.True(answer.PeriodIsNow);
+        Assert.False(answer.PeriodIgnored);
+        Assert.Null(answer.Period);
+        Assert.Equal(["SELECT count(*) AS n FROM q_order WHERE order_no LIKE 'OPEN%'"], h.Ran);
+        Assert.Contains("reply exactly KEEP", h.Turns[1].LastUserText);
+    }
+
+    [Fact]
+    public async Task A_past_period_no_rewrite_applies_is_ignored_and_the_answer_is_told_so()
+    {
+        var h = new Harness { AnswerReply = "Spending stands at 2,550,000 overall.", Views = [Expense, DatedTrip] };
+        h.SqlReplies.Enqueue("SELECT sum(amount) AS total FROM q_invoice");
+        h.SqlReplies.Enqueue("KEEP");   // not offered for a past period, so not taken
+        h.Results.Enqueue(Rows(new Dictionary<string, object?> { ["total"] = 2_550_000m }));
+
+        var answer = await h.Build(more: s => s.AddSingleton<IDataQueryPeriodReader>(new FixedPeriod(November))).AskAsync("Spending last month?", Caller);
+
+        Assert.True(answer.PeriodIgnored);
+        Assert.False(answer.PeriodIsNow);
+        Assert.Null(answer.Period);
+        Assert.Equal(["SELECT sum(amount) AS total FROM q_invoice"], h.Ran);
+        Assert.Contains("not limited to the question's period (2026-11-01 to 2026-11-30)", h.Turns[2].Messages[0].Text);
+    }
+
+    [Fact]
+    public async Task A_period_rewrite_the_guard_refuses_does_not_replace_the_first_statement()
+    {
+        var h = new Harness { AnswerReply = "2,550,000 overall.", Views = [Expense, DatedTrip] };
+        h.SqlReplies.Enqueue("SELECT sum(amount) AS total FROM q_invoice");
+        h.SqlReplies.Enqueue("SELECT sum(salary) AS total FROM q_payroll WHERE paid_on >= '2026-11-01'");
+        h.Results.Enqueue(Rows(new Dictionary<string, object?> { ["total"] = 2_550_000m }));
+
+        var answer = await h.Build(more: s => s.AddSingleton<IDataQueryPeriodReader>(new FixedPeriod(November))).AskAsync("Spending last month?", Caller);
+
+        Assert.True(answer.PeriodIgnored);
+        Assert.Equal(["SELECT sum(amount) AS total FROM q_invoice"], h.Ran);
+    }
+
+    [Fact]
+    public void A_whole_month_is_recognised_by_its_month_and_a_half_open_range_by_the_day_after()
+    {
+        Assert.Equal("2026-11", November.Month);
+        Assert.Null(ThisWeek.Month);
+        Assert.True(November.IsUsedBy("SELECT * FROM q_order WHERE month = '2026-11'"));
+        Assert.True(ThisWeek.IsUsedBy("SELECT * FROM q_order WHERE departed >= $1 OR departed < '2026-12-21'"));
+        Assert.False(ThisWeek.IsUsedBy("SELECT * FROM q_order WHERE departed >= current_date"));
+        Assert.Throws<ArgumentException>(() => new DataQueryPeriod(new DateOnly(2026, 12, 2), new DateOnly(2026, 12, 1)));
+    }
+
+    private sealed class FixedPeriod(DataQueryPeriod? period) : IDataQueryPeriodReader
+    {
+        public DataQueryPeriod? Read(string question, DateOnly today) => period;
+    }
+
     private sealed class Fixed(DataQueryShortcut? before = null, DataQueryShortcut? instead = null) : DataQueryShortcuts
     {
         public override ValueTask<DataQueryShortcut?> BeforeModelAsync(DataQueryContext context, ClaimsPrincipal caller, CancellationToken cancellationToken) => ValueTask.FromResult(before);

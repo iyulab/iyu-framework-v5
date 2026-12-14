@@ -8,7 +8,8 @@ namespace Iyu.DataQuery;
 /// <param name="Question">The question as asked.</param>
 /// <param name="Views">The views this caller may query.</param>
 /// <param name="Today">The date the question is asked on, in the host's time zone.</param>
-public sealed record DataQueryContext(string Question, IReadOnlyList<DataView> Views, DateOnly Today);
+/// <param name="Period">The period the question names, as the application's <see cref="IDataQueryPeriodReader"/> read it; <c>null</c> when none.</param>
+public sealed record DataQueryContext(string Question, IReadOnlyList<DataView> Views, DateOnly Today, DataQueryPeriod? Period = null);
 
 /// <summary>
 /// The words the flow says to the model. The defaults are plain English and name no domain; an application overrides what it needs — its
@@ -27,6 +28,8 @@ public class DataQueryPrompts
         sb.AppendLine("Write one PostgreSQL SELECT statement that answers the user's question, using only the views below.");
         sb.AppendLine("Rules: one statement; SELECT or WITH only; only the views listed; aggregate functions, rounding, dates and text functions only; no schema names.");
         sb.AppendLine(CultureInfo.InvariantCulture, $"Today is {context.Today:yyyy-MM-dd}. Write coded columns with their codes, not their labels.");
+        if (context.Period is { } period)
+            sb.AppendLine(CultureInfo.InvariantCulture, $"The question's period is {period.From:yyyy-MM-dd} to {period.To:yyyy-MM-dd}, both days included; filter by these dates.");
         sb.AppendLine(CultureInfo.InvariantCulture, $"If the views cannot answer the question, reply exactly {CannotAnswerMark}. Reply with the SQL in a ```sql block and nothing else.");
         sb.AppendLine();
         sb.AppendLine("Views:");
@@ -40,6 +43,45 @@ public class DataQueryPrompts
     public virtual string Rewrite(string code, string message) =>
         $"That statement cannot run ({code}): {message} Write it again following the rules, in a ```sql block.";
 
+    /// <summary>What the model answers to <see cref="PeriodRewrite"/> when the statement rightly does not filter by the period, because
+    /// the question asks about the state now («waiting for approval today»).</summary>
+    public virtual string KeepMark => "KEEP";
+
+    /// <summary>
+    /// The follow-up that asks for the statement again because it does not filter by the question's period.
+    /// </summary>
+    /// <param name="context">The question, with its period.</param>
+    /// <param name="timeless">The views the statement read that have no date column — running totals or the current state, which no
+    /// period can filter.</param>
+    /// <param name="mayKeep">The period includes today, so the question may ask about the state now; <see cref="KeepMark"/> is accepted.</param>
+    public virtual string PeriodRewrite(DataQueryContext context, IReadOnlyList<DataView> timeless, bool mayKeep)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(timeless);
+        var period = context.Period ?? throw new ArgumentException("The question has no period.", nameof(context));
+        var sb = new StringBuilder();
+        sb.Append(CultureInfo.InvariantCulture, $"That statement does not filter by the question's period ({period.From:yyyy-MM-dd} to {period.To:yyyy-MM-dd}).");
+        if (timeless.Count > 0)
+            sb.Append(" ").Append(string.Join(", ", timeless.Select(v => $"{v.Name} ({v.Label})"))).Append(" has no date column and cannot be filtered by a period — use a view with one.");
+        if (mayKeep)
+            sb.Append(CultureInfo.InvariantCulture, $" If the question asks about the state now (what is waiting or running now) and the statement already selects that state, reply exactly {KeepMark}.");
+        sb.Append(CultureInfo.InvariantCulture, $" If no view can answer for that period, reply exactly {CannotAnswerMark}. Otherwise write it again in a ```sql block.");
+        return sb.ToString();
+    }
+
+    /// <summary>Added to the answer's system prompt when the statement does not filter by the question's period: the result is not that
+    /// period's.</summary>
+    public virtual string PeriodNotApplied(DataQueryContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var period = context.Period ?? throw new ArgumentException("The question has no period.", nameof(context));
+        return string.Create(CultureInfo.InvariantCulture,
+            $"The result is not limited to the question's period ({period.From:yyyy-MM-dd} to {period.To:yyyy-MM-dd}); do not present it as that period's values — say what it covers instead.");
+    }
+
+    /// <summary>Whether the model's reply says <see cref="KeepMark"/>, read like <see cref="SaysCannotAnswer"/>.</summary>
+    public virtual bool SaysKeep(string reply) => StartsALine(reply, KeepMark);
+
     /// <summary>The system prompt for writing the answer from the result.</summary>
     public virtual string AnswerInstructions(DataQueryContext context) =>
         "Answer the user's question from the query result below, in a few sentences. State only numbers, dates and codes that appear in the "
@@ -48,14 +90,18 @@ public class DataQueryPrompts
 
     /// <summary>Whether the model's reply to the SQL prompt says the views cannot answer: <see cref="CannotAnswerMark"/> as the first word of
     /// a line, whatever comes before or after it — a model often explains first and gives the mark last.</summary>
-    public virtual bool SaysCannotAnswer(string reply)
+    public virtual bool SaysCannotAnswer(string reply) => StartsALine(reply, CannotAnswerMark);
+
+    /// <summary>Whether <paramref name="mark"/> is the first word of a line of <paramref name="reply"/>.</summary>
+    protected static bool StartsALine(string reply, string mark)
     {
         ArgumentNullException.ThrowIfNull(reply);
+        ArgumentException.ThrowIfNullOrEmpty(mark);
         foreach (var line in reply.Split('\n'))
         {
             var text = line.TrimStart();
-            if (text.StartsWith(CannotAnswerMark, StringComparison.Ordinal)
-                && (text.Length == CannotAnswerMark.Length || !(char.IsLetterOrDigit(text[CannotAnswerMark.Length]) || text[CannotAnswerMark.Length] == '_')))
+            if (text.StartsWith(mark, StringComparison.Ordinal)
+                && (text.Length == mark.Length || !(char.IsLetterOrDigit(text[mark.Length]) || text[mark.Length] == '_')))
                 return true;
         }
         return false;

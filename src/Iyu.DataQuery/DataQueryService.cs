@@ -50,10 +50,22 @@ public sealed record DataQueryAnswer(
 {
     /// <summary>The application's statement the answer came from (<see cref="DataQueryShortcuts"/>); <c>null</c> when the model wrote it.</summary>
     public DataQueryShortcut? Shortcut { get; init; }
+
+    /// <summary>The question's period, when the statement the model wrote filters by it — for a heading such as «period: …». <c>null</c>
+    /// when the question names none, the statement does not filter by it, or the application's statement answered.</summary>
+    public DataQueryPeriod? Period { get; init; }
+
+    /// <summary>The question named a period that includes today, and the model said the statement rightly does not filter by it: the
+    /// question asks about the state now («waiting for approval today»), so the result is not a total over the period.</summary>
+    public bool PeriodIsNow { get; init; }
+
+    /// <summary>The question named a period the statement does not filter by — no view could, or the model did not when asked again. The
+    /// answer was told not to present the result as that period's; a screen should say so too.</summary>
+    public bool PeriodIgnored { get; init; }
 }
 
 /// <summary>A step of a question, reported as it happens — for a screen that shows progress, or a log.</summary>
-/// <param name="Name">The step: <c>shortcut</c>, <c>sql</c>, <c>guard</c>, <c>rewrite</c>, <c>run</c>, <c>answer</c>, <c>check</c>.</param>
+/// <param name="Name">The step: <c>shortcut</c>, <c>sql</c>, <c>guard</c>, <c>period</c>, <c>rewrite</c>, <c>run</c>, <c>answer</c>, <c>check</c>.</param>
 /// <param name="Detail">What the step produced that is safe to show: the statement, a code, a row count. Never the scope.</param>
 public sealed record DataQueryStage(string Name, string? Detail);
 
@@ -87,6 +99,7 @@ public sealed class DataQueryService(
     IDataViewAccess access,
     DataQueryPrompts prompts,
     DataQueryShortcuts shortcuts,
+    IDataQueryPeriodReader periods,
     IOptions<DataQueryOptions> options,
     TimeProvider clock)
 {
@@ -113,13 +126,15 @@ public sealed class DataQueryService(
         var views = await access.ViewsForAsync(caller, cancellationToken).ConfigureAwait(false);
         if (views.Count == 0) return Ended(DataQueryOutcome.NoViews);
         var allowed = views.Select(v => v.Name).ToHashSet(StringComparer.Ordinal);
-        var context = new DataQueryContext(question, views, DateOnly.FromDateTime(clock.GetLocalNow().DateTime));
+        var today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
+        var context = new DataQueryContext(question, views, today, periods.Read(question, today));
 
         if (await shortcuts.BeforeModelAsync(context, caller, cancellationToken).ConfigureAwait(false) is { } first)
             return await RunShortcutAsync(context, first, allowed, caller, settings, progress, cancellationToken).ConfigureAwait(false);
 
         List<ChatMessage> conversation = [new(ChatRole.System, prompts.SqlInstructions(context)), new(ChatRole.User, question)];
         var rewritesLeft = Math.Max(0, settings.Rewrites);
+        var period = new PeriodReading(context.Period);
         while (true)
         {
             var reply = await chat.GetResponseAsync(conversation, new ChatOptions().WithPurpose(SqlPurpose), cancellationToken).ConfigureAwait(false);
@@ -145,6 +160,31 @@ public sealed class DataQueryService(
                 return Ended(DataQueryOutcome.Refused, sql: sql, views: check.Views, code: check.Code);
             }
 
+            // A period the statement does not filter by is asked about once: a total over all time read as one period's is the wrong
+            // answer that looks most right. Only a statement that names the period and passes the guard replaces the first one.
+            if (period.Pending(sql))
+            {
+                var timeless = views.Where(v => check.Views.Contains(v.Name) && !v.Columns.Any(c => c.Type == "date")).ToList();
+                var mayKeep = context.Period!.Covers(today);
+                List<ChatMessage> asked = [.. conversation, .. reply.Messages, new(ChatRole.User, prompts.PeriodRewrite(context, timeless, mayKeep))];
+                var again = await chat.GetResponseAsync(asked, new ChatOptions().WithPurpose(SqlPurpose), cancellationToken).ConfigureAwait(false);
+                var other = CodeBlock.Extract(again.Text, "sql");
+                if (mayKeep && prompts.SaysKeep(again.Text))
+                {
+                    period.Keep();
+                }
+                else if (!prompts.SaysCannotAnswer(other) && context.Period.IsUsedBy(other) && guard.Check(other, allowed) is { Ok: true } recheck)
+                {
+                    (conversation, reply, sql, check) = (asked, again, other, recheck);
+                    period.Applied();
+                }
+                else
+                {
+                    period.Ignore();
+                }
+                progress?.Report(new DataQueryStage("period", period.Name));
+            }
+
             DataQueryResult result;
             try
             {
@@ -162,10 +202,33 @@ public sealed class DataQueryService(
             }
             progress?.Report(new DataQueryStage("run", result.Rows.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)));
 
-            if (result.Rows.Count == 0)
-                return new DataQueryAnswer(DataQueryOutcome.Empty, prompts.EmptyAnswer(context), sql, check.Views, result, null, []);
-            return await AnswerAsync(context, sql, check.Views, result, settings, progress, cancellationToken).ConfigureAwait(false);
+            var answer = result.Rows.Count == 0
+                ? new DataQueryAnswer(DataQueryOutcome.Empty, prompts.EmptyAnswer(context), sql, check.Views, result, null, [])
+                : await AnswerAsync(context, sql, check.Views, result, settings, progress, cancellationToken, period.Ignored).ConfigureAwait(false);
+            return answer with { Period = period.Used(sql) ? context.Period : null, PeriodIsNow = period.IsNow, PeriodIgnored = period.Ignored };
         }
+    }
+
+    // What became of the question's period: checked once, then kept as the state now, applied by a rewrite, or ignored.
+    private sealed class PeriodReading(DataQueryPeriod? period)
+    {
+        private bool _checked;
+
+        public bool IsNow { get; private set; }
+
+        public bool Ignored { get; private set; }
+
+        public string Name => IsNow ? "now" : Ignored ? "ignored" : "applied";
+
+        public bool Pending(string sql) => period is not null && !_checked && !period.IsUsedBy(sql);
+
+        public bool Used(string sql) => period is not null && period.IsUsedBy(sql);
+
+        public void Keep() => (_checked, IsNow) = (true, true);
+
+        public void Applied() => _checked = true;
+
+        public void Ignore() => (_checked, Ignored) = (true, true);
     }
 
     // The application's statement takes the model's road from the guard on: refused or rejected, it ends there — no model wrote it, so none
@@ -195,7 +258,7 @@ public sealed class DataQueryService(
     }
 
     private async Task<DataQueryAnswer> AnswerAsync(DataQueryContext context, string sql, IReadOnlyList<string> read, DataQueryResult result,
-        DataQueryOptions settings, IProgress<DataQueryStage>? progress, CancellationToken cancellationToken)
+        DataQueryOptions settings, IProgress<DataQueryStage>? progress, CancellationToken cancellationToken, bool periodIgnored = false)
     {
         // A result the executor cut off holds the first rows only: their sums, counts and number are not the whole's, so they are neither
         // offered to the model nor accepted from it. Below the cap the totals are of every row, also those the prompt does not carry.
@@ -205,15 +268,17 @@ public sealed class DataQueryService(
         var shownTotals = totals.Where(t => !notAdditive.Contains(t.Key)).ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal);
         List<ChatMessage> messages =
         [
-            new(ChatRole.System, prompts.AnswerInstructions(context)),
+            new(ChatRole.System, periodIgnored ? prompts.AnswerInstructions(context) + "\n" + prompts.PeriodNotApplied(context) : prompts.AnswerInstructions(context)),
             new(ChatRole.User, prompts.AnswerPrompt(context, result, Math.Max(1, settings.RowsInAnswerPrompt), shownTotals)),
         ];
         var reply = await chat.GetResponseAsync(messages, new ChatOptions().WithPurpose(AnswerPurpose), cancellationToken).ConfigureAwait(false);
         progress?.Report(new DataQueryStage("answer", null));
 
+        // The question's own period may be restated; its days are not the result's, but they are not invented either.
+        var period = context.Period is { } p ? new { from = p.From.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), to = p.To.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) } : null;
         object evidence = result.Truncated
-            ? new { question = context.Question, rows = new PartialList(result.Rows) }
-            : new { question = context.Question, rows = result.Rows, count = result.Rows.Count, totals, counted = AnswerEvidence.CountsOf(result.Rows) };
+            ? new { question = context.Question, period, rows = new PartialList(result.Rows) }
+            : new { question = context.Question, period, rows = result.Rows, count = result.Rows.Count, totals, counted = AnswerEvidence.CountsOf(result.Rows) };
         var verdict = AnswerEvidence.Check(reply.Text, evidence, settings.Language);
         progress?.Report(new DataQueryStage("check", verdict.Ok ? "ok" : "unverified"));
         return verdict.Ok

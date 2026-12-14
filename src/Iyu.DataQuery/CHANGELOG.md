@@ -18,6 +18,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   answer: it meets the same guard, runs as the caller and its answer meets the same evidence check; refused or rejected, it ends
   without a rewrite. `DataQueryAnswer.Shortcut` names it; progress reports a `shortcut` step.
 - `Iyu.DataQuery.PostgreSql`: a statement's parameters are sent as values.
+- The question's period: `IDataQueryPeriodReader` (the application's — periods are said in a language) reads it into `DataQueryPeriod`,
+  which the SQL prompt gives as dates. A statement that does not filter by it is asked for once more; the rewrite replaces it only when
+  it names the period and passes the guard. A period that includes today may be the state now (`KEEP`, `PeriodIsNow`); otherwise an
+  unfiltered result is answered as not that period's (`PeriodIgnored`). `DataQueryAnswer.Period`, the `period` progress step, and the
+  period's days accepted as evidence. `DataQueryContext` carries `Period`.
 
 ## [0.1.0] - 2026-12-14
 

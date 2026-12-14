@@ -2982,14 +2982,21 @@ var answer = await dataQuery.AskAsync("Spending by category last month?", user, 
   connection may — the password goes to the server only as a SCRAM verifier — revokes and grants; turn it off when the database's
   owner does that, and apply `PostgreSqlDataQuerySetup.ScopeObjectsSql(options)` with the schema when the views are applied from files.
 - **The words are the host's to change.** `DataQueryPrompts` holds every prompt in plain English; derive from it and register the
-  derived class for another language or vocabulary. `progress` reports each step (`shortcut`, `sql`, `guard`, `rewrite`, `run`,
-  `answer`, `check`) with what is safe to show.
+  derived class for another language or vocabulary. `progress` reports each step (`shortcut`, `sql`, `guard`, `period`, `rewrite`,
+  `run`, `answer`, `check`) with what is safe to show.
 - **The application's own statements.** Derive from `DataQueryShortcuts` and register the derived class: `BeforeModelAsync` offers a
   statement before the model is asked — a template an administrator registered, a lookup of the application's own — and
   `InsteadOfCannotAnswerAsync` one to run when the model says the views cannot answer. Both offer a statement, never an answer: it
   meets the same guard, runs as the caller and its answer meets the same evidence check; refused or rejected, it ends there with no
   rewrite. Values go as parameters, never into the text — `new DataQueryStatement("… WHERE placed >= $1 AND placed < $2", [from, to])`.
   `answer.Shortcut` names the one the answer came from.
+- **The question's period.** Register an `IDataQueryPeriodReader` — how «last month» or «this week» is said is your language's — and
+  the period goes into the SQL prompt as dates. A statement that names none of them (the first day, the last, the day after, or the
+  month as `'yyyy-MM'`) is asked for once more, with the views it read that have no `date` column named; the rewrite replaces it only
+  when it names the period and passes the guard. When the period includes today the model may answer `KEEP` — the question asks about
+  the state now — and `answer.PeriodIsNow` says so. Otherwise the first statement runs, `answer.PeriodIgnored` is set and the answer is
+  told not to present the result as that period's. `answer.Period` is the period when the statement used it; `context.Period` reaches
+  `DataQueryShortcuts` for a template to bind.
 - **The pieces stand alone.** The guard, the evidence check and `CodeBlock` run without the flow:
 
 ```csharp
