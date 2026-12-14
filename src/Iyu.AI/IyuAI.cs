@@ -12,6 +12,12 @@ public static class IyuAI
     /// </summary>
     public const string ServiceKey = "Iyu.AI";
 
+    /// <summary>
+    /// The key the connection <paramref name="name"/> is registered under: <see cref="ServiceKey"/> for the host's own (a null or
+    /// empty name), <c>Iyu.AI:</c> and the name for one added with <c>AddIyuAI(name, …)</c>.
+    /// </summary>
+    public static string KeyFor(string? name) => string.IsNullOrEmpty(name) ? ServiceKey : ServiceKey + ":" + name;
+
     internal const string PurposeKey = "iyu.purpose";
 
     /// <summary>

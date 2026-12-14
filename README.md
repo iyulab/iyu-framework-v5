@@ -2924,6 +2924,42 @@ var answer = await chat.GetResponseAsync(messages, new ChatOptions().WithPurpose
   `blocked`; what the guard matched stays on the inner exception for your log, never in the message.
 - `Iyu.AI.IronHive` keeps IronProw on a container of its own, so its registrations do not land in the host's.
 
+### A second connection, entered at run time
+
+Some features must reach a model service the host does not run — an administrator enters a company key on a settings page, and
+one feature sends to that service and nothing else does. That is a **named connection** whose endpoint is read **when the call is
+made**:
+
+```csharp
+builder.Services.AddIyuAI().UseIronHive(m => { /* the host's own model */ });
+builder.Services.AddIyuAI("external", o => o.Timeout = TimeSpan.FromSeconds(90))
+    .UseIronHiveEndpoint<StoredEndpoint>(e => e.UseGuard());
+
+// your settings row, read for every call (a scoped service — it may use your DbContext):
+sealed class StoredEndpoint(AppDb db, IDataProtectionProvider keys) : IIronHiveEndpointSource
+{
+    public async ValueTask<IronHiveEndpoint?> CurrentAsync(CancellationToken ct) =>
+        await db.ModelSettings.SingleOrDefaultAsync(ct) is { } row
+            ? new(new ByoEndpoint(row.Preset, row.BaseUrl, keys.CreateProtector("model-key").Unprotect(row.SealedKey)), row.Model)
+            : null;
+}
+
+var outside = services.GetRequiredKeyedService<IChatClient>(IyuAI.KeyFor("external"));
+```
+
+- **Named connections never stand in for each other.** Each has its own policy and provider under `IyuAI.KeyFor(name)`; the
+  unkeyed `IChatClient` is only ever the host's own connection. A named connection with no provider stops the host, naming it.
+- **A change takes effect on the next call**, on every copy of the host, without a restart: the endpoint is compared by value, so
+  an unchanged one reuses its gateway and a changed one builds a new gateway.
+- **No endpoint, or one the connection cannot use, is `AIAnswerException` `not_configured`** and nothing is sent. The rule is the
+  preset's own (`ByoPresets.Validate`) and then the address: https, or http on this machine or on a host listed in
+  `AllowHttpHosts` (a model server on your own network); no query, fragment or user information. The message names the rule,
+  never the address or the key.
+- **Check before you store.** `IronHiveEndpointOptions.Check(endpoint)` applies the same rule without contacting anything;
+  `ProbeAsync(endpoint)` applies it and then sends one short chat through the same provider a call takes.
+- **Keeping the row is yours** — its permissions, its audit, and sealing the key (ASP.NET Core Data Protection, as above). The
+  connection holds the value in memory only.
+
 ## Questions about data (`Iyu.DataQuery`)
 
 A question in words about an application's data — «spending by category last month», «projects running late» — becomes SQL a model

@@ -41,6 +41,8 @@ internal sealed class IyuAIOptionsValidator : IValidateOptions<IyuAIOptions>
             missing.Add(nameof(IyuAIOptions.Timeout) + " (longer than zero)");
 
         // Names what is missing, never a value.
-        return missing.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail("AddIyuAI needs " + string.Join(", ", missing));
+        return missing.Count == 0
+            ? ValidateOptionsResult.Success
+            : ValidateOptionsResult.Fail((string.IsNullOrEmpty(name) ? "AddIyuAI" : $"AddIyuAI(\"{name}\")") + " needs " + string.Join(", ", missing));
     }
 }

@@ -24,6 +24,12 @@ public sealed class AIAnswerException : Exception
     /// </summary>
     public const string Blocked = "blocked";
 
+    /// <summary>
+    /// The connection has no model service to reach: the endpoint the host reads when the call is made is missing, or is one the
+    /// provider does not accept. Nothing was sent. The message names which, never the address or the key.
+    /// </summary>
+    public const string NotConfigured = "not_configured";
+
     /// <summary>Creates the exception.</summary>
     public AIAnswerException(string code, string? purpose, ChatFinishReason? finishReason, string message, Exception? inner = null)
         : base(message, inner)
@@ -33,7 +39,7 @@ public sealed class AIAnswerException : Exception
         FinishReason = finishReason;
     }
 
-    /// <summary><see cref="Empty"/>, <see cref="Truncated"/>, <see cref="TimedOut"/> or <see cref="Blocked"/>.</summary>
+    /// <summary><see cref="Empty"/>, <see cref="Truncated"/>, <see cref="TimedOut"/>, <see cref="Blocked"/> or <see cref="NotConfigured"/>.</summary>
     public string Code { get; }
 
     /// <summary>What the call was for, as the caller marked it with <see cref="IyuAI.WithPurpose"/>; <see langword="null"/> when unmarked.</summary>

@@ -12,6 +12,25 @@ so one release moves both, and this changelog describes them both.
 
 ## [Unreleased]
 
+### Added
+
+- Named connections: `AddIyuAI(name, …)` registers a further connection beside the host's own, with its own policy and provider,
+  under `IyuAI.KeyFor(name)`. Neither stands in for the other; the unkeyed `IChatClient` stays the host's own connection. A named
+  connection with no provider stops the host, and the message names the connection. `IyuAIBuilder.Name` and `IyuAIBuilder.Key`
+  let a provider package configure its options under the connection's name.
+- `AIAnswerException.NotConfigured` (`not_configured`) — the connection had no model service to reach; nothing was sent.
+- `Iyu.AI.IronHive`: `UseIronHiveEndpoint<TSource>()` — a provider whose endpoint (an IronProw preset, address, key, model) is read
+  from the host's `IIronHiveEndpointSource` on every call, so what an administrator enters takes effect on the next call without
+  a restart. An unchanged endpoint reuses its gateway. An endpoint the preset refuses, or an address that is neither https nor
+  http on this machine or on a host in `AllowHttpHosts`, is refused as `not_configured` before anything is sent.
+  `IronHiveEndpointOptions.Check` and `ProbeAsync` apply the same rule for a settings page.
+
+### Changed
+
+- `UseIronHive` configures `IronHiveModelOptions` under the connection's name. The host's own connection keeps the default name,
+  so `services.AddOptions<IronHiveModelOptions>().Bind(section)` binds it as before; for a named connection, bind
+  `AddOptions<IronHiveModelOptions>(name)`.
+
 ## [0.2.0] - 2026-12-13
 
 ### Added
