@@ -31,7 +31,7 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.UBoard.IronHive` (`AddIyuUBoardIronHive`; `IronHiveAssistantOptions` removed).
+**Packages affected:** `Iyu.UBoard.IronHive` (`AddIyuUBoardIronHive`; `IronHiveAssistantOptions` removed; a turn's history is checked).
 
 ### Breaking
 
@@ -55,6 +55,13 @@ onward; earlier entries state the same consequence in prose where it applies.
 - **`Iyu.UBoard.IronHive` depends on IronHive.Agent 0.92.0 (was 0.85.0) and IronProw 0.25.0 (was 0.21.1).** No change to its
   surface. IronHive.Agent 0.93 and later need IronHive 0.84 or later, which the providers IronProw 0.25.0 brings do not yet
   accept, so a host that references `Iyu.AI.IronHive` beside it resolves one IronHive.
+
+### Fixed
+
+- **🔇 no build-time signal** — **`Iyu.UBoard.IronHive` refuses (`bad_request`) a history that is not a conversation it gave:**
+  one that holds instructions (a `system` message), a tool result for a call that was not made, a call left without its result,
+  or results that do not answer exactly the calls still open. The model is not asked. The instructions are the route's, written
+  by `Iyu.UBoard` (see its changelog); a history is handed back by the page and read as untrusted.
 
 ## [0.60.0] - 2026-12-13
 

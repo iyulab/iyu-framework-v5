@@ -80,8 +80,8 @@ test('the page never names the model and sends nothing but a turn', async () => 
   assert.equal(requests.length, 3);
   for (const request of requests) {
     assert.equal(request.method, 'POST');
-    // Neither the model, nor its key, nor a limit on its reply: the host holds those. The page sends the conversation, the rules text and its tools.
-    assert.deepEqual(Object.keys(request.body).filter(key => !['system', 'history', 'tools', 'message', 'results'].includes(key)), [], 'nothing but what a turn is');
+    // Neither the model, nor its key, nor a limit on its reply, nor the instructions: the host holds those. The page sends the conversation and its tools.
+    assert.deepEqual(Object.keys(request.body).filter(key => !['history', 'tools', 'message', 'results'].includes(key)), [], 'nothing but what a turn is');
     for (const field of ['model', 'max_tokens', 'max_completion_tokens', 'temperature', 'stream', 'reasoning_effort']) assert.equal(Object.hasOwn(request.body, field), false, `no ${field} in the body`);
     assert.ok(request.body.tools.length >= 5);
     assert.ok(request.body.tools.every(tool => Object.keys(tool).sort().join() === 'description,edits,name,schema'), 'a tool is a name, words, a schema and whether it edits');

@@ -3122,14 +3122,17 @@ answered with the tools the caller has to run or with words. `Iyu.UBoard` depend
 the port are an implementation's — register one and `MapIyuUBoard` also serves `POST {prefix}/boards/{id}/turn`; register none and the route is
 not mapped, and `GET {prefix}/access` answers `{ "create": …, "assistant": false }`, so a screen leaves its chat out. A turn is state-free: send the
 history an answer returned with the next request, either `message` or the `results` of the tools the last answer asked for (with an optional
-`final` that closes the turn with words of your own), and `tools`, each `{ name, description, schema, edits }`. The tools run where the caller is,
-as the person. Each turn is asked of `IBoardAccess` first: a board the caller may not view is 404, and a caller who may view but not edit gets an
+`final` that closes the turn with words of your own), and `tools`, each `{ name, description, schema, edits }`; a field the route does not take
+is 400. The tools run where the caller is, as the person. The instructions are the host's, never the request's: the route writes them from
+the board language's rules for what the caller may do and the board as the store keeps it (the screen saves every change before the next
+round, so that is the board the conversation works on), and an implementation refuses a history that carries instructions of its own or
+a tool call answered other than once. Each turn is asked of `IBoardAccess` first: a board the caller may not view is 404, and a caller who may view but not edit gets an
 answer-only turn — the assistant is offered only the tools declared `"edits": false`, and the answer carries `"answerOnly": true`. That is
 the screen's own declaration, so it keeps an edit from being offered rather than preventing one; the save is what is refused (403).
 `Iyu.UBoard.IronHive` is an implementation over `IronHive.Agent` and the host's model connection: `services.AddIyuUBoardIronHive()` beside
 `services.AddIyuAI(…).UseIronHive(…)` (see «Connecting a model») — the address, key, model, reply limit and guard are the connection's, the same for
 every AI feature of the host, and the host does not start without one. Each call is marked with the purpose `board-assistant`.
-<!-- pinned-by: BoardAssistantTurnTests.A_caller_who_may_not_view_the_board_is_told_it_is_not_there_and_the_assistant_never_hears_of_it, BoardAssistantTurnTests.A_caller_who_may_view_but_not_edit_gets_an_answer_only_turn_and_the_assistant_is_offered_no_tool_that_edits, BoardAssistantTurnTests.A_caller_who_may_not_edit_still_cannot_change_the_board_by_running_an_edit_themselves -->
+<!-- pinned-by: BoardAssistantTurnTests.A_caller_who_may_not_view_the_board_is_told_it_is_not_there_and_the_assistant_never_hears_of_it, BoardAssistantTurnTests.A_caller_who_may_view_but_not_edit_gets_an_answer_only_turn_and_the_assistant_is_offered_no_tool_that_edits, BoardAssistantTurnTests.A_caller_who_may_not_edit_still_cannot_change_the_board_by_running_an_edit_themselves, BoardAssistantTurnTests.A_turn_that_names_a_field_it_does_not_take_is_refused_and_the_assistant_never_hears_of_it, BoardAssistantTurnTests.The_instructions_follow_what_the_caller_may_do_and_a_board_not_saved_yet, IronHiveBoardAssistantTests.A_history_the_page_made_up_is_a_bad_request_and_the_model_is_not_asked -->
 
 **The screen.** `AddIyuUBoard(o => o.Boards().Screen())` makes `MapIyuUBoard` also serve a screen that manages boards, so the application writes no page:
 `{prefix}/ui` lists the boards the caller may open (and makes a new one when `IBoardAccess` lets them), and `{prefix}/ui/boards/{id}` is one board — the

@@ -28,7 +28,7 @@ internal sealed class IronHiveBoardAssistant([FromKeyedServices(IyuAI.ServiceKey
     {
         var agent = new AgentOptions
         {
-            SystemPrompt = turn.System ?? "",
+            SystemPrompt = turn.System,
             Tools = [.. turn.Tools.Select(t => AIFunctionFactory.CreateDeclaration(t.Name, t.Description, t.Schema))],
         };
         var loop = new AgentLoop(new Purposed(chat).AsBuilder().UseFunctionInvocation().Build(), agent);
@@ -42,6 +42,9 @@ internal sealed class IronHiveBoardAssistant([FromKeyedServices(IyuAI.ServiceKey
         {
             throw new BoardAssistantException(BoardAssistantException.BadRequest, "the history is not a conversation this assistant gave", ex);
         }
+
+        if (HistoryProblem(history, turn) is { } problem)
+            throw new BoardAssistantException(BoardAssistantException.BadRequest, $"the history is not a conversation this assistant gave: {problem}");
 
         loop.InitializeHistory(history);
         try
@@ -101,6 +104,41 @@ internal sealed class IronHiveBoardAssistant([FromKeyedServices(IyuAI.ServiceKey
         protected override void Dispose(bool disposing)
         {
         }
+    }
+
+    // The page hands the conversation back, so it is read as untrusted: the instructions are the route's alone, every tool call is answered
+    // once and right after it, nothing answers a call that was not made, and only the turn that carries results may find calls still open
+    // at the end — exactly the ones it answers.
+    private static string? HistoryProblem(IReadOnlyList<ChatMessage> history, BoardAssistantTurn turn)
+    {
+        var open = new List<string>();
+        foreach (var message in history)
+        {
+            if (message.Role == ChatRole.System) return "it holds instructions";
+            if (message.Role == ChatRole.Tool)
+            {
+                foreach (var result in message.Contents.OfType<FunctionResultContent>())
+                    if (!open.Remove(result.CallId)) return "a result answers no open call";
+                continue;
+            }
+
+            if (open.Count > 0) return "a call is left without its result";
+            if (message.Role == ChatRole.Assistant)
+            {
+                foreach (var call in message.Contents.OfType<FunctionCallContent>())
+                {
+                    if (open.Contains(call.CallId)) return "a call is made twice";
+                    open.Add(call.CallId);
+                }
+            }
+            else if (message.Role != ChatRole.User) return "a message has a role this conversation does not have";
+        }
+
+        if (turn.Results is null) return open.Count == 0 ? null : "a call is left without its result";
+        var answered = turn.Results.Select(r => r.CallId).ToList();
+        return answered.Count == open.Count && answered.Distinct(StringComparer.Ordinal).Count() == open.Count && answered.All(open.Contains)
+            ? null
+            : "the results do not answer exactly the open calls";
     }
 
     private static List<JsonElement> Conversation(IAgentLoop loop) =>

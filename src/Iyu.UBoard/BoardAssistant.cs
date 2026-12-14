@@ -42,7 +42,7 @@ public interface IBoardAssistant
 /// <param name="BoardId">The board the conversation is about.</param>
 /// <param name="Board">The board as the store holds it now, or null when nothing has been saved under that id yet (a screen starts a new board's conversation before its first save).</param>
 /// <param name="CanEdit">Whether the caller may change this board. False means the turn is answer-only and <paramref name="Tools"/> holds no editing tool.</param>
-/// <param name="System">The instructions the screen sends with the turn, or null.</param>
+/// <param name="System">The instructions for the model, written by the route — the screen's rules for what the caller may do and the board as the store keeps it. Never taken from the request.</param>
 /// <param name="History">The conversation so far, exactly as an earlier answer returned it; empty for a first turn. Its shape belongs to the port.</param>
 /// <param name="Message">A new message from the person; null when this turn carries <paramref name="Results"/>.</param>
 /// <param name="Results">What the tools the last answer asked for returned; null when this turn carries <paramref name="Message"/>.</param>
@@ -53,7 +53,7 @@ public sealed record BoardAssistantTurn(
     string BoardId,
     BoardRecord? Board,
     bool CanEdit,
-    string? System,
+    string System,
     IReadOnlyList<JsonElement> History,
     string? Message,
     IReadOnlyList<BoardToolResult>? Results,

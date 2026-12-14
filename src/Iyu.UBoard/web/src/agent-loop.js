@@ -522,8 +522,7 @@ ${text}`);
     // ---- the rounds
     while (!turn.halted && rounds < maxRounds) {
       rounds += 1;
-      const document = await session.document();
-      const response = await callTurn(document, pending);
+      const response = await callTurn(pending);
       if (response.failure) {
         turn.failure = response.failure;
         turn.halted = true;
@@ -621,7 +620,7 @@ ${text}`);
 
     // The tools the last answer asked for were run and the model will not read their results: close the turn on the host's side with the words
     // the person is about to read, so the conversation it keeps stays whole.
-    if (pending?.results) await closeTurn(endDocument, pending.results, reply);
+    if (pending?.results) await closeTurn(pending.results, reply);
     const outcome = turn.failure ? ({ permission: 'blocked', rejected: 'rejected', conflict: 'conflict', limit: 'limit', stopped: 'stopped' }[turn.failure.kind] ?? 'error') : turn.emptyResults.length > 0 ? 'empty' : 'done';
     const summary = {
       outcome,
@@ -643,17 +642,19 @@ ${text}`);
 
   // ---- the host's turn route
   const declared = () => toolDefinitions(session, { canEdit, catalog: hasCatalog }).map(tool => ({ name: tool.function.name, description: tool.function.description, schema: tool.function.parameters, edits: MUTATING.has(tool.function.name) })); // the host offers a person who may only view just the ones that do not edit
-  const turnRequest = (document, body) =>
+  // The page sends the conversation and its tools, never the instructions: the host writes those from the board as it keeps it (every
+  // change is saved before the next round, so the host's board is the one the model works on).
+  const turnRequest = body =>
     host(`${endpoints.boards}/${encodeURIComponent(deps.board.id)}/turn`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ system: buildSystemPrompt({ board: { revision: session.known.revision, document }, canEdit }), history: messages, tools: declared(), ...body }),
+      body: JSON.stringify({ history: messages, tools: declared(), ...body }),
     });
 
-  async function callTurn(document, body) {
+  async function callTurn(body) {
     let response;
     try {
-      response = await turnRequest(document, body);
+      response = await turnRequest(body);
     } catch (error) {
       if (signal?.aborted) return { failure: { kind: 'stopped', message: 'Stopped.' } };
       return { failure: { kind: 'model', status: 0, message: `The assistant could not be reached (${error instanceof Error ? error.message : error}).` } };
@@ -668,9 +669,9 @@ ${text}`);
     return { answer };
   }
 
-  async function closeTurn(document, results, final) {
+  async function closeTurn(results, final) {
     signal = deps.signal; // pressing stop ends the work, not the housekeeping: the host's record must still be closed
-    const response = await turnRequest(document, { results, final }).catch(() => null);
+    const response = await turnRequest({ results, final }).catch(() => null);
     const answer = response?.ok ? await response.json().catch(() => null) : null;
     if (answer?.history) messages.splice(0, messages.length, ...answer.history);
   }

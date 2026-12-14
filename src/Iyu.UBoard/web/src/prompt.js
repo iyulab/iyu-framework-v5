@@ -92,9 +92,11 @@ two adds of one path in one patch replace each other.` : ''}`;
 }
 
 /** The whole system prompt for one request: the rulebook, this screen's rules, and the board as it stands. */
+/** The board the model works on, as it follows the rules: its revision and its document. */
+export function boardSection(board) {
+  return `\n\n# The open board\nRevision ${board.revision === 0 ? '0 (nothing saved yet — your first change creates revision 1)' : board.revision}.\n${JSON.stringify(board.document)}`;
+}
+
 export function buildSystemPrompt({ board, canEdit = true } = {}) {
-  const state = board
-    ? `\n\n# The open board\nRevision ${board.revision === 0 ? '0 (nothing saved yet — your first change creates revision 1)' : board.revision}.\n${JSON.stringify(board.document)}`
-    : '';
-  return `${workflowRules({ canEdit })}\n\n${boardRulebook()}${state}`;
+  return `${workflowRules({ canEdit })}\n\n${boardRulebook()}${board ? boardSection(board) : ''}`;
 }

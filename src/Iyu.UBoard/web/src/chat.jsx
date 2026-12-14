@@ -91,7 +91,7 @@ export function Chat({ thread, revision, busy, canEdit, onSend, onStop, onChip, 
         })}
       </div>
       <div className="compose">
-        <div className="ctx"><span>📌</span>{canEdit ? 'The open board is sent with every message' : 'Read only — answers only, no edits'}<span className="grow" /><span data-testid="ctx-rev">{revision ? `r${revision}` : ''}</span></div>
+        <div className="ctx"><span>📌</span>{canEdit ? 'The assistant works on the board as it is saved' : 'Read only — answers only, no edits'}<span className="grow" /><span data-testid="ctx-rev">{revision ? `r${revision}` : ''}</span></div>
         {pointing.length ? (
           <div className="pointing" data-testid="selection-chip"><span>Pointing at</span><b>{pointing.map(p => p.title ?? p.id).join(', ')}</b><button aria-label="Clear selection" data-act="clear-selection" onClick={onClearPointing}>×</button></div>
         ) : null}

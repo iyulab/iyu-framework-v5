@@ -456,6 +456,7 @@ public sealed class ScreenRoutesTests
         Assert.Contains("SIL OPEN FONT LICENSE", notices, StringComparison.Ordinal);
         foreach (Match asset in Regex.Matches(index, "(?:src|href)=\"\\./(assets/[^\"]+)\""))
             Assert.NotNull(assets.Find(asset.Groups[1].Value)); // every file the page names is in the package
+        Assert.Null(assets.Find("assistant.json")); // the assistant's instructions are built with the screen, read by the turn route, never served
         Assert.All(assets.Paths, path => Assert.True(assets.Find(path) is not null, $"{path} is embedded but not a kind of file the screen serves")); // a new kind of file in the build is a test failure, not a runtime 404
     }
 }

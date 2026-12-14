@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Iyu.UBoard;
@@ -125,6 +126,9 @@ public static class IyuUBoardServiceCollectionExtensions
         {
             services.TryAddScoped<IyuBoardService>();
             services.AddHostedService<IyuUBoardPortsCheck>();
+            // The assistant's instructions come through a slot of their own, so a test can hand in others, or none.
+            services.TryAddSingleton(provider => new BoardAssistantInstructionsSource(
+                BoardAssistantInstructions.Load(provider.GetRequiredService<IOptions<IyuUBoardOptions>>().Value.DataRoot)));
         }
 
         if (chosen.CatalogEnabled) services.AddHostedService<IyuUBoardCatalogCheck>();
@@ -159,9 +163,22 @@ internal sealed class IyuUBoardPortsCheck : IHostedService
             throw new InvalidOperationException(
                 "AddIyuUBoard with Boards() needs the host to register an IBoardAccess — who may view, make, edit, publish and delete which board. "
                 + "A host with no board-level rules registers EveryoneSignedInBoardAccess by name.");
+
+        _assistantWithoutInstructions = services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(IBoardAssistant))
+            && services.GetRequiredService<BoardAssistantInstructionsSource>().Instructions is null;
+        _logs = services.GetRequiredService<ILoggerFactory>();
     }
 
-    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    private readonly bool _assistantWithoutInstructions;
+    private readonly ILoggerFactory _logs;
+
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (_assistantWithoutInstructions)
+            _logs.CreateLogger("Iyu.UBoard.Assistant").LogWarning(
+                "An assistant is registered, but this build of Iyu.UBoard carries no assistant instructions (it was built without Node.js 22.12 or later), so its turn route answers 503. Use the package from the feed, or build with Node.js.");
+        return Task.CompletedTask;
+    }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

@@ -1,6 +1,8 @@
 // A scripted world for the assistant loop: a model that plays back canned replies, and a host that keeps one board, answers the
 // catalog and OData, and records every request it was sent. No network, no clock, no page.
 import { newBoard } from '../src/session.js';
+import { buildSystemPrompt } from '../src/prompt.js';
+import { emptyBoard } from '@iyulab/u-board/check';
 
 const prop = (name, type, extra = {}) => ({ name, type, nullable: false, readable: true, ...extra });
 
@@ -84,8 +86,12 @@ export function makeWorld({ model = [], catalog = CATALOG, odata = answerData, c
 
   // The host's turn route, played here: it keeps nothing, takes the conversation back as the page holds it (the replies are in the model's
   // own wire shape, which the page never reads) and says what the model was asked, so a test can read the same messages and tools a model sees.
+  // The instructions are the host's: written from the board it keeps and what the person may do, never taken from the page.
+  let canEdit = true;
   const answerTurn = request => {
-    const { system, history = [], message, results, final, tools = [] } = request.body;
+    const { history = [], message, results, final, tools = [], ...rest } = request.body;
+    if (Object.keys(rest).length) throw new Error(`the turn route takes no ${Object.keys(rest).join(', ')}`);
+    const system = buildSystemPrompt({ board: { revision: host.revision, document: host.document ?? emptyBoard('grid') }, canEdit });
     const messages = [...history, ...(message === undefined ? results.map(r => ({ role: 'tool', tool_call_id: r.callId, content: r.output })) : [{ role: 'user', content: message }])];
     const asked = history.at(-1)?.tool_calls ?? [];
     const answered = new Set(messages.filter(m => m.role === 'tool').map(m => m.tool_call_id));
@@ -139,7 +145,7 @@ export function makeWorld({ model = [], catalog = CATALOG, odata = answerData, c
     moveOn() {
       host.revision += 1;
     },
-    assistantDeps: (extra = {}) => ({
+    assistantDeps: (extra = {}) => (canEdit = extra.canEdit !== false, {
       fetch,
       board: { id: 'revenue', loaded: newBoard('Revenue overview') },
       ...extra,

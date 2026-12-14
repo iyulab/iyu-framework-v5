@@ -22,23 +22,37 @@ internal static partial class IyuUBoardTurnRoute
 
     private static readonly JsonSerializerOptions Wire = IyuUBoardWire.OmittingNulls;
 
+    // A turn names only what it is: a field it does not take (the instructions, a model) is refused, not ignored.
+    private static readonly JsonSerializerOptions Strict = StrictCopy();
+
+    private static JsonSerializerOptions StrictCopy()
+    {
+        var options = new JsonSerializerOptions(IyuUBoardWire.OmittingNulls) { UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow };
+        options.MakeReadOnly();
+        return options;
+    }
+
     [GeneratedRegex("^[A-Za-z0-9_-]{1,64}$")]
     private static partial Regex Identifier();
 
-    private sealed record Request(string? System, List<JsonElement>? History, string? Message, List<Result>? Results, string? Final, List<Declaration>? Tools);
+    private sealed record Request(List<JsonElement>? History, string? Message, List<Result>? Results, string? Final, List<Declaration>? Tools);
 
     private sealed record Declaration(string? Name, string? Description, JsonElement Schema, bool? Edits);
 
     private sealed record Result(string? CallId, string? Output);
 
-    // The boards group already holds a request that has a body to be JSON (415), so a turn is not asked twice.
+    // The boards group already holds a request that has a body to be JSON (415), so a turn is not asked twice. The instructions are null
+    // when this build carries no screen (built without Node.js): the turn then answers 503, as the screen's routes do.
     internal static void Map(RouteGroupBuilder one) =>
-        one.MapPost("turn", async (string id, HttpRequest request, ClaimsPrincipal user, IBoardAccess access, IyuBoardService boards, IBoardAssistant assistant, ILoggerFactory logs) =>
+        one.MapPost("turn", async (string id, HttpRequest request, ClaimsPrincipal user, IBoardAccess access, IyuBoardService boards, IBoardAssistant assistant, BoardAssistantInstructionsSource source, ILoggerFactory logs) =>
         {
+            var instructions = source.Instructions;
             var cancellationToken = request.HttpContext.RequestAborted;
 
             // A person who may not even view the board is told it is not there, before anything they sent is looked at.
             if (!await access.AllowsAsync(user, BoardAction.View, id, cancellationToken)) return Results.NotFound();
+            if (instructions is null)
+                return Results.Problem("This build of Iyu.UBoard carries no assistant instructions (it was built without Node.js 22.12 or later).", statusCode: StatusCodes.Status503ServiceUnavailable);
 
             var (body, refusal) = await ReadBodyAsync(request, cancellationToken);
             if (refusal is not null) return refusal;
@@ -58,7 +72,7 @@ internal static partial class IyuUBoardTurnRoute
             {
                 var answer = await assistant.TakeTurnAsync(
                     new BoardAssistantTurn(
-                        user, id, board, canEdit, turn.System, turn.History ?? [], turn.Message,
+                        user, id, board, canEdit, instructions.For(board, canEdit), turn.History ?? [], turn.Message,
                         turn.Results?.Select(r => new BoardToolResult(r.CallId!, r.Output!)).ToList(), turn.Final, tools),
                     cancellationToken);
 
@@ -118,7 +132,7 @@ internal static partial class IyuUBoardTurnRoute
         Request? turn;
         try
         {
-            turn = JsonSerializer.Deserialize<Request>(body, Wire);
+            turn = JsonSerializer.Deserialize<Request>(body, Strict);
         }
         catch (JsonException)
         {

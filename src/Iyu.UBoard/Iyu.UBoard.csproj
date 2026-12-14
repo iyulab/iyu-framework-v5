@@ -24,8 +24,9 @@
   </ItemGroup>
 
   <!--
-    The board screen. The build runs npm over web/ and embeds what it writes (obj/uboard-web: the page, its scripts, styles and fonts, and
-    THIRD-PARTY-NOTICES.txt generated from the lockfile) as the resources "uboard-web/...". Nothing built is committed.
+    The board screen. The build runs npm over web/ and embeds what it writes (obj/uboard-web: the page, its scripts, styles and fonts,
+    THIRD-PARTY-NOTICES.txt generated from the lockfile, and assistant.json - the assistant's instructions, which the turn route reads and
+    never serves) as the resources "uboard-web/...". Nothing built is committed.
 
     - Node.js 22.12 or later on the path: `npm ci` (when the lockfile is newer than the installed packages) and `npm run build` run, and
       a failure of either fails the build.
@@ -69,7 +70,7 @@
     <Exec Command="npm ci --no-audit --no-fund" WorkingDirectory="$(UBoardWebDir)" />
   </Target>
 
-  <Target Name="UBoardWebCompile" Condition="'$(_UBoardNodeAvailable)' == 'true'" Inputs="@(UBoardWebSource)" Outputs="$(UBoardWebOut)THIRD-PARTY-NOTICES.txt">
+  <Target Name="UBoardWebCompile" Condition="'$(_UBoardNodeAvailable)' == 'true'" Inputs="@(UBoardWebSource)" Outputs="$(UBoardWebOut)assistant.json">
     <Exec Command="npm run build" WorkingDirectory="$(UBoardWebDir)" />
   </Target>
 

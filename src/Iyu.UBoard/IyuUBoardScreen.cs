@@ -34,6 +34,9 @@ internal sealed class EmbeddedScreenAssets : IScreenAssets
 {
     private const string Root = "uboard-web/";
 
+    // Built with the screen but not part of it: the assistant's instructions, which the turn route reads (BoardAssistantInstructions).
+    private const string Instructions = "assistant.json";
+
     private static readonly Dictionary<string, string> MediaTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         [".html"] = "text/html; charset=utf-8",
@@ -53,7 +56,7 @@ internal sealed class EmbeddedScreenAssets : IScreenAssets
     public EmbeddedScreenAssets()
     {
         _resources = typeof(EmbeddedScreenAssets).Assembly.GetManifestResourceNames()
-            .Where(name => name.StartsWith(Root, StringComparison.Ordinal))
+            .Where(name => name.StartsWith(Root, StringComparison.Ordinal) && name != Root + Instructions)
             .ToDictionary(name => name[Root.Length..], name => name, StringComparer.Ordinal);
     }
 

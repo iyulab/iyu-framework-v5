@@ -4,6 +4,7 @@ import { boardPage, endpointsFor, makeApi, newBoardId, pageConfig } from '../src
 import { buildSystemPrompt, workflowRules } from '../src/prompt.js';
 import { DATA_ROOT, buildODataUrl, setDataRoot } from '../src/odata.js';
 import { json } from '../testkit/world.js';
+import { emptyBoard } from '@iyulab/u-board/check';
 
 test('the page learns where the routes are, and which board it is for, from what the server wrote into it', () => {
   const written = { 'uboard-prefix': '/app/uboard/', 'uboard-board': 'q4 plan' };
@@ -70,4 +71,18 @@ test('a person who may only read is told to answer and is given no steps that ch
   assert.match(workflowRules({ canEdit: true }), /patch_board/);
   assert.match(workflowRules({ canEdit: true }), /A question is not a change/);
   assert.match(buildSystemPrompt({ canEdit: false, board: { revision: 2, document: {} } }), /Revision 2\./);
+});
+
+test('the instructions the build hands the host are the screen text: the rules for each permission, and the board section with marks the host fills', async () => {
+  const { assistantInstructions, MARKS } = await import('../scripts/assistant.mjs');
+  const built = assistantInstructions();
+  assert.equal(built.edit, buildSystemPrompt({ canEdit: true }).replaceAll(DATA_ROOT, MARKS.dataRoot));
+  assert.equal(built.view, buildSystemPrompt({ canEdit: false }).replaceAll(DATA_ROOT, MARKS.dataRoot));
+  assert.ok(built.edit.includes(`${MARKS.dataRoot}/<Entity>`), 'the data root is the mark the host replaces');
+  assert.equal(DATA_ROOT, '/$data', 'building leaves the page module as it was');
+  // Filling the marks gives exactly what the screen wrote when it sent the board itself.
+  const document = { title: 'Plan', tiles: [{ id: 'a', title: '매출 <합계>' }] };
+  const filled = built.board.replace(MARKS.revision, '3').replace(MARKS.document, JSON.stringify(document));
+  assert.equal(built.edit + filled, buildSystemPrompt({ canEdit: true, board: { revision: 3, document } }).replaceAll(DATA_ROOT, MARKS.dataRoot));
+  assert.equal(built.view + built.unsaved, buildSystemPrompt({ canEdit: false, board: { revision: 0, document: emptyBoard('grid') } }).replaceAll(DATA_ROOT, MARKS.dataRoot));
 });
