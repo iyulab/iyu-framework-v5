@@ -233,7 +233,8 @@ public sealed class DataQueryServiceTests
     [InlineData("CANNOT_ANSWER.")]
     [InlineData("CANNOT_ANSWER — the views hold no weather.")]
     [InlineData("```sql\nCANNOT_ANSWER\n```")]
-    public async Task The_cannot_answer_mark_is_read_as_the_replys_first_word(string reply)
+    [InlineData("The views hold no department column to filter by.\n\nCANNOT_ANSWER")]
+    public async Task The_cannot_answer_mark_is_read_as_the_first_word_of_a_line(string reply)
     {
         var h = new Harness();
         h.SqlReplies.Enqueue(reply);
@@ -241,7 +242,11 @@ public sealed class DataQueryServiceTests
     }
 
     [Fact]
-    public void A_word_that_only_starts_with_the_mark_is_not_it() => Assert.False(new DataQueryPrompts().SaysCannotAnswer("CANNOT_ANSWERS"));
+    public void A_word_that_only_starts_with_the_mark_or_the_mark_inside_a_line_is_not_it()
+    {
+        Assert.False(new DataQueryPrompts().SaysCannotAnswer("CANNOT_ANSWERS"));
+        Assert.False(new DataQueryPrompts().SaysCannotAnswer("SELECT 'CANNOT_ANSWER' AS s FROM q_purchase"));
+    }
 
     [Fact]
     public async Task Rewrites_zero_asks_once()

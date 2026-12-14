@@ -46,14 +46,19 @@ public class DataQueryPrompts
         + "result or the totals given; do not compute new ones. Use the labels of coded values. If the result was cut off, say the answer covers "
         + "the rows shown and state no total or count of the whole.";
 
-    /// <summary>Whether the model's reply to the SQL prompt says the views cannot answer: <see cref="CannotAnswerMark"/> as the reply's first
-    /// word, whatever follows it.</summary>
+    /// <summary>Whether the model's reply to the SQL prompt says the views cannot answer: <see cref="CannotAnswerMark"/> as the first word of
+    /// a line, whatever comes before or after it — a model often explains first and gives the mark last.</summary>
     public virtual bool SaysCannotAnswer(string reply)
     {
         ArgumentNullException.ThrowIfNull(reply);
-        var text = reply.TrimStart();
-        return text.StartsWith(CannotAnswerMark, StringComparison.Ordinal)
-            && (text.Length == CannotAnswerMark.Length || !(char.IsLetterOrDigit(text[CannotAnswerMark.Length]) || text[CannotAnswerMark.Length] == '_'));
+        foreach (var line in reply.Split('\n'))
+        {
+            var text = line.TrimStart();
+            if (text.StartsWith(CannotAnswerMark, StringComparison.Ordinal)
+                && (text.Length == CannotAnswerMark.Length || !(char.IsLetterOrDigit(text[CannotAnswerMark.Length]) || text[CannotAnswerMark.Length] == '_')))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>The user prompt carrying the question, the result (at most <paramref name="rowsShown"/> rows) and the totals of columns that add up.</summary>
