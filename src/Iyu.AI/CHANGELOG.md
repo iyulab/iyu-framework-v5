@@ -12,6 +12,8 @@ so one release moves both, and this changelog describes them both.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
 ### Added
 
 - Named connections: `AddIyuAI(name, …)` registers a further connection beside the host's own, with its own policy and provider,
