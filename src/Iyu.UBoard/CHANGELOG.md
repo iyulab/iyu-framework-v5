@@ -6,6 +6,8 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
 **Upgrade `Iyu.UBoard.IronHive` with it** (the release of the shared `Iyu.*` number that follows this one): the adapter published
 before it does not read `BoardAssistantTurn.Context`, so it would give the model no board and leave the history unchecked — nothing
 fails to build or start.
