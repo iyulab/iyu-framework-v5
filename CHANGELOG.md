@@ -31,6 +31,8 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+## [0.61.0] - 2026-12-14
+
 **Packages affected:** `Iyu.UBoard.IronHive` (`AddIyuUBoardIronHive`; `IronHiveAssistantOptions` removed; a turn's history is checked).
 
 ### Breaking
@@ -64,7 +66,7 @@ onward; earlier entries state the same consequence in prose where it applies.
   by `Iyu.UBoard` (see its changelog); a history is handed back by the page and read as untrusted.
 - **🔇 no build-time signal** — **`Iyu.UBoard.IronHive` gives the model the board as a message, not in its instructions.** The
   board is text its editors wrote, so the connection's guard now reads it even when set to skip the instructions. It is written fresh
-  for every call and is not in the history the answer returns. It needs the `Iyu.UBoard` released with it (it reads
+  for every call and is not in the history the answer returns. It needs `Iyu.UBoard` 0.2.0 or later (it reads
   `BoardAssistantTurn.Context`, which is new there); the package declares that floor.
 
 ## [0.60.0] - 2026-12-13
