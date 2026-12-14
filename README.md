@@ -241,6 +241,7 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.BulkImport.EntityFrameworkCore` | `AddIyuBulkImport<TContext>` — jobs, staged rows and the record of what a commit changed in tables the library ships (`ApplyIyuBulkImportTables`, or `UseIyuBulkImportTables` for a generated context), and commit and revert through the application's own `DbContext` in one transaction. Reference it only if the import lives in your `DbContext` |
 | `Iyu.AI` | `AddIyuAI` — the host's one model connection, which its AI features share: an `IChatClient` registered once under a key, every call run under the host's output limit, reasoning effort and time limit, and an empty or cut-off answer turned into an `AIAnswerException` naming the call's purpose; a scripted model for tests. Depends only on the `Microsoft.Extensions.AI` abstractions (see «Connecting a model») |
 | `Iyu.AI.IronHive` | `UseIronHive` — the model provider for `Iyu.AI` over IronProw and IronHive: any OpenAI-compatible service the host names, with its own address, key and model, and FluxGuard on requests and answers when the host turns it on |
+| `Iyu.DataQuery` | `PostgreSqlGuard`, `AnswerEvidence`, `CodeBlock` — questions about the application's data answered from what the caller may see: a guard for the SQL a model writes, a check that an answer states only what its result holds, the code block out of a model's reply. Not published yet; the first release comes with its PostgreSQL executor (see «Questions about data») |
 | `Iyu.Notifications` | `AddIyuNotifications` — host-neutral notification routing: events declared in code, recipients resolved from users and roles (and from kinds the application resolves itself), an inbox with read and handled state, and a record of events nobody could be reached for; assumes no storage technology (see «Telling people what happened») |
 | `Iyu.Notifications.EntityFrameworkCore` | `AddIyuNotifications<TContext, TInbox, TUnreached, TTarget>` — the inbox, the unreached record and the administrators' target table over the application's own Entity Framework tables (and, with a fifth type, their per-event switches). Reference it only if they live in your `DbContext` |
 | `Iyu.UBoard` | `AddIyuUBoard(o => o.Boards().Screen())` — host-neutral board storage and the screen that manages boards: boards as opaque JSON documents, an append-only revision history, saves that name the revision they worked from, a publication pointer with a history to fall back through, access rules the application owns, a port for an assistant's chat, and a list-and-editor screen the package carries; assumes no storage technology (see «Keeping boards and their history») |
@@ -2921,6 +2922,44 @@ var answer = await chat.GetResponseAsync(messages, new ChatOptions().WithPurpose
   refused, and the caller must take back what it showed). A refusal is `AIAnswerException`
   `blocked`; what the guard matched stays on the inner exception for your log, never in the message.
 - `Iyu.AI.IronHive` keeps IronProw on a container of its own, so its registrations do not land in the host's.
+
+## Questions about data (`Iyu.DataQuery`)
+
+> Not published yet: the first release comes with its PostgreSQL adapter (the read-only executor). What is here today runs without
+> a database.
+
+A question in words about an application's data — «spending by category last month», «projects running late» — becomes SQL a model
+writes, and that SQL is untrusted input. The boundary is the database: a read role that can read only views registered for the
+purpose, and views that filter rows to the caller's scope. `Iyu.DataQuery` adds what every application asking such questions would
+otherwise rebuild around that boundary.
+
+```csharp
+var options = new PostgreSqlGuardOptions { ViewPrefix = "q_" };
+options.Views.UnionWith(["q_expense", "q_project", "q_trip"]);     // the registry
+var guard = new PostgreSqlGuard(options);
+
+var check = guard.Check(sqlFromTheModel, viewsThisCallerMayRead);
+if (!check.Ok) { /* check.Code: ask the model again on unknown_view, refuse on table_not_allowed … */ }
+
+var evidence = AnswerEvidence.Check(answer, new { rows, period, totals = AnswerEvidence.TotalsOf(rows) }, EvidenceLanguage.Korean);
+if (!evidence.Ok) { /* evidence.Unknown: what the answer stated that the result does not hold — show the table instead */ }
+```
+
+- **The guard is a second line of defence, read as tokens.** One statement; a `SELECT` or `WITH` start; no write, DDL, transaction or
+  session word anywhere (a data-modifying `WITH` included); no `INTO` or locking clause; every relation a registered view or a `WITH`
+  name in scope (PostgreSQL's scoping, so a `WITH` name cannot hide a catalog); every call on an allow-list
+  (`PostgreSqlGuardOptions.DefaultFunctions` — aggregates, rounding, dates, text — an empty list refuses every call) and none
+  schema-qualified; no cast to a catalog-lookup type. Strings, quoted identifiers, dollar quoting, `E''` escapes and nested comments
+  are taken out before the check; what cannot be read with certainty is refused. Its reading of strings assumes
+  `standard_conforming_strings = on`.
+- **Every refusal has a code** (`SqlGuardCodes`), so a flow can tell a model's made-up view (`unknown_view`, a name in the registry's
+  pattern that the registry does not hold — worth one rewrite) from a reach for a table (`table_not_allowed`) or for a view outside
+  the caller's set (`view_not_allowed`).
+- **An answer states only what its evidence holds.** `AnswerEvidence.Check` reads the answer and the evidence into the same tokens: codes
+  and UUIDs whole, dates as dates, numbers with thousands separators and trailing zeros normalised, a list's length as a number. Sums
+  and group counts a summary may state count only when they are in the evidence (`TotalsOf`, `CountsOf`). `EvidenceLanguage.Korean`
+  also reads Korean dates, day ranges, ranks and 만 · 억 amounts.
+- **`CodeBlock.Extract(reply, "sql")`** takes the one block to use out of a model's reply, whatever its fences and explanation.
 
 ## Importing tables people fill in (`Iyu.BulkImport`)
 
