@@ -17,9 +17,9 @@ public class ReportContentValidatorTests
         """;
 
     private const string ValidChart = """
-        ```view-json
+        ```block-json
         {
-          "tag": "u-chart-view",
+          "tag": "u-chart-block",
           "properties": {
             "type": "bar",
             "data": { "labels": ["A"], "datasets": [{ "label": "수량", "data": [1] }] }
@@ -29,17 +29,12 @@ public class ReportContentValidatorTests
         """;
 
     private const string ValidDeclart = """
-        ```view-json
+        ```declart
         {
-          "tag": "u-declart-view",
-          "properties": {
-            "declaration": {
-              "kind": "comparison",
-              "title": "고객사 스코어카드 비교",
-              "columns": [{ "label": "OTD" }],
-              "rows": [{ "label": "SDC", "OTD": "68.75%" }]
-            }
-          }
+          "kind": "comparison",
+          "title": "고객사 스코어카드 비교",
+          "columns": [{ "label": "OTD" }],
+          "rows": [{ "label": "SDC", "OTD": "68.75%" }]
         }
         ```
         """;
@@ -100,12 +95,12 @@ public class ReportContentValidatorTests
     }
 
     [Fact]
-    public void Sanitize_PreservesViewJsonBlock()
+    public void Sanitize_PreservesChartBlock()
     {
         var input = ValidBody + "\n" + ValidChart;
         var result = ReportContentValidator.Sanitize(input);
 
-        Assert.Contains("```view-json", result);
+        Assert.Contains("```block-json", result);
     }
 
     // ── Validate ──────────────────────────────────────────────────────────────
@@ -138,7 +133,7 @@ public class ReportContentValidatorTests
     [Fact]
     public void Validate_UnclosedFence_InvalidNotSalvageable()
     {
-        var input = ValidBody + "\n```view-json\n{ \"tag\": \"u-chart-view\"";
+        var input = ValidBody + "\n```block-json\n{ \"tag\": \"u-chart-block\"";
         var result = ReportContentValidator.Validate(input);
 
         Assert.False(result.IsValid);
@@ -147,9 +142,9 @@ public class ReportContentValidatorTests
     }
 
     [Fact]
-    public void Validate_BrokenViewJson_InvalidButSalvageable()
+    public void Validate_BrokenBlockJson_InvalidButSalvageable()
     {
-        var input = ValidBody + "\n```view-json\n{ broken json,, }\n```\n";
+        var input = ValidBody + "\n```block-json\n{ broken json,, }\n```\n";
         var result = ReportContentValidator.Validate(input);
 
         Assert.False(result.IsValid);
@@ -160,18 +155,18 @@ public class ReportContentValidatorTests
     [Fact]
     public void Validate_WrongTag_InvalidButSalvageable()
     {
-        var input = ValidBody + "\n```view-json\n{ \"tag\": \"other-view\", \"properties\": {} }\n```\n";
+        var input = ValidBody + "\n```block-json\n{ \"tag\": \"other-block\", \"properties\": {} }\n```\n";
         var result = ReportContentValidator.Validate(input);
 
         Assert.False(result.IsValid);
         Assert.True(result.IsSalvageable);
-        Assert.Contains(result.Issues, i => i.Contains("u-chart-view"));
+        Assert.Contains(result.Issues, i => i.Contains("u-chart-block"));
     }
 
     [Fact]
-    public void Validate_ValidDeclartView_IsValid()
+    public void Validate_ValidDiagram_IsValid()
     {
-        // declart prose-diagram 블록(u-declart-view)도 정식 view-json 태그로 인정되어야 한다.
+        // 다이어그램은 declart 펜스 — 본문이 곧 선언이다.
         var result = ReportContentValidator.Validate(ValidBody + "\n" + ValidDeclart);
 
         Assert.True(result.IsValid);
@@ -179,15 +174,15 @@ public class ReportContentValidatorTests
     }
 
     [Fact]
-    public void Validate_DeclartMissingDeclaration_InvalidButSalvageable()
+    public void Validate_DiagramWithoutKind_InvalidButSalvageable()
     {
-        // u-declart-view는 properties.declaration 객체가 필수 — 없으면 강등 대상.
-        var input = ValidBody + "\n```view-json\n{ \"tag\": \"u-declart-view\", \"properties\": {} }\n```\n";
+        // declart 선언은 kind 가 있어야 그려진다 — 없으면 강등 대상.
+        var input = ValidBody + "\n```declart\n{ \"title\": \"제목만\" }\n```\n";
         var result = ReportContentValidator.Validate(input);
 
         Assert.False(result.IsValid);
         Assert.True(result.IsSalvageable);
-        Assert.Contains(result.Issues, i => i.Contains("declaration"));
+        Assert.Contains(result.Issues, i => i.Contains("kind"));
     }
 
     [Fact]
@@ -195,8 +190,8 @@ public class ReportContentValidatorTests
     {
         // JSON 문자열 값 안의 ```는 닫는 펜스가 아님 — 라인 앵커로 오판 방지
         var chart = """
-            ```view-json
-            { "tag": "u-chart-view", "properties": { "type": "bar", "data": { "labels": ["use ``` style"], "datasets": [] } } }
+            ```block-json
+            { "tag": "u-chart-block", "properties": { "type": "bar", "data": { "labels": ["use ``` style"], "datasets": [] } } }
             ```
             """;
         var result = ReportContentValidator.Validate(ValidBody + "\n" + chart);
@@ -207,7 +202,7 @@ public class ReportContentValidatorTests
     [Fact]
     public void Validate_MissingProperties_InvalidButSalvageable()
     {
-        var input = ValidBody + "\n```view-json\n{ \"tag\": \"u-chart-view\" }\n```\n";
+        var input = ValidBody + "\n```block-json\n{ \"tag\": \"u-chart-block\" }\n```\n";
         var result = ReportContentValidator.Validate(input);
 
         Assert.False(result.IsValid);
@@ -220,13 +215,14 @@ public class ReportContentValidatorTests
     [Fact]
     public void Salvage_DemotesBrokenBlock_KeepsValidBlock()
     {
-        var broken = "```view-json\n{ broken json,, }\n```";
+        var broken = "```declart\n{ broken json,, }\n```";
         var input  = ValidBody + "\n" + ValidChart + "\n" + broken + "\n";
 
         var result = ReportContentValidator.Salvage(input);
 
-        // 유효 블록은 view-json 그대로, 깨진 블록은 json 펜스로 강등 + 경고 노트
-        Assert.Contains("```view-json", result);
+        // 유효 블록은 그대로, 깨진 블록은 json 펜스로 강등 + 경고 노트
+        Assert.Contains("```block-json", result);
+        Assert.DoesNotContain("```declart", result);
         Assert.Contains("```json", result);
         Assert.Contains("유효하지 않아", result);
         Assert.Contains("broken json", result);

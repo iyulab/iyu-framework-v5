@@ -25,10 +25,10 @@ internal static class ReportContentValidator
     private static readonly Regex IntentJsonBlock =
         new(@"```intent-json[ \t]*\r?\n[\s\S]*?```[ \t]*(\r?\n|$)", RegexOptions.Compiled);
 
-    // view-json 블록 추출 (본문 캡처). 닫는 펜스는 라인 시작 앵커 —
+    // 차트(block-json)와 다이어그램(declart) 블록 추출 — 언어와 본문 캡처. 닫는 펜스는 라인 시작 앵커 —
     // JSON 문자열 값 안의 ```에 조기 매칭되는 오판 방지
-    private static readonly Regex ViewJsonBlock =
-        new(@"```view-json[ \t]*\r?\n([\s\S]*?)^[ \t]*```",
+    private static readonly Regex DrawnBlock =
+        new(@"```(block-json|declart)[ \t]*\r?\n([\s\S]*?)^[ \t]*```",
             RegexOptions.Compiled | RegexOptions.Multiline);
 
     // 코드 펜스 라인 — 개수가 홀수면 응답 절단 의심
@@ -111,10 +111,10 @@ internal static class ReportContentValidator
         }
 
         var blockIndex = 0;
-        foreach (Match m in ViewJsonBlock.Matches(sanitized))
+        foreach (Match m in DrawnBlock.Matches(sanitized))
         {
             blockIndex++;
-            var issue = ValidateViewJsonBody(m.Groups[1].Value, blockIndex);
+            var issue = ValidateBlock(m.Groups[1].Value, m.Groups[2].Value, blockIndex);
             if (issue is not null) issues.Add(issue);
         }
 
@@ -123,58 +123,60 @@ internal static class ReportContentValidator
             : new ValidationResult(false, issues, salvageable);
     }
 
-    private static string? ValidateViewJsonBody(string body, int index)
+    private static string? ValidateBlock(string lang, string body, int index)
     {
         JsonDocument doc;
         try { doc = JsonDocument.Parse(body); }
         catch (JsonException ex)
         {
-            return $"view-json 블록 #{index}: JSON 파싱 실패 ({ex.Message})";
+            return $"{lang} 블록 #{index}: JSON 파싱 실패 ({ex.Message})";
         }
 
         using (doc)
         {
             var root = doc.RootElement;
-            if (!root.TryGetProperty("tag", out var tagEl) || tagEl.ValueKind != JsonValueKind.String)
-                return $"view-json 블록 #{index}: tag 누락";
+            if (root.ValueKind != JsonValueKind.Object)
+                return $"{lang} 블록 #{index}: 객체가 아님";
 
-            var tag = tagEl.GetString();
-            if (tag != "u-chart-view" && tag != "u-declart-view")
-                return $"view-json 블록 #{index}: tag가 \"u-chart-view\" 또는 \"u-declart-view\"가 아님";
+            // 다이어그램: 본문이 곧 declart 선언 — kind 가 있어야 그려진다.
+            if (lang == "declart")
+                return root.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String
+                    ? null
+                    : $"declart 블록 #{index}: kind 누락";
+
+            if (!root.TryGetProperty("tag", out var tagEl) || tagEl.ValueKind != JsonValueKind.String)
+                return $"block-json 블록 #{index}: tag 누락";
+
+            if (tagEl.GetString() != "u-chart-block")
+                return $"block-json 블록 #{index}: tag가 \"u-chart-block\"이 아님";
 
             if (!root.TryGetProperty("properties", out var props)
                 || props.ValueKind != JsonValueKind.Object)
-                return $"view-json 블록 #{index}: properties 객체 누락";
-
-            // declart(prose-diagram)는 properties.declaration 객체로 다이어그램을 선언한다.
-            if (tag == "u-declart-view"
-                && (!props.TryGetProperty("declaration", out var decl)
-                    || decl.ValueKind != JsonValueKind.Object))
-                return $"view-json 블록 #{index}: u-declart-view에 declaration 객체 누락";
+                return $"block-json 블록 #{index}: properties 객체 누락";
         }
 
         return null;
     }
 
     /// <summary>
-    /// 구제 가능한 본문에서 유효하지 않은 view-json 블록을 일반 json 펜스로 강등.
-    /// 차트 렌더 실패 대신 원본 JSON과 경고 노트가 표시된다.
+    /// 구제 가능한 본문에서 유효하지 않은 차트 · 다이어그램 블록을 일반 json 펜스로 강등.
+    /// 렌더 실패 대신 원본 JSON과 경고 노트가 표시된다.
     /// </summary>
     internal static string Salvage(string sanitized)
     {
         var blockIndex = 0;
-        return ViewJsonBlock.Replace(sanitized, m =>
+        return DrawnBlock.Replace(sanitized, m =>
         {
             blockIndex++;
-            if (ValidateViewJsonBody(m.Groups[1].Value, blockIndex) is null)
+            if (ValidateBlock(m.Groups[1].Value, m.Groups[2].Value, blockIndex) is null)
                 return m.Value;
 
             var sb = new StringBuilder();
-            sb.AppendLine("> ⚠️ 아래 차트 정의가 유효하지 않아 원본 데이터로 표시됩니다.");
+            sb.AppendLine("> ⚠️ 아래 차트 · 다이어그램 정의가 유효하지 않아 원본 데이터로 표시됩니다.");
             sb.AppendLine();
             sb.Append("```json");
             sb.AppendLine();
-            sb.Append(m.Groups[1].Value);
+            sb.Append(m.Groups[2].Value);
             sb.Append("```");
             return sb.ToString();
         });

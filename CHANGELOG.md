@@ -31,7 +31,7 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.VaultAI` (the report viewer is built from source; generation starts with a POST; cross-site report changes are refused).
+**Packages affected:** `Iyu.VaultAI` (the report viewer is built from source; generation starts with a POST; cross-site report changes are refused; the chart and diagram blocks a generated report is asked for and checked against).
 
 ### Breaking
 
@@ -43,6 +43,10 @@ onward; earlier entries state the same consequence in prose where it applies.
 - **`Iyu.VaultAI`: every request that changes a report refuses one another site started** — `POST …/generate`, `POST …/start`,
   `PATCH` and `DELETE` answer `403` when the browser says another site started them (`Sec-Fetch-Site`, else `Origin` / `Referer`).
   Before, only the old `GET …/new` was checked. The bundled viewer, typed requests and non-browser callers are not affected.
+- **`Iyu.VaultAI`: the generation instructions ask for charts as `block-json` (`u-chart-block`) and diagrams as `declart` fences**
+  (the declaration itself as the body), the blocks of the current `@iyulab/chat-components`, instead of `view-json` with
+  `u-chart-view` / `u-declart-view`. The content check that retries or demotes a broken block checks the new forms. Reports already
+  written in the old form are still drawn: the viewer reads them in the new form and leaves the files as they are.
 
 ### Changed
 
@@ -50,9 +54,7 @@ onward; earlier entries state the same consequence in prose where it applies.
   `@iyulab/*` packages, instead of shipping a copy of a bundle built elsewhere. The package now carries `THIRD-PARTY-NOTICES.txt`
   (also served at `{BasePath}/THIRD-PARTY-NOTICES.txt`). Building from source needs Node.js 22.12 or later; without it the build
   succeeds, the viewer's pages answer `503` saying so, and `dotnet pack` refuses. The page is addressed through a `<base>` element
-  the server writes from `VaultAI:BasePath`, so the viewer and its diagram renderer load wherever the host mounts it. The viewer
-  draws reports' `view-json` charts and diagrams by reading them as the blocks of the current `@iyulab/chat-components`
-  (`block-json` with `u-chart-block`, and a `declart` fence for a diagram); reports already in those forms are drawn as they are.
+  the server writes from `VaultAI:BasePath`, so the viewer and its diagram renderer load wherever the host mounts it. 
 - **`Iyu.VaultAI`: the viewer has a «지금 생성» button** that starts a generation of the report shown, and a «새로 읽기» link that
   reads its outputs again.
 

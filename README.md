@@ -2183,10 +2183,10 @@ is written. A `GET` never starts one: the old `GET {BasePath}/{folder}/new` answ
 **The viewer.** The package carries a viewer built from its own sources by its build (Node.js 22.12 or later at build time;
 the package from the feed always has it) together with `THIRD-PARTY-NOTICES.txt`, served at `{BasePath}/THIRD-PARTY-NOTICES.txt`.
 A build made without Node.js has no viewer, and its pages answer `503` saying so; the API is not affected. The viewer draws
-charts and diagrams written in the `view-json` form the generation instructions ask for (`u-chart-view`, `u-declart-view`) by
-reading them as the blocks of the current `@iyulab/chat-components` (`block-json` with `u-chart-block`, and a `declart` fence
-holding the diagram's declaration); reports written in those current forms are drawn as they are. The files are not changed.
-<!-- pinned-by: VaultAIAuthorizationTests.The_viewer_is_served_under_the_hosts_base_path_or_says_this_build_has_none -->
+charts and diagrams in the blocks of the current `@iyulab/chat-components` — `block-json` with `u-chart-block`, and a `declart`
+fence holding the diagram's declaration — which is what the generation instructions ask for and the content check accepts. A
+report written earlier in the `view-json` form (`u-chart-view`, `u-declart-view`) is read as those blocks; the file is not changed.
+<!-- pinned-by: VaultAIAuthorizationTests.The_viewer_is_served_under_the_hosts_base_path_or_says_this_build_has_none, ReportContentValidatorTests.Validate_ValidReport_IsValid, ReportContentValidatorTests.Validate_ValidDiagram_IsValid -->
 
 **Letting everyone read but only some edit.** `VaultAI:ReportEditPolicy` names a second policy that editing a report's
 description (`PATCH`) and deleting an output (`DELETE`) must also satisfy — on top of `VaultAI:AuthorizationPolicy`, which

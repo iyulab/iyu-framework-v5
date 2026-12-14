@@ -180,23 +180,17 @@ internal static class VaultAIReportsApi
 
     // ── 생성 핵심 로직 (스케줄러 + API 공용) ────────────────────────────────────
 
-    private const string ViewJsonInstruction = """
+    private const string BlockInstruction = """
         ## Output Rules
 
-        You can render interactive charts inside your response using `view-json` fenced code blocks.
-
-        **Format:**
-        ```view-json
-        {
-          "tag": "view-tag-here",
-          "properties": { "key": "value" }
-        }
-        ```
+        You can draw charts and diagrams inside your response with two kinds of fenced code block:
+        - a **chart**: a `block-json` fence whose `tag` is `u-chart-block`, with the chart under `properties`;
+        - a **diagram**: a `declart` fence whose body is the diagram's declaration object itself.
 
         **Rules:**
-        1. Fence language must be `view-json` — not `json` or anything else.
-        2. `tag` must be one of: `u-chart-view` (quantitative charts) or `u-declart-view` (conceptual diagrams). Never invent another tag.
-        3. Output valid JSON — no comments, no trailing commas.
+        1. Use only these two fence languages for them — `block-json` and `declart`, not `json` or anything else.
+        2. In a `block-json` fence, `tag` must be `u-chart-block`. Never invent another tag.
+        3. Output valid JSON in both — no comments, no trailing commas.
         4. **Never output `intent-json` blocks.** This is a static report page, not a chat interface.
         5. **Never write any footer notes** about AI authorship, data sources, or generation timestamps. The system appends these automatically after your response.
         6. **Never include meta-commentary or your own working notes** in the body — no lines like "분석 전문가 Note", "작성자:", "(이 리포트는 …로 작성)". Output only the finished report content the reader should see.
@@ -210,14 +204,14 @@ internal static class VaultAIReportsApi
 
         ---
 
-        ### u-chart-view
+        ### Charts — `block-json`, `u-chart-block`
 
         Display charts using Chart.js v4. Use standard Chart.js `type`, `data`, `options` structure.
 
         Example:
-        ```view-json
+        ```block-json
         {
-          "tag": "u-chart-view",
+          "tag": "u-chart-block",
           "properties": {
             "type": "bar",
             "data": {
@@ -236,15 +230,15 @@ internal static class VaultAIReportsApi
 
         ---
 
-        ### u-declart-view
+        ### Diagrams — `declart`
 
-        Render **conceptual / structural diagrams** (process flows, improvement loops, yield funnels, cause-and-effect). Use this for *relationships and structure* — NOT for quantitative trends (those stay `u-chart-view`). The diagram must reflect the actual data/relationships in the report; never invent stages or causes that the data does not support.
+        Render **conceptual / structural diagrams** (process flows, improvement loops, yield funnels, cause-and-effect). Use this for *relationships and structure* — NOT for quantitative trends (those stay charts). The diagram must reflect the actual data/relationships in the report; never invent stages or causes that the data does not support.
 
-        Put the declart declaration object under `properties.declaration`. `title` is the diagram heading. `emphasis: "primary"` highlights one key item (optional).
+        The fence's body is the declaration object, nothing around it. `title` is the diagram heading. `emphasis: "primary"` highlights one key item (optional).
 
         ⚠️ **The `view` field belongs ONLY to `kind:"flow"` and `kind:"hierarchy"`.** `tier`, `matrix`, `comparison`, `timeline` take NO `view` field — adding `view` to them is invalid and the diagram will fail to render. Copy each schema below exactly.
 
-        **Kinds and their exact `declaration` schema** (pick the one whose *relationship* matches; render only what the data supports):
+        **Kinds and their exact declaration schema** (pick the one whose *relationship* matches; render only what the data supports):
         - `{ "kind":"flow", "view":"process", "title":…, "items":[{"label":…,"emphasis"?:"primary"}] }` — sequential steps (생산 흐름: 수주→생산→검사→출하)
         - `{ "kind":"flow", "view":"cycle", "title":…, "items":[…] }` — closed improvement loops (OCAP/PDCA: 감지→분석→조치→검증)
         - `{ "kind":"flow", "view":"funnel", "title":…, "items":[…] }` — narrowing stages, same unit only (수율: 투입→통과→합격)
@@ -255,40 +249,30 @@ internal static class VaultAIReportsApi
         - `{ "kind":"timeline", "title":…, "events":[{"date":"YYYY-MM-DD","label":…}] }` — 날짜 이벤트 ≥2건 (PM 일정)
 
         Examples:
-        ```view-json
+        ```declart
         {
-          "tag": "u-declart-view",
-          "properties": {
-            "declaration": {
-              "kind": "flow", "view": "cycle", "title": "OCAP 대응 사이클",
-              "items": [
-                { "label": "이탈 감지" },
-                { "label": "원인 분석", "emphasis": "primary" },
-                { "label": "조치 실행" },
-                { "label": "효과 검증" }
-              ]
-            }
-          }
+          "kind": "flow", "view": "cycle", "title": "OCAP 대응 사이클",
+          "items": [
+            { "label": "이탈 감지" },
+            { "label": "원인 분석", "emphasis": "primary" },
+            { "label": "조치 실행" },
+            { "label": "효과 검증" }
+          ]
         }
         ```
-        ```view-json
+        ```declart
         {
-          "tag": "u-declart-view",
-          "properties": {
-            "declaration": {
-              "kind": "hierarchy", "view": "fishbone", "title": "표면 부적합",
-              "nodes": [
-                { "label": "설비" }, { "label": "코터 노후", "parent": "설비" },
-                { "label": "자재" }, { "label": "분말 응집", "parent": "자재" },
-                { "label": "방법" }, { "label": "건조 부족", "parent": "방법" },
-                { "label": "인력" }, { "label": "교육 미흡", "parent": "인력" }
-              ]
-            }
-          }
+          "kind": "hierarchy", "view": "fishbone", "title": "표면 부적합",
+          "nodes": [
+            { "label": "설비" }, { "label": "코터 노후", "parent": "설비" },
+            { "label": "자재" }, { "label": "분말 응집", "parent": "자재" },
+            { "label": "방법" }, { "label": "건조 부족", "parent": "방법" },
+            { "label": "인력" }, { "label": "교육 미흡", "parent": "인력" }
+          ]
         }
         ```
 
-        Rules for `u-declart-view`:
+        Rules for diagrams:
         - Keep it small and legible: 3–6 process/cycle/funnel items; 3–5 fishbone categories with 1–3 sub-causes each. Do NOT pour a full data table into a diagram.
         - Use `view` ONLY with `flow`/`hierarchy`. For `tier`/`matrix`/`comparison`/`timeline` the object has just the fields shown in its schema — no `view`.
         - All labels in Korean (same CJK rule as the rest of the report).
@@ -394,7 +378,7 @@ internal static class VaultAIReportsApi
             : "직전 컨텍스트 없음");
 
         // 프롬프트 조립: 출력 규칙 → 직전 리포트 컨텍스트 → 사용자 프롬프트
-        var prompt = ViewJsonInstruction
+        var prompt = BlockInstruction
             + (previous is not null
                 ? BuildPreviousContextInstruction(previous.Value.Content, previous.Value.GeneratedAt)
                 : string.Empty)
