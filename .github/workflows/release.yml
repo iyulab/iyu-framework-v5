@@ -23,7 +23,8 @@ jobs:
     # The PostgreSQL executor's tests run against a live server: the read role is the boundary, and only a real one shows it holds.
     services:
       postgres:
-        image: postgres:18-alpine
+        # pgvector's image is PostgreSQL 18 with the vector extension, which Iyu.DocumentQuery.FluxIndex's tests need.
+        image: pgvector/pgvector:pg18
         env:
           POSTGRES_PASSWORD: ci-only
         ports:
