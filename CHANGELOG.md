@@ -54,7 +54,9 @@ onward; earlier entries state the same consequence in prose where it applies.
   `@iyulab/*` packages, instead of shipping a copy of a bundle built elsewhere. The package now carries `THIRD-PARTY-NOTICES.txt`
   (also served at `{BasePath}/THIRD-PARTY-NOTICES.txt`). Building from source needs Node.js 22.12 or later; without it the build
   succeeds, the viewer's pages answer `503` saying so, and `dotnet pack` refuses. The page is addressed through a `<base>` element
-  the server writes from `VaultAI:BasePath`, so the viewer and its diagram renderer load wherever the host mounts it. 
+  the server writes from `VaultAI:BasePath`, so the viewer and its diagram renderer load wherever the host mounts it. A link to
+  a part of the report (`#…`) stays in the report. A diagram's SVG is put in the page without scripts, event handlers or outside
+  links, since the declaration it is drawn from is written by a model. 
 - **`Iyu.VaultAI`: the viewer has a «지금 생성» button** that starts a generation of the report shown, and a «새로 읽기» link that
   reads its outputs again.
 

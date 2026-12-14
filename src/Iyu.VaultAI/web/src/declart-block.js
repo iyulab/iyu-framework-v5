@@ -1,9 +1,9 @@
 // u-declart-block — draws a declart diagram from its declaration. A report writes one as a `declart` fence whose body is the
 // declaration (JSON); u-marked-block hands the parsed body to `declaration`.
 import { LitElement, html, css, nothing } from 'lit';
-import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 import { registerFenceBlock } from '@iyulab/chat-components';
 import { DIAGRAM_FENCE } from './blocks.js';
+import { safeSvg } from './svg-safe.js';
 
 // The renderer is a WebAssembly module: it is fetched the first time a page has a diagram, and once per page.
 let renderer;
@@ -34,7 +34,7 @@ export class DeclartBlock extends LitElement {
   constructor() {
     super();
     this.theme = 'default';
-    this._svg = '';
+    this._svg = null;
     this._error = '';
     this._busy = false;
   }
@@ -45,19 +45,21 @@ export class DeclartBlock extends LitElement {
 
   async _draw() {
     if (!this.declaration) {
-      this._svg = '';
+      this._svg = null;
       this._error = '';
       return;
     }
     this._busy = true;
     try {
       const { renderJson } = await loadRenderer();
-      this._svg = renderJson(JSON.stringify(normalizeDeclaration(this.declaration)), this.theme || 'default', this.width);
+      const svg = safeSvg(renderJson(JSON.stringify(normalizeDeclaration(this.declaration)), this.theme || 'default', this.width));
+      if (!svg) throw new Error('the renderer returned no SVG');
+      this._svg = svg;
       this._error = '';
     } catch (e) {
       // A declaration the renderer refuses shows as a short notice in its place; the rest of the report reads on.
       this._error = e?.message ?? String(e);
-      this._svg = '';
+      this._svg = null;
     } finally {
       this._busy = false;
     }
@@ -66,7 +68,7 @@ export class DeclartBlock extends LitElement {
   render() {
     if (this._error) return html`<figure class="error">⚠ 다이어그램을 그리지 못했습니다: ${this._error}</figure>`;
     if (!this._svg) return this._busy ? html`<figure class="loading">다이어그램 준비 중…</figure>` : nothing;
-    return html`<figure>${unsafeHTML(this._svg)}</figure>`;
+    return html`<figure>${this._svg}</figure>`;
   }
 
   static styles = css`

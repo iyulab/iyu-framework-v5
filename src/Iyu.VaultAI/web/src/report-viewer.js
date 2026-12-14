@@ -48,6 +48,26 @@ export class ReportViewer extends LitElement {
     }
   }
 
+  // The page carries a <base> naming the viewer's root, so a link to a fragment of the report ("#top") would resolve against the
+  // root and leave the report. It is followed inside the report instead: the element with that id or name is scrolled into view.
+  _followFragment(e) {
+    const link = e.composedPath().find(n => n instanceof HTMLAnchorElement);
+    const href = link?.getAttribute('href');
+    if (!href?.startsWith('#') || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    const id = decodeURIComponent(href.slice(1));
+    if (!id) { this.scrollTo({ top: 0 }); return; }
+    const find = root => {
+      for (const element of root.querySelectorAll('*')) {
+        if (element.id === id || element.getAttribute('name') === id) return element;
+        const inner = element.shadowRoot && find(element.shadowRoot);
+        if (inner) return inner;
+      }
+      return null;
+    };
+    find(this.renderRoot)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
   _select(e) {
     this._file = e.target.value;
     void this._load();
@@ -91,7 +111,7 @@ export class ReportViewer extends LitElement {
             ? html`<div class="empty">불러오는 중…</div>`
             : this._error
               ? html`<div class="empty error">${this._error}</div>`
-              : html`<u-marked-block .value=${this._content}></u-marked-block>`}
+              : html`<u-marked-block .value=${this._content} @click=${this._followFragment}></u-marked-block>`}
       </div>`;
   }
 
