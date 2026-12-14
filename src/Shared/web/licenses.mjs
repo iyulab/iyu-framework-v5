@@ -1,4 +1,4 @@
-// What the screen's licences are judged by. Pure functions over the npm lockfile and the allow-list in licenses.json, so the notices
+// What a screen's licences are judged by. Pure functions over the npm lockfile and the allow-list in licenses.json, so the notices
 // script (which stops the build) and a test (which stops a change) read the same rules.
 
 /** The packages the screen ships: every package in the lockfile except the root and the ones only the build tools need (`dev`). */

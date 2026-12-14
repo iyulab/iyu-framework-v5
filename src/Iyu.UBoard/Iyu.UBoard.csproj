@@ -46,7 +46,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <UBoardWebSource Include="web/src/**;web/index.html;web/package.json;web/package-lock.json;web/vite.config.js;web/licenses.json;web/scripts/**" />
+    <UBoardWebSource Include="web/src/**;web/index.html;web/package.json;web/package-lock.json;web/vite.config.js;web/licenses.json;web/scripts/**;../Shared/web/**" />
   </ItemGroup>
 
   <Target Name="UBoardWebBuild" BeforeTargets="AssignTargetPaths" DependsOnTargets="UBoardWebBegin;UBoardWebCheckNode;UBoardWebInstall;UBoardWebCompile;UBoardWebEmbed" />
@@ -56,7 +56,7 @@
   </Target>
 
   <Target Name="UBoardWebCheckNode" Condition="'$(_UBoardWebActive)' == 'true'">
-    <Exec Command="node scripts/check-node.mjs" WorkingDirectory="$(UBoardWebDir)" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" StandardOutputImportance="low" StandardErrorImportance="low">
+    <Exec Command="node ../../Shared/web/check-node.mjs" WorkingDirectory="$(UBoardWebDir)" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" StandardOutputImportance="low" StandardErrorImportance="low">
       <Output TaskParameter="ExitCode" PropertyName="_UBoardNodeExit" />
     </Exec>
     <PropertyGroup>

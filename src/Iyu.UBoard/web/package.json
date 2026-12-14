@@ -6,7 +6,7 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "build": "vite build && node scripts/notices.mjs && node scripts/assistant.mjs",
+    "build": "vite build && node ../../Shared/web/notices.mjs ../obj/uboard-web \"The board screen served by Iyu.UBoard\" && node scripts/assistant.mjs",
     "test": "node test/index.js"
   },
   "dependencies": {

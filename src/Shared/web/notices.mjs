@@ -1,10 +1,11 @@
-// Writes THIRD-PARTY-NOTICES.txt next to the built screen: every package the screen ships, with its version, its licence and the
-// licence text the package carries. Run by the build after `vite build`, from the lockfile and the installed packages (no network).
+// Writes THIRD-PARTY-NOTICES.txt next to a built screen: every package the screen ships, with its version, its licence and the
+// licence text the package carries. Run by a screen's build after `vite build`, from the screen folder (the working directory: its
+// lockfile, licenses.json and installed packages; no network). Shared by every package that builds a screen.
 // It stops the build when a shipped package's licence is outside the allow-list, or when a package has no licence text to ship:
 // a package that carries none borrows the text of a named sibling (`licenseTextFrom` in licenses.json) — never goes without.
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { licenseViolations, shippedPackages } from './licenses.mjs';
 
 const LICENSE_FILE = /^(licen[cs]e|copying|notice|unlicense)/i;
@@ -34,11 +35,11 @@ export function readRepository(directory) {
  * folder in the lockfile (`node_modules/…`): `text` is its licence file's content or undefined.
  * @returns {{ problems: string[], text?: string, count?: number }}
  */
-export function buildNotices(lock, rules, installed) {
+export function buildNotices(lock, rules, installed, screen = 'The screen') {
   const problems = [];
   const violations = licenseViolations(lock, rules.allowed);
   if (violations.length > 0)
-    problems.push(`The screen would ship ${violations.length} package(s) whose licence is not on the allow-list (web/licenses.json):\n  ${violations.map(pkg => `${pkg.name}@${pkg.version}: ${pkg.license ?? '(no licence)'}`).join('\n  ')}`);
+    problems.push(`The screen would ship ${violations.length} package(s) whose licence is not on the allow-list (licenses.json):\n  ${violations.map(pkg => `${pkg.name}@${pkg.version}: ${pkg.license ?? '(no licence)'}`).join('\n  ')}`);
 
   const packages = shippedPackages(lock);
   const byName = new Map(packages.map(pkg => [pkg.name, pkg]));
@@ -61,13 +62,13 @@ export function buildNotices(lock, rules, installed) {
     sections.push([`${pkg.name} ${pkg.version}`, `License: ${pkg.license}`, ...(own.repository ? [`Source: ${own.repository}`] : []), '', `${note}${text}`].join('\n'));
   }
   if (missing.length > 0)
-    problems.push(`These shipped packages have no licence text to ship — add the text, or name a sibling that carries it under licenseTextFrom in web/licenses.json:\n  ${missing.join('\n  ')}`);
+    problems.push(`These shipped packages have no licence text to ship — add the text, or name a sibling that carries it under licenseTextFrom in licenses.json:\n  ${missing.join('\n  ')}`);
   if (problems.length > 0) return { problems };
 
   const header = [
     'Third-party notices',
     '',
-    'The board screen served by Iyu.UBoard is built from the packages below (the production packages of its lockfile). Each is used under',
+    `${screen} is built from the packages below (the production packages of its lockfile). Each is used under`,
     'the licence named for it; the licence text is the one the package itself carries. The licences are permissive ones: the notice and',
     'the licence text are the condition of use, and this file is how they travel with the screen.',
   ].join('\n');
@@ -75,13 +76,18 @@ export function buildNotices(lock, rules, installed) {
   return { problems, text: `${header}${rule}${sections.join(rule)}\n`, count: sections.length };
 }
 
-// Run as `node scripts/notices.mjs [outDir]`.
+// Run as `node <this file> <outDir> "<the screen, as the header names it>"` from the screen folder.
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-  const out = resolve(web, process.argv[2] ?? '../obj/uboard-web');
+  const web = process.cwd();
+  const [outArg, screen] = process.argv.slice(2);
+  if (!outArg || !screen) {
+    console.error('usage: node notices.mjs <outDir> "<screen name>"');
+    process.exit(2);
+  }
+  const out = resolve(web, outArg);
   const lock = JSON.parse(readFileSync(join(web, 'package-lock.json'), 'utf8'));
   const rules = JSON.parse(readFileSync(join(web, 'licenses.json'), 'utf8'));
-  const built = buildNotices(lock, rules, path => ({ text: readLicenseText(join(web, path)), repository: readRepository(join(web, path)) }));
+  const built = buildNotices(lock, rules, path => ({ text: readLicenseText(join(web, path)), repository: readRepository(join(web, path)) }), screen);
   if (built.problems.length > 0) {
     for (const problem of built.problems) console.error(problem);
     process.exit(1);

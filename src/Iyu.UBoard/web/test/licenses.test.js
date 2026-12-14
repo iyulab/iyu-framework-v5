@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { licenseAllowed, licenseViolations, shippedPackages } from '../scripts/licenses.mjs';
+import { licenseAllowed, licenseViolations, shippedPackages } from '../../../Shared/web/licenses.mjs';
 
 const ALLOWED = ['MIT', 'ISC', 'BSD-3-Clause', 'Apache-2.0'];
 
@@ -43,7 +43,7 @@ test('what the screen ships today is all on the allow-list', () => {
 });
 
 // ---- the notices file: every shipped package comes with a licence text, or the build stops
-import { buildNotices } from '../scripts/notices.mjs';
+import { buildNotices } from '../../../Shared/web/notices.mjs';
 
 const lockOf = packages => ({ packages: Object.fromEntries(Object.entries(packages).map(([name, license]) => [`node_modules/${name}`, { version: '1.0.0', license }])) });
 const RULES = { allowed: ['MIT', 'BSD-3-Clause'], licenseTextFrom: { shim: 'lit' } };
