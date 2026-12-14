@@ -1,0 +1,55 @@
+using System.Security.Claims;
+
+namespace Iyu.DataQuery;
+
+/// <summary>
+/// Runs a statement the guard passed, as the caller: on a connection of a read role that can read only the registered views, in a read-only
+/// transaction with a time limit, with the caller's scope where the views read it — so that whatever the statement says, it sees what the
+/// caller may see and nothing else. An engine adapter implements it.
+/// </summary>
+/// <remarks>
+/// An implementation sets <c>standard_conforming_strings = on</c> (or its engine's equivalent) for the transaction, because the guard's
+/// reading of string literals assumes it; it sends the statement as one command, never splits it, and caps the rows it returns.
+/// </remarks>
+public interface IDataQueryExecutor
+{
+    /// <summary>Runs <paramref name="sql"/> for <paramref name="caller"/>.</summary>
+    /// <exception cref="DataQueryExecutionException">The statement could not run; <see cref="DataQueryExecutionException.Code"/> says why.</exception>
+    Task<DataQueryResult> RunAsync(string sql, ClaimsPrincipal caller, CancellationToken cancellationToken);
+}
+
+/// <summary>Rows a statement returned.</summary>
+/// <param name="Columns">The column names, in order.</param>
+/// <param name="Rows">The rows, each by column name; values are strings, numbers, booleans or <c>null</c>, dates as ISO text.</param>
+/// <param name="Truncated">There were more rows than the executor returns.</param>
+public sealed record DataQueryResult(IReadOnlyList<string> Columns, IReadOnlyList<IReadOnlyDictionary<string, object?>> Rows, bool Truncated);
+
+/// <summary>A statement that could not run. The message is for the log and for a rewrite prompt; it never carries the scope or a value.</summary>
+public sealed class DataQueryExecutionException : Exception
+{
+    /// <summary>The database rejected the statement itself (an unknown column, a type error) — worth asking the model again.</summary>
+    public const string InvalidQuery = "invalid_query";
+
+    /// <summary>The statement ran past the time limit.</summary>
+    public const string TimedOut = "timed_out";
+
+    /// <summary>The read role was refused — the statement reached past the views, or the views are not granted.</summary>
+    public const string Denied = "denied";
+
+    /// <summary>Every slot for a read connection is taken.</summary>
+    public const string Busy = "busy";
+
+    /// <summary>The read connection cannot be used: not set up, cannot connect, or its role is not bounded as it must be. Never falls back to
+    /// the application's own connection.</summary>
+    public const string Unavailable = "unavailable";
+
+    /// <summary>Creates the exception.</summary>
+    public DataQueryExecutionException(string code, string message, Exception? innerException = null) : base(message, innerException)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(code);
+        Code = code;
+    }
+
+    /// <summary>Why the statement could not run.</summary>
+    public string Code { get; }
+}

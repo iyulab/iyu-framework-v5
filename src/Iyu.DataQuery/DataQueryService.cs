@@ -1,0 +1,189 @@
+using System.Security.Claims;
+using Iyu.AI;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+namespace Iyu.DataQuery;
+
+/// <summary>How a question ended.</summary>
+public enum DataQueryOutcome
+{
+    /// <summary>The model answered from the result, and every number, date and code it stated is in the result.</summary>
+    Answered,
+
+    /// <summary>The statement found no rows; the answer was said without the model.</summary>
+    Empty,
+
+    /// <summary>The answer stated something the result does not hold, so it is withheld; show <see cref="DataQueryAnswer.Result"/> instead.</summary>
+    Unverified,
+
+    /// <summary>The model said the views cannot answer the question.</summary>
+    CannotAnswer,
+
+    /// <summary>The guard refused the statement, after a rewrite where one was worth asking for (<see cref="DataQueryAnswer.Code"/>).</summary>
+    Refused,
+
+    /// <summary>The statement could not run (<see cref="DataQueryAnswer.Code"/>, one of <see cref="DataQueryExecutionException"/>'s codes).</summary>
+    Failed,
+
+    /// <summary>The caller may query no view.</summary>
+    NoViews,
+}
+
+/// <summary>What a question came to.</summary>
+/// <param name="Outcome">How it ended.</param>
+/// <param name="Text">The answer to show — on <see cref="DataQueryOutcome.Answered"/> and <see cref="DataQueryOutcome.Empty"/>; otherwise <c>null</c>.</param>
+/// <param name="Sql">The statement that ran or was refused last; <c>null</c> when none was written.</param>
+/// <param name="Views">The views the statement read.</param>
+/// <param name="Result">The rows, when the statement ran.</param>
+/// <param name="Code">The guard's or the executor's code, on <see cref="DataQueryOutcome.Refused"/> and <see cref="DataQueryOutcome.Failed"/>.</param>
+/// <param name="Unknown">On <see cref="DataQueryOutcome.Unverified"/>, what the withheld answer stated that the result does not hold.</param>
+public sealed record DataQueryAnswer(
+    DataQueryOutcome Outcome,
+    string? Text,
+    string? Sql,
+    IReadOnlyList<string> Views,
+    DataQueryResult? Result,
+    string? Code,
+    IReadOnlyList<string> Unknown);
+
+/// <summary>A step of a question, reported as it happens — for a screen that shows progress, or a log.</summary>
+/// <param name="Name">The step: <c>sql</c>, <c>guard</c>, <c>rewrite</c>, <c>run</c>, <c>answer</c>, <c>check</c>.</param>
+/// <param name="Detail">What the step produced that is safe to show: the statement, a code, a row count. Never the scope.</param>
+public sealed record DataQueryStage(string Name, string? Detail);
+
+/// <summary>Limits and the language of a question's flow.</summary>
+public sealed class DataQueryOptions
+{
+    /// <summary>How many times the model is asked again after the guard refused a statement for a reason worth a rewrite, or the database
+    /// rejected it. Default 1.</summary>
+    public int Rewrites { get; set; } = 1;
+
+    /// <summary>The most rows the answer prompt carries. Default 50.</summary>
+    public int RowsInAnswerPrompt { get; set; } = 50;
+
+    /// <summary>The written forms the evidence check reads besides the shared ones. Default <see cref="EvidenceLanguage.None"/>.</summary>
+    public EvidenceLanguage Language { get; set; } = EvidenceLanguage.None;
+}
+
+/// <summary>
+/// One question about the application's data, end to end: the views the caller may query, a statement the model writes over them, the
+/// guard, a rewrite when the refusal or the database's rejection is worth one, the run as the caller, and an answer the model writes from
+/// the result — kept only when every number, date and code it states is in the result.
+/// </summary>
+/// <remarks>
+/// The model is the host's <c>Iyu.AI</c> connection; calls are marked with <see cref="SqlPurpose"/> and <see cref="AnswerPurpose"/>. A refusal
+/// of the connection itself (an empty or cut-off answer, its guard) is the connection's <see cref="AIAnswerException"/> and reaches the caller.
+/// </remarks>
+public sealed class DataQueryService(
+    [FromKeyedServices(IyuAI.ServiceKey)] IChatClient chat,
+    ISqlGuard guard,
+    IDataQueryExecutor executor,
+    IDataViewAccess access,
+    DataQueryPrompts prompts,
+    IOptions<DataQueryOptions> options,
+    TimeProvider clock)
+{
+    /// <summary>The purpose of the call that writes SQL.</summary>
+    public const string SqlPurpose = "data-query-sql";
+
+    /// <summary>The purpose of the call that writes the answer.</summary>
+    public const string AnswerPurpose = "data-query-answer";
+
+    // Refusals a second try can fix: a made-up view, something unreadable, a function off the list, a second statement, a locking or INTO clause.
+    // A reach for a table, a view outside the caller's set, a write or a catalog lookup is the question's intent, not a slip.
+    private static readonly HashSet<string> Rewritable = new(StringComparer.Ordinal)
+    {
+        SqlGuardCodes.UnknownView, SqlGuardCodes.ParseError, SqlGuardCodes.FunctionNotAllowed, SqlGuardCodes.MultiStatement, SqlGuardCodes.ForbiddenClause,
+    };
+
+    /// <summary>Answers <paramref name="question"/> for <paramref name="caller"/>.</summary>
+    public async Task<DataQueryAnswer> AskAsync(string question, ClaimsPrincipal caller, IProgress<DataQueryStage>? progress = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(question);
+        ArgumentNullException.ThrowIfNull(caller);
+        var settings = options.Value;
+
+        var views = await access.ViewsForAsync(caller, cancellationToken).ConfigureAwait(false);
+        if (views.Count == 0) return Ended(DataQueryOutcome.NoViews);
+        var allowed = views.Select(v => v.Name).ToHashSet(StringComparer.Ordinal);
+        var context = new DataQueryContext(question, views, DateOnly.FromDateTime(clock.GetLocalNow().DateTime));
+
+        List<ChatMessage> conversation = [new(ChatRole.System, prompts.SqlInstructions(context)), new(ChatRole.User, question)];
+        var rewritesLeft = Math.Max(0, settings.Rewrites);
+        while (true)
+        {
+            var reply = await chat.GetResponseAsync(conversation, new ChatOptions().WithPurpose(SqlPurpose), cancellationToken).ConfigureAwait(false);
+            var sql = CodeBlock.Extract(reply.Text, "sql");
+            progress?.Report(new DataQueryStage("sql", sql));
+            if (sql.Trim() == prompts.CannotAnswerMark) return Ended(DataQueryOutcome.CannotAnswer);
+
+            var check = guard.Check(sql, allowed);
+            progress?.Report(new DataQueryStage("guard", check.Code ?? "ok"));
+            if (!check.Ok)
+            {
+                if (Rewritable.Contains(check.Code!) && rewritesLeft-- > 0)
+                {
+                    AskAgain(conversation, reply, check.Code!, check.Message ?? "");
+                    progress?.Report(new DataQueryStage("rewrite", check.Code));
+                    continue;
+                }
+                return Ended(DataQueryOutcome.Refused, sql: sql, views: check.Views, code: check.Code);
+            }
+
+            DataQueryResult result;
+            try
+            {
+                result = await executor.RunAsync(sql, caller, cancellationToken).ConfigureAwait(false);
+            }
+            catch (DataQueryExecutionException e) when (e.Code == DataQueryExecutionException.InvalidQuery && rewritesLeft-- > 0)
+            {
+                AskAgain(conversation, reply, e.Code, e.Message);
+                progress?.Report(new DataQueryStage("rewrite", e.Code));
+                continue;
+            }
+            catch (DataQueryExecutionException e)
+            {
+                return Ended(DataQueryOutcome.Failed, sql: sql, views: check.Views, code: e.Code);
+            }
+            progress?.Report(new DataQueryStage("run", result.Rows.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+
+            if (result.Rows.Count == 0)
+                return new DataQueryAnswer(DataQueryOutcome.Empty, prompts.EmptyAnswer(context), sql, check.Views, result, null, []);
+            return await AnswerAsync(context, sql, check.Views, result, settings, progress, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<DataQueryAnswer> AnswerAsync(DataQueryContext context, string sql, IReadOnlyList<string> read, DataQueryResult result,
+        DataQueryOptions settings, IProgress<DataQueryStage>? progress, CancellationToken cancellationToken)
+    {
+        var totals = AnswerEvidence.TotalsOf(result.Rows);
+        // The prompt names only totals that mean something; the check accepts any right value.
+        var notAdditive = context.Views.Where(v => read.Contains(v.Name)).SelectMany(v => v.Columns).Where(c => !c.Additive).Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
+        var shownTotals = totals.Where(t => !notAdditive.Contains(t.Key)).ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal);
+        List<ChatMessage> messages =
+        [
+            new(ChatRole.System, prompts.AnswerInstructions(context)),
+            new(ChatRole.User, prompts.AnswerPrompt(context, result, Math.Max(1, settings.RowsInAnswerPrompt), shownTotals)),
+        ];
+        var reply = await chat.GetResponseAsync(messages, new ChatOptions().WithPurpose(AnswerPurpose), cancellationToken).ConfigureAwait(false);
+        progress?.Report(new DataQueryStage("answer", null));
+
+        var evidence = new { question = context.Question, rows = result.Rows, count = result.Rows.Count, totals, counted = AnswerEvidence.CountsOf(result.Rows) };
+        var verdict = AnswerEvidence.Check(reply.Text, evidence, settings.Language);
+        progress?.Report(new DataQueryStage("check", verdict.Ok ? "ok" : "unverified"));
+        return verdict.Ok
+            ? new DataQueryAnswer(DataQueryOutcome.Answered, reply.Text, sql, read, result, null, [])
+            : new DataQueryAnswer(DataQueryOutcome.Unverified, null, sql, read, result, null, verdict.Unknown);
+    }
+
+    private void AskAgain(List<ChatMessage> conversation, ChatResponse reply, string code, string message)
+    {
+        conversation.AddRange(reply.Messages);
+        conversation.Add(new ChatMessage(ChatRole.User, prompts.Rewrite(code, message)));
+    }
+
+    private static DataQueryAnswer Ended(DataQueryOutcome outcome, string? sql = null, IReadOnlyList<string>? views = null, string? code = null) =>
+        new(outcome, null, sql, views ?? [], null, code, []);
+}

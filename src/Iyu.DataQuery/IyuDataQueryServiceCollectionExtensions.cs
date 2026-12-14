@@ -1,0 +1,48 @@
+using Iyu.AI;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+
+namespace Iyu.DataQuery;
+
+/// <summary>Registers the question flow over the host's model connection.</summary>
+public static class IyuDataQueryServiceCollectionExtensions
+{
+    /// <summary>
+    /// Registers <see cref="DataQueryService"/>. The host also registers an <see cref="ISqlGuard"/>, an <see cref="IDataQueryExecutor"/> (an engine
+    /// adapter), an <see cref="IDataViewAccess"/> (its own permissions) and a model connection (<c>AddIyuAI(…)</c>); without any of them the host
+    /// does not start, and the message names what is missing. Different prompts: register a class derived from <see cref="DataQueryPrompts"/>
+    /// before or after this call.
+    /// </summary>
+    public static IServiceCollection AddIyuDataQuery(this IServiceCollection services, Action<DataQueryOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        var options = services.AddOptions<DataQueryOptions>();
+        if (configure is not null) options.Configure(configure);
+        options.ValidateOnStart();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<DataQueryOptions>, DataQueryRegistrationCheck>());
+        services.TryAddSingleton<DataQueryPrompts>();
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddScoped<DataQueryService>();
+        return services;
+    }
+}
+
+internal sealed class DataQueryRegistrationCheck(IServiceProviderIsService services) : IValidateOptions<DataQueryOptions>
+{
+    public ValidateOptionsResult Validate(string? name, DataQueryOptions options)
+    {
+        var missing = new List<string>();
+        if (services is not IServiceProviderIsKeyedService keyed || !keyed.IsKeyedService(typeof(IChatClient), IyuAI.ServiceKey))
+            missing.Add("a model connection (AddIyuAI(...) with a provider)");
+        if (!services.IsService(typeof(ISqlGuard))) missing.Add(nameof(ISqlGuard));
+        if (!services.IsService(typeof(IDataQueryExecutor))) missing.Add(nameof(IDataQueryExecutor) + " (an engine adapter)");
+        if (!services.IsService(typeof(IDataViewAccess))) missing.Add(nameof(IDataViewAccess));
+        if (options.Rewrites < 0) missing.Add("Rewrites of zero or more");
+        if (options.RowsInAnswerPrompt < 1) missing.Add("RowsInAnswerPrompt of one or more");
+        return missing.Count == 0
+            ? ValidateOptionsResult.Success
+            : ValidateOptionsResult.Fail("AddIyuDataQuery needs " + string.Join(", ", missing) + ".");
+    }
+}

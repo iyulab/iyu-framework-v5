@@ -118,6 +118,7 @@ public class ConsumerRegistrationPrecedenceTests
             ["AddIyuAI"] = s => Iyu.AI.IyuAIServiceCollectionExtensions.AddIyuAI(s).UseScripted(_ => "ok"),
             ["AddIyuAI (IronHive)"] = s => Iyu.AI.IronHive.IyuAIIronHiveExtensions.UseIronHive(Iyu.AI.IyuAIServiceCollectionExtensions.AddIyuAI(s),
                 o => { o.BaseUrl = "https://models.example.test/v1"; o.Model = "m"; }),
+            ["AddIyuDataQuery"] = s => Iyu.DataQuery.IyuDataQueryServiceCollectionExtensions.AddIyuDataQuery(s),
             ["AddIyuNotifications"] = s => Iyu.Notifications.IyuNotificationsServiceCollectionExtensions.AddIyuNotifications(s, _ => { }),
             ["AddIyuNotifications (Entity Framework)"] = s => Iyu.Notifications.EntityFrameworkCore.IyuNotificationsEntityFrameworkCoreExtensions
                 .AddIyuNotifications<Iyu.Tests.Notifications.NotifTestDb, Iyu.Tests.Notifications.NotifInboxRow,

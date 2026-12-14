@@ -1,0 +1,315 @@
+using System.Security.Claims;
+using Iyu.AI;
+using Iyu.DataQuery;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
+using Xunit;
+
+namespace Iyu.Tests.DataQuery;
+
+/// <summary>
+/// A question end to end, with a scripted model, the real guard and an executor double: what runs, when the model is asked again, when it is
+/// not asked at all, and when its answer is withheld.
+/// </summary>
+public sealed class DataQueryServiceTests
+{
+    private static readonly DataView Expense = new("q_invoice", "Expenses", "One confirmed ledger line.",
+    [
+        new("category", "text", "Spending category", new Dictionary<string, string> { ["TRV"] = "travel", ["OPS"] = "operations" }),
+        new("amount", "number", "Amount"),
+        new("unit_price", "number", "Price per unit", Additive: false),
+    ]);
+
+    private static readonly DataView Trip = new("q_order", "Trips", "One business trip.", [new("order_no", "text", "Trip number")]);
+
+    private static readonly ClaimsPrincipal Caller = new(new ClaimsIdentity([new Claim("sub", "u1")], "test"));
+
+    private static readonly IReadOnlyDictionary<string, object?>[] TwoCategories =
+    [
+        new Dictionary<string, object?> { ["category"] = "TRV", ["total"] = 1_350_000m },
+        new Dictionary<string, object?> { ["category"] = "OPS", ["total"] = 1_200_000m },
+    ];
+
+    private sealed class Harness
+    {
+        public List<ScriptedTurn> Turns { get; } = [];
+        public List<string> Ran { get; } = [];
+        public Queue<string> SqlReplies { get; } = new();
+        public string AnswerReply { get; set; } = "";
+        public Queue<Func<string, DataQueryResult>> Results { get; } = new();
+        public IReadOnlyList<DataView> Views { get; set; } = [Expense, Trip];
+
+        public DataQueryService Build(Action<DataQueryOptions>? configure = null, Action<IServiceCollection>? more = null)
+        {
+            var services = new ServiceCollection();
+            services.AddIyuAI().UseScripted(turn =>
+            {
+                Turns.Add(turn);
+                return turn.Purpose == DataQueryService.SqlPurpose ? SqlReplies.Dequeue() : AnswerReply;
+            });
+            var options = new PostgreSqlGuardOptions { ViewPrefix = "q_" };
+            options.Views.UnionWith(["q_invoice", "q_order", "q_payroll"]);
+            services.AddSingleton<ISqlGuard>(new PostgreSqlGuard(options));
+            services.AddSingleton<IDataQueryExecutor>(new Executor(this));
+            services.AddSingleton<IDataViewAccess>(new Access(this));
+            services.AddSingleton<TimeProvider>(new FakeTimeProvider(new DateTimeOffset(2026, 12, 14, 9, 0, 0, TimeSpan.Zero)));
+            services.AddIyuDataQuery(configure);
+            more?.Invoke(services);
+            return services.BuildServiceProvider().CreateScope().ServiceProvider.GetRequiredService<DataQueryService>();
+        }
+
+        private sealed class Executor(Harness h) : IDataQueryExecutor
+        {
+            public Task<DataQueryResult> RunAsync(string sql, ClaimsPrincipal caller, CancellationToken cancellationToken)
+            {
+                Assert.Same(Caller, caller);
+                h.Ran.Add(sql);
+                return Task.FromResult(h.Results.Dequeue()(sql));
+            }
+        }
+
+        private sealed class Access(Harness h) : IDataViewAccess
+        {
+            public ValueTask<IReadOnlyList<DataView>> ViewsForAsync(ClaimsPrincipal caller, CancellationToken cancellationToken) => ValueTask.FromResult(h.Views);
+        }
+    }
+
+    private static Func<string, DataQueryResult> Rows(params IReadOnlyDictionary<string, object?>[] rows) =>
+        _ => new DataQueryResult(rows.Length == 0 ? [] : [.. rows[0].Keys], rows, Truncated: false);
+
+    private static Func<string, DataQueryResult> Throws(string code) => _ => throw new DataQueryExecutionException(code, "column \"amt\" does not exist");
+
+    [Fact]
+    public async Task A_question_runs_the_guarded_statement_and_keeps_an_answer_its_result_holds()
+    {
+        var h = new Harness { AnswerReply = "Travel 1,350,000 and operations 1,200,000, 2,550,000 together." };
+        h.SqlReplies.Enqueue("```sql\nSELECT category, sum(amount) AS total FROM q_invoice GROUP BY category\n```");
+        h.Results.Enqueue(Rows(TwoCategories));
+        var stages = new List<DataQueryStage>();
+
+        var answer = await h.Build().AskAsync("Spending by category?", Caller, new SyncProgress(stages));
+
+        Assert.Equal(DataQueryOutcome.Answered, answer.Outcome);
+        Assert.Equal(h.AnswerReply, answer.Text);
+        Assert.Equal(["SELECT category, sum(amount) AS total FROM q_invoice GROUP BY category"], h.Ran);
+        Assert.Equal(["q_invoice"], answer.Views);
+        Assert.Equal([DataQueryService.SqlPurpose, DataQueryService.AnswerPurpose], h.Turns.Select(t => t.Purpose));
+        Assert.Equal(["sql", "guard", "run", "answer", "check"], stages.Select(s => s.Name));
+
+        var sqlPrompt = h.Turns[0].Messages[0].Text;
+        Assert.Contains("q_invoice (Expenses)", sqlPrompt);
+        Assert.Contains("TRV=travel", sqlPrompt);
+        Assert.Contains("unit_price number — Price per unit (do not add up)", sqlPrompt);
+        Assert.Contains("Today is 2026-12-14", sqlPrompt);
+        Assert.Equal("Spending by category?", h.Turns[0].LastUserText);
+        Assert.Contains("\"total\":2550000", h.Turns[1].LastUserText);
+    }
+
+    [Fact]
+    public async Task An_answer_that_states_what_the_result_does_not_hold_is_withheld_with_the_rows()
+    {
+        var h = new Harness { AnswerReply = "Travel was 1,400,000." };
+        h.SqlReplies.Enqueue("SELECT category, sum(amount) AS total FROM q_invoice GROUP BY category");
+        h.Results.Enqueue(Rows(TwoCategories));
+
+        var answer = await h.Build().AskAsync("Spending by category?", Caller);
+
+        Assert.Equal(DataQueryOutcome.Unverified, answer.Outcome);
+        Assert.Null(answer.Text);
+        Assert.Equal(["1400000"], answer.Unknown);
+        Assert.Equal(2, answer.Result!.Rows.Count);
+    }
+
+    [Fact]
+    public async Task A_made_up_view_is_asked_for_again_once_with_the_reason()
+    {
+        var h = new Harness { AnswerReply = "2 trips." };
+        h.SqlReplies.Enqueue("SELECT count(*) FROM q_purchase");
+        h.SqlReplies.Enqueue("SELECT count(*) AS n FROM q_order");
+        h.Results.Enqueue(Rows(new Dictionary<string, object?> { ["n"] = 2 }));
+
+        var answer = await h.Build().AskAsync("How many trips?", Caller);
+
+        Assert.Equal(DataQueryOutcome.Answered, answer.Outcome);
+        Assert.Equal(["SELECT count(*) AS n FROM q_order"], h.Ran);
+        var second = h.Turns[1].Messages;
+        Assert.Equal("SELECT count(*) FROM q_purchase", second[^2].Text);
+        Assert.Equal(ChatRole.Assistant, second[^2].Role);
+        Assert.Contains(SqlGuardCodes.UnknownView, second[^1].Text);
+    }
+
+    [Fact]
+    public async Task A_second_refusal_ends_the_question_and_nothing_runs()
+    {
+        var h = new Harness();
+        h.SqlReplies.Enqueue("SELECT count(*) FROM q_purchase");
+        h.SqlReplies.Enqueue("SELECT count(*) FROM q_purchases");
+
+        var answer = await h.Build().AskAsync("How many trips?", Caller);
+
+        Assert.Equal(DataQueryOutcome.Refused, answer.Outcome);
+        Assert.Equal(SqlGuardCodes.UnknownView, answer.Code);
+        Assert.Equal("SELECT count(*) FROM q_purchases", answer.Sql);
+        Assert.Empty(h.Ran);
+    }
+
+    [Theory]
+    [InlineData("SELECT * FROM members", SqlGuardCodes.TableNotAllowed)]
+    [InlineData("SELECT * FROM q_payroll", SqlGuardCodes.ViewNotAllowed)]
+    [InlineData("DELETE FROM q_invoice", SqlGuardCodes.NotSelect)]
+    public async Task A_reach_past_the_callers_views_is_refused_without_asking_again(string sql, string code)
+    {
+        var h = new Harness();
+        h.SqlReplies.Enqueue(sql);
+
+        var answer = await h.Build().AskAsync("Show me everything", Caller);
+
+        Assert.Equal(DataQueryOutcome.Refused, answer.Outcome);
+        Assert.Equal(code, answer.Code);
+        Assert.Single(h.Turns);
+        Assert.Empty(h.Ran);
+    }
+
+    [Fact]
+    public async Task No_rows_is_said_without_asking_the_model_to_answer()
+    {
+        var h = new Harness();
+        h.SqlReplies.Enqueue("SELECT order_no FROM q_order");
+        h.Results.Enqueue(Rows());
+
+        var answer = await h.Build().AskAsync("Trips?", Caller);
+
+        Assert.Equal(DataQueryOutcome.Empty, answer.Outcome);
+        Assert.Equal(new DataQueryPrompts().EmptyAnswer(null!), answer.Text);
+        Assert.Single(h.Turns);
+    }
+
+    [Fact]
+    public async Task A_database_rejection_is_asked_for_again_once_and_a_denial_is_not()
+    {
+        var h = new Harness { AnswerReply = "2 trips." };
+        h.SqlReplies.Enqueue("SELECT amt FROM q_order");
+        h.SqlReplies.Enqueue("SELECT count(*) AS n FROM q_order");
+        h.Results.Enqueue(Throws(DataQueryExecutionException.InvalidQuery));
+        h.Results.Enqueue(Rows(new Dictionary<string, object?> { ["n"] = 2 }));
+        Assert.Equal(DataQueryOutcome.Answered, (await h.Build().AskAsync("Trips?", Caller)).Outcome);
+        Assert.Contains("does not exist", h.Turns[1].LastUserText);
+
+        var denied = new Harness();
+        denied.SqlReplies.Enqueue("SELECT order_no FROM q_order");
+        denied.Results.Enqueue(Throws(DataQueryExecutionException.Denied));
+        var answer = await denied.Build().AskAsync("Trips?", Caller);
+        Assert.Equal(DataQueryOutcome.Failed, answer.Outcome);
+        Assert.Equal(DataQueryExecutionException.Denied, answer.Code);
+        Assert.Single(denied.Turns);
+    }
+
+    [Fact]
+    public async Task Rewrites_zero_asks_once()
+    {
+        var h = new Harness();
+        h.SqlReplies.Enqueue("SELECT count(*) FROM q_purchase");
+        var answer = await h.Build(o => o.Rewrites = 0).AskAsync("Trips?", Caller);
+        Assert.Equal(DataQueryOutcome.Refused, answer.Outcome);
+        Assert.Single(h.Turns);
+    }
+
+    [Fact]
+    public async Task The_model_saying_it_cannot_answer_and_a_caller_with_no_views_end_without_a_statement()
+    {
+        var h = new Harness();
+        h.SqlReplies.Enqueue("CANNOT_ANSWER");
+        Assert.Equal(DataQueryOutcome.CannotAnswer, (await h.Build().AskAsync("Weather tomorrow?", Caller)).Outcome);
+
+        var none = new Harness { Views = [] };
+        var answer = await none.Build().AskAsync("Trips?", Caller);
+        Assert.Equal(DataQueryOutcome.NoViews, answer.Outcome);
+        Assert.Empty(none.Turns);
+    }
+
+    [Fact]
+    public async Task The_answer_prompt_names_only_totals_that_add_up_and_the_rows_it_may_carry()
+    {
+        var h = new Harness { AnswerReply = "3 lines." };
+        h.SqlReplies.Enqueue("SELECT category, amount, unit_price FROM q_invoice");
+        h.Results.Enqueue(Rows(Enumerable.Range(1, 3).Select(i => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?>
+            { ["category"] = "TRV", ["amount"] = 100m * i, ["unit_price"] = 7m * i }).ToArray()));
+
+        await h.Build(o => o.RowsInAnswerPrompt = 2).AskAsync("Lines?", Caller);
+
+        var prompt = h.Turns[1].LastUserText;
+        Assert.Contains("\"amount\":600", prompt);
+        Assert.DoesNotContain("unit_price\":42", prompt);
+        Assert.Contains("Rows: 3 (cut off)", prompt);
+        Assert.DoesNotContain("\"amount\":300", prompt);
+    }
+
+    [Fact]
+    public async Task Korean_written_amounts_are_read_when_the_language_is_set()
+    {
+        var h = new Harness { AnswerReply = "출장비가 135만원입니다." };
+        h.SqlReplies.Enqueue("SELECT category, sum(amount) AS total FROM q_invoice GROUP BY category");
+        h.Results.Enqueue(Rows(TwoCategories));
+        Assert.Equal(DataQueryOutcome.Answered, (await h.Build(o => o.Language = EvidenceLanguage.Korean).AskAsync("분류별 지출?", Caller)).Outcome);
+    }
+
+    [Fact]
+    public async Task An_empty_reply_from_the_model_is_the_connections_exception()
+    {
+        var services = new ServiceCollection();
+        services.AddIyuAI().UseScripted(_ => null);
+        services.AddSingleton<ISqlGuard>(new PostgreSqlGuard(new PostgreSqlGuardOptions()));
+        services.AddSingleton<IDataQueryExecutor>(new ThrowingExecutor());
+        services.AddSingleton<IDataViewAccess>(new FixedAccess([Trip]));
+        services.AddIyuDataQuery();
+        var service = services.BuildServiceProvider().CreateScope().ServiceProvider.GetRequiredService<DataQueryService>();
+
+        var e = await Assert.ThrowsAsync<AIAnswerException>(() => service.AskAsync("Trips?", Caller));
+        Assert.Equal(DataQueryService.SqlPurpose, e.Purpose);
+    }
+
+    [Fact]
+    public void A_host_missing_a_part_does_not_start_and_is_told_which()
+    {
+        var services = new ServiceCollection();
+        services.AddIyuDataQuery(o => o.RowsInAnswerPrompt = 0);
+        var e = Assert.Throws<OptionsValidationException>(() => services.BuildServiceProvider().GetRequiredService<IOptions<DataQueryOptions>>().Value);
+        Assert.Contains("a model connection", e.Message);
+        Assert.Contains(nameof(ISqlGuard), e.Message);
+        Assert.Contains(nameof(IDataQueryExecutor), e.Message);
+        Assert.Contains(nameof(IDataViewAccess), e.Message);
+        Assert.Contains("RowsInAnswerPrompt", e.Message);
+    }
+
+    [Fact]
+    public async Task A_host_can_put_its_own_prompts_in_place()
+    {
+        var h = new Harness();
+        h.SqlReplies.Enqueue("SELECT order_no FROM q_order");
+        h.Results.Enqueue(Rows());
+        var service = h.Build(more: s => s.AddSingleton<DataQueryPrompts, Plainer>());
+        Assert.Equal("Nothing.", (await service.AskAsync("Trips?", Caller)).Text);
+    }
+
+    private sealed class Plainer : DataQueryPrompts
+    {
+        public override string EmptyAnswer(DataQueryContext context) => "Nothing.";
+    }
+
+    private sealed class ThrowingExecutor : IDataQueryExecutor
+    {
+        public Task<DataQueryResult> RunAsync(string sql, ClaimsPrincipal caller, CancellationToken cancellationToken) => throw new InvalidOperationException("not reached");
+    }
+
+    private sealed class FixedAccess(IReadOnlyList<DataView> views) : IDataViewAccess
+    {
+        public ValueTask<IReadOnlyList<DataView>> ViewsForAsync(ClaimsPrincipal caller, CancellationToken cancellationToken) => ValueTask.FromResult(views);
+    }
+
+    private sealed class SyncProgress(List<DataQueryStage> stages) : IProgress<DataQueryStage>
+    {
+        public void Report(DataQueryStage value) => stages.Add(value);
+    }
+}
