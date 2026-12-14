@@ -3,21 +3,33 @@ name: Release
 on:
   push:
     tags:
-      # Six version lines. `v0.48.0` releases the Iyu.* packages that share one number; `lowline-v0.48.0`
+      # Seven version lines. `v0.48.0` releases the Iyu.* packages that share one number; `lowline-v0.48.0`
       # releases Iyu.Lowline, `notifications-v0.1.0` releases Iyu.Notifications, `uboard-v0.1.0` releases Iyu.UBoard with its
-      # Entity Framework Core store, `bulkimport-v0.1.0` releases Iyu.BulkImport with its adapters and `ai-v0.1.0` releases Iyu.AI
-      # with its providers, each versioned on its own (src/Iyu.Lowline/Directory.Build.props, src/Iyu.Notifications/Directory.Build.props,
-      # src/Iyu.UBoard/Directory.Build.props, src/Iyu.BulkImport/Directory.Build.props, src/Iyu.AI/Directory.Build.props).
+      # Entity Framework Core store, `bulkimport-v0.1.0` releases Iyu.BulkImport with its adapters, `ai-v0.1.0` releases Iyu.AI
+      # with its providers and `dataquery-v0.1.0` releases Iyu.DataQuery with its engine adapters, each versioned on its own (src/Iyu.Lowline/Directory.Build.props, src/Iyu.Notifications/Directory.Build.props,
+      # src/Iyu.UBoard/Directory.Build.props, src/Iyu.BulkImport/Directory.Build.props, src/Iyu.AI/Directory.Build.props,
+      # src/Iyu.DataQuery/Directory.Build.props).
       - 'v*'
       - 'lowline-v*'
       - 'notifications-v*'
       - 'uboard-v*'
       - 'bulkimport-v*'
       - 'ai-v*'
+      - 'dataquery-v*'
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    # The PostgreSQL executor's tests run against a live server: the read role is the boundary, and only a real one shows it holds.
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       # Full history and tags: the "Packages affected" check below diffs this release against
       # the previous one, which a shallow checkout cannot express.
@@ -47,6 +59,7 @@ jobs:
             uboard-v*) LINE=uboard; TAG_VERSION="${GITHUB_REF_NAME#uboard-v}"; PROPS=src/Iyu.UBoard/Directory.Build.props ;;
             bulkimport-v*) LINE=bulkimport; TAG_VERSION="${GITHUB_REF_NAME#bulkimport-v}"; PROPS=src/Iyu.BulkImport/Directory.Build.props ;;
             ai-v*) LINE=ai; TAG_VERSION="${GITHUB_REF_NAME#ai-v}"; PROPS=src/Iyu.AI/Directory.Build.props ;;
+            dataquery-v*) LINE=dataquery; TAG_VERSION="${GITHUB_REF_NAME#dataquery-v}"; PROPS=src/Iyu.DataQuery/Directory.Build.props ;;
             *)          LINE=core;    TAG_VERSION="${GITHUB_REF_NAME#v}";         PROPS=Directory.Build.props ;;
           esac
           {
@@ -70,7 +83,7 @@ jobs:
       # from a release's "Packages affected" line changed nothing the consumer depends on. That
       # line is hand-maintained and has been wrong. The check runs here, before Pack, because a
       # wrong list caught after publishing is already on nuget.org.
-      # The check covers the shared-number line; Iyu.Lowline, Iyu.Notifications, Iyu.UBoard, Iyu.BulkImport and Iyu.AI each sit on a line of their own, with their own changelog.
+      # The check covers the shared-number line; Iyu.Lowline, Iyu.Notifications, Iyu.UBoard, Iyu.BulkImport, Iyu.AI and Iyu.DataQuery each sit on a line of their own, with their own changelog.
       - name: Packages affected matches the release diff
         if: steps.version.outputs.line == 'core'
         run: .github/scripts/packages-affected.sh released
@@ -90,6 +103,8 @@ jobs:
         run: dotnet build IyuFramework.slnx -c Release --no-restore
 
       - name: Test
+        env:
+          IYU_TEST_POSTGRES: Host=localhost;Port=5432;Username=postgres;Password=ci-only;Database=postgres
         run: dotnet test IyuFramework.slnx -c Release --no-build --verbosity normal
 
       - name: Pack

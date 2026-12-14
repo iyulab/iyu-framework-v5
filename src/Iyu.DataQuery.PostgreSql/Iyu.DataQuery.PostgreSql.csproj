@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>The PostgreSQL executor for Iyu.DataQuery: a statement a model wrote runs on a connection of its own read role, which can read only the registered views, in a read-only transaction with a time limit, with the caller's scope where the views read it and the statement cannot reach it. The role's bounds are checked on every run, and every failure has a code.</Description>
+    <PackageTags>iyu;ai;llm;text-to-sql;postgresql</PackageTags>
+    <RootNamespace>Iyu.DataQuery.PostgreSql</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The 10 line, with Entity Framework Core 10's PostgreSQL provider, so a host that uses both resolves one. -->
+    <PackageReference Include="Npgsql" Version="10.0.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Iyu.DataQuery\Iyu.DataQuery.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Iyu.Tests" />
+  </ItemGroup>
+
+</Project>

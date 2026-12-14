@@ -20,3 +20,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `AnswerEvidence.Check`: every number, date and code in an answer must come from its evidence — result rows, a period, totals
   (`TotalsOf`) and group counts (`CountsOf`); a `PartialList` gives its items but not its length. Korean dates, day ranges, ranks and 만 · 억 amounts with `EvidenceLanguage.Korean`.
 - `CodeBlock.Extract`: the query or JSON block out of a model's reply, whatever its fences and explanation.
+- `Iyu.DataQuery.PostgreSql` — the PostgreSQL executor, and `AddIyuDataQueryPostgreSql(registry, o => …)`, which registers it with
+  `PostgreSqlGuard` over the one registry, so the views a statement may name are the views the read role is granted. A statement runs
+  on a connection of the read role (`ReaderRole`, `ReaderPassword` — a login role of its own, a member of no other role), opened for the
+  run and closed after it, in a read-only transaction with a time limit (`StatementTimeout`), capped at `MaxRows` and marked `Truncated`
+  past it. The caller's scope (`IDataQueryScope`, the application's own JSON document) is written by the application's connection to a
+  table keyed by the read connection's process id; the application's views read it through `iyu_dataquery_scope` with their owner's
+  privileges, so neither `set_config` nor `SET ROLE` in a statement changes it. Every run checks on the read connection that the role is
+  bounded — no superuser or role attributes, no membership, no privilege on any relation outside the catalogs but the registered views,
+  its own or `PUBLIC`'s, table or column, and every registered view a security barrier — and refuses (`unavailable`) when it is not; it
+  never falls back to the application's connection. `SetUp` (on by default) creates the scope table and view, the role where the
+  application's connection may (its password sent only as a SCRAM verifier, and only when the role cannot log in with it), the revokes
+  and the grants of the registered views; a run that is refused or finds the role not ready sets up again, at most once a minute, and
+  runs once more only when that made the role ready. `PostgreSqlDataQuerySetup.ScopeObjectsSql` gives the same scope objects for a
+  schema applied from files. Without `ReaderPassword` the registration throws, and without an `IDataQueryScope` the host does not start. A rejected statement is reported in the statement's own words (`invalid_query`); a
+  data error is named by its kind, without the value. Dates and times come back as ISO text, `timestamp with time zone` in `TimeZone`; a
+  value the result cannot carry (a `numeric` NaN, or past `decimal`'s range) is `invalid_query`, asking for a conversion in the statement.
+- `IDataQueryScope`: what the views filter rows by for one caller, for an engine adapter to put where the statement cannot reach it.

@@ -9,6 +9,7 @@
   <Project Path="src/Iyu.AI/Iyu.AI.csproj" />
   <Project Path="src/Iyu.AI.IronHive/Iyu.AI.IronHive.csproj" />
   <Project Path="src/Iyu.DataQuery/Iyu.DataQuery.csproj" />
+  <Project Path="src/Iyu.DataQuery.PostgreSql/Iyu.DataQuery.PostgreSql.csproj" />
   <Project Path="src/Iyu.BulkImport/Iyu.BulkImport.csproj" />
   <Project Path="src/Iyu.BulkImport.EntityFrameworkCore/Iyu.BulkImport.EntityFrameworkCore.csproj" />
   <Project Path="src/Iyu.BulkImport.Excel/Iyu.BulkImport.Excel.csproj" />

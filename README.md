@@ -242,6 +242,7 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.AI` | `AddIyuAI` — the host's one model connection, which its AI features share: an `IChatClient` registered once under a key, every call run under the host's output limit, reasoning effort and time limit, and an empty or cut-off answer turned into an `AIAnswerException` naming the call's purpose; a scripted model for tests. Depends only on the `Microsoft.Extensions.AI` abstractions (see «Connecting a model») |
 | `Iyu.AI.IronHive` | `UseIronHive` — the model provider for `Iyu.AI` over IronProw and IronHive: any OpenAI-compatible service the host names, with its own address, key and model, and FluxGuard on requests and answers when the host turns it on |
 | `Iyu.DataQuery` | `PostgreSqlGuard`, `AnswerEvidence`, `CodeBlock` — questions about the application's data answered from what the caller may see: a guard for the SQL a model writes, a check that an answer states only what its result holds, the code block out of a model's reply, and `AddIyuDataQuery` — the flow that joins them over the host's model connection and an engine adapter's read-only executor. Not published yet; the first release comes with its PostgreSQL executor (see «Questions about data») |
+| `Iyu.DataQuery.PostgreSql` | `AddIyuDataQueryPostgreSql` — the PostgreSQL executor: a statement runs as a read role that can read only the registered views, in a read-only transaction with a time limit, with the caller's scope where the views read it and the statement cannot reach it; the role's bounds are checked on every run. Same line as `Iyu.DataQuery` |
 | `Iyu.Notifications` | `AddIyuNotifications` — host-neutral notification routing: events declared in code, recipients resolved from users and roles (and from kinds the application resolves itself), an inbox with read and handled state, and a record of events nobody could be reached for; assumes no storage technology (see «Telling people what happened») |
 | `Iyu.Notifications.EntityFrameworkCore` | `AddIyuNotifications<TContext, TInbox, TUnreached, TTarget>` — the inbox, the unreached record and the administrators' target table over the application's own Entity Framework tables (and, with a fifth type, their per-event switches). Reference it only if they live in your `DbContext` |
 | `Iyu.UBoard` | `AddIyuUBoard(o => o.Boards().Screen())` — host-neutral board storage and the screen that manages boards: boards as opaque JSON documents, an append-only revision history, saves that name the revision they worked from, a publication pointer with a history to fall back through, access rules the application owns, a port for an assistant's chat, and a list-and-editor screen the package carries; assumes no storage technology (see «Keeping boards and their history») |
@@ -2925,7 +2926,7 @@ var answer = await chat.GetResponseAsync(messages, new ChatOptions().WithPurpose
 
 ## Questions about data (`Iyu.DataQuery`)
 
-> Not published yet: the first release comes with its PostgreSQL adapter (the read-only executor).
+> Not published yet: `Iyu.DataQuery` and its PostgreSQL executor `Iyu.DataQuery.PostgreSql` go out together.
 
 A question in words about an application's data — «spending by category last month», «projects running late» — becomes SQL a model
 writes, and that SQL is untrusted input. The boundary is the database: a read role that can read only views registered for the
@@ -2934,9 +2935,15 @@ otherwise rebuild around that boundary, and the flow that joins it up.
 
 ```csharp
 builder.Services.AddIyuAI().UseIronHive(m => { /* see «Connecting a model» */ });
-builder.Services.AddSingleton<ISqlGuard>(new PostgreSqlGuard(guardOptions));   // the registry: view names, a prefix
-builder.Services.AddSingleton<IDataViewAccess, MyViewAccess>();                 // which views this caller may query
-builder.Services.AddSingleton<IDataQueryExecutor>(/* the engine adapter */);
+var registry = new PostgreSqlGuardOptions { ViewPrefix = "q_" };   // every view a statement may name
+registry.Views.UnionWith(["q_orders", "q_expenses"]);
+builder.Services.AddSingleton<IDataViewAccess, MyViewAccess>();     // which views this caller may query
+builder.Services.AddSingleton<IDataQueryScope, MyScope>();           // what the views filter rows by, for this caller
+builder.Services.AddIyuDataQueryPostgreSql(registry, o =>            // the guard and the executor over one registry of views
+{
+    o.ConnectionString = appConnectionString;
+    o.ReaderPassword = builder.Configuration["DataQuery:ReaderPassword"];   // the read role's; without it nothing runs
+});
 builder.Services.AddIyuDataQuery(o => o.Language = EvidenceLanguage.Korean);
 
 var answer = await dataQuery.AskAsync("Spending by category last month?", user, progress);
@@ -2958,6 +2965,24 @@ var answer = await dataQuery.AskAsync("Spending by category last month?", user, 
   `timed_out`, `denied`, `busy`, `unavailable`); it never falls back to the application's own connection. The guard lets one trailing
   semicolon and a trailing line comment through, so an executor that wraps the statement drops the one and puts the statement on
   lines of its own.
+- **PostgreSQL** (`Iyu.DataQuery.PostgreSql`). The read role (`ReaderRole`, default `iyu_dataquery_reader`) logs in on a connection
+  of its own, opened for one run and closed after it, and is a member of no other role, so there is nothing to `SET ROLE` back to.
+  The caller's scope goes into a table keyed by that connection's process id, written by the application's connection; a scoped view
+  reads it through `iyu_dataquery_scope` (one row, a `jsonb` column `s`) with its owner's privileges, so a statement that calls
+  `set_config` changes nothing it sees. Every registered view must be a `security_barrier` view, so a predicate that raises an error
+  never reaches a row the view filters out:
+
+  ```sql
+  CREATE VIEW q_orders WITH (security_barrier = true) AS
+    SELECT o.id, o.amount, o.placed FROM orders o CROSS JOIN iyu_dataquery_scope sc
+    WHERE (sc.s -> 'departments') ? o.department;
+  ```
+
+  Every run checks, on the read connection, that the role holds no superuser or role attribute, no membership and no privilege on any
+  relation but the registered views (its own or `PUBLIC`'s, table or column), and that every registered view is a security barrier;
+  it refuses to run otherwise. `SetUp` (default on) creates the scope table and view, creates the role where the application's
+  connection may — the password goes to the server only as a SCRAM verifier — revokes and grants; turn it off when the database's
+  owner does that, and apply `PostgreSqlDataQuerySetup.ScopeObjectsSql(options)` with the schema when the views are applied from files.
 - **The words are the host's to change.** `DataQueryPrompts` holds every prompt in plain English; derive from it and register the
   derived class for another language or vocabulary. `progress` reports each step (`sql`, `guard`, `rewrite`, `run`, `answer`,
   `check`) with what is safe to show.

@@ -1,8 +1,8 @@
 <Project>
 
   <!-- Host-neutral line. Iyu.DataQuery does not reference Iyu.Core, EF Core or MainServer, so it carries its own version and its own
-       changelog instead of riding the shared Iyu.* number. Its engine adapters will be on the same line, so one tag publishes them
-       all; until the first of them exists nothing on this line is published. Everything else comes from the repository-level props. -->
+       changelog instead of riding the shared Iyu.* number. Its engine adapters (Iyu.DataQuery.PostgreSql) are on the same line, so one
+       `dataquery-v` tag publishes them all. Everything else comes from the repository-level props. -->
   <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
 
   <PropertyGroup>
