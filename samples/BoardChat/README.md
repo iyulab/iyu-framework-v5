@@ -48,8 +48,10 @@ The host asks the model not to think before it answers (IronHive's `ReasoningEff
 service understands): a model that reasons first spends the reply's tokens on it, and a long think can pass the time a gateway in
 front of the service will wait.
 
-The key, the model and the limits are the host's: a request from the screen carries the conversation, the rules text and the screen's
-tools (each saying whether it edits), and nothing else. The route turns away another site, anything that is not JSON, a body over
+The key, the model, the limits and the instructions are the host's: a request from the screen carries the conversation and the
+screen's tools (each saying whether it edits), and nothing else — a field it does not take is turned away. The host writes the
+instructions from the board language's rules for what the person may do, and gives the model the board as the host keeps it, as a
+message of its own. The route turns away another site, anything that is not JSON, a body over
 1 MiB and a tool that is not a plain name; a board the person may not view is not there, and a person who may view a board but not
 edit it is answered by an assistant that is offered none of the screen's editing tools.
 

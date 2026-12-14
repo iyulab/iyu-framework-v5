@@ -96,9 +96,11 @@ test('the model is offered the board tools of U-Board and the two data tools', a
   await assistant.send('Hi');
   const names = world.modelRequests()[0].body.tools.map(tool => tool.function.name);
   for (const name of ['patch_board', 'get_board', 'validate', 'describe', 'read_catalog', 'query_data']) assert.ok(names.includes(name), name);
-  const system = world.modelRequests()[0].body.messages[0];
+  const [system, context] = world.modelRequests()[0].body.messages;
   assert.equal(system.role, 'system');
-  assert.match(system.content, /Revision 0/);
+  assert.doesNotMatch(system.content, /Revision 0/);
+  assert.equal(context.role, 'user');
+  assert.match(context.content, /^# The open board\nRevision 0/);
 });
 
 test('a model that never stops calling tools is stopped after the most rounds it may take', async () => {

@@ -24,6 +24,9 @@ internal sealed class IronHiveBoardAssistant([FromKeyedServices(IyuAI.ServiceKey
     // The conversation travels as the messages of Microsoft.Extensions.AI in the wire shape that library gives them.
     private static readonly JsonSerializerOptions Wire = AIJsonUtilities.DefaultOptions;
 
+    // Marks the board's message: given to the model first on every call, written fresh by the route, never returned in the history.
+    private const string ContextMark = "iyu.uboard.board";
+
     public async Task<BoardAssistantAnswer> TakeTurnAsync(BoardAssistantTurn turn, CancellationToken cancellationToken = default)
     {
         var agent = new AgentOptions
@@ -46,7 +49,9 @@ internal sealed class IronHiveBoardAssistant([FromKeyedServices(IyuAI.ServiceKey
         if (HistoryProblem(history, turn) is { } problem)
             throw new BoardAssistantException(BoardAssistantException.BadRequest, $"the history is not a conversation this assistant gave: {problem}");
 
-        loop.InitializeHistory(history);
+        // The board goes first, as a message the connection's guard reads: people who may edit the board wrote it.
+        var context = new ChatMessage(ChatRole.User, turn.Context) { AdditionalProperties = new() { [ContextMark] = true } };
+        loop.InitializeHistory([context, .. history]);
         try
         {
             if (turn.Results is not null)
@@ -142,5 +147,5 @@ internal sealed class IronHiveBoardAssistant([FromKeyedServices(IyuAI.ServiceKey
     }
 
     private static List<JsonElement> Conversation(IAgentLoop loop) =>
-        [.. loop.History.Where(m => m.Role != ChatRole.System).Select(m => JsonSerializer.SerializeToElement(m, Wire))];
+        [.. loop.History.Where(m => m.Role != ChatRole.System && m.AdditionalProperties?.ContainsKey(ContextMark) != true).Select(m => JsonSerializer.SerializeToElement(m, Wire))];
 }

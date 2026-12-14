@@ -3124,9 +3124,10 @@ not mapped, and `GET {prefix}/access` answers `{ "create": …, "assistant": fal
 history an answer returned with the next request, either `message` or the `results` of the tools the last answer asked for (with an optional
 `final` that closes the turn with words of your own), and `tools`, each `{ name, description, schema, edits }`; a field the route does not take
 is 400. The tools run where the caller is, as the person. The instructions are the host's, never the request's: the route writes them from
-the board language's rules for what the caller may do and the board as the store keeps it (the screen saves every change before the next
-round, so that is the board the conversation works on), and an implementation refuses a history that carries instructions of its own or
-a tool call answered other than once. Each turn is asked of `IBoardAccess` first: a board the caller may not view is 404, and a caller who may view but not edit gets an
+the board language's rules for what the caller may do (`BoardAssistantTurn.System`), and passes the board as the store keeps it apart from
+them (`Context` — the screen saves every change before the next round, so that is the board the conversation works on). The board is text
+its editors wrote, so an implementation gives it to the model as a message, where the connection's guard reads it, not as instructions; and
+it refuses a history that carries instructions of its own or a tool call answered other than once. Each turn is asked of `IBoardAccess` first: a board the caller may not view is 404, and a caller who may view but not edit gets an
 answer-only turn — the assistant is offered only the tools declared `"edits": false`, and the answer carries `"answerOnly": true`. That is
 the screen's own declaration, so it keeps an edit from being offered rather than preventing one; the save is what is refused (403).
 `Iyu.UBoard.IronHive` is an implementation over `IronHive.Agent` and the host's model connection: `services.AddIyuUBoardIronHive()` beside

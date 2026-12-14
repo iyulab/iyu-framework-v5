@@ -72,7 +72,7 @@ internal static partial class IyuUBoardTurnRoute
             {
                 var answer = await assistant.TakeTurnAsync(
                     new BoardAssistantTurn(
-                        user, id, board, canEdit, instructions.For(board, canEdit), turn.History ?? [], turn.Message,
+                        user, id, board, canEdit, instructions.Rules(canEdit), instructions.Context(board), turn.History ?? [], turn.Message,
                         turn.Results?.Select(r => new BoardToolResult(r.CallId!, r.Output!)).ToList(), turn.Final, tools),
                     cancellationToken);
 

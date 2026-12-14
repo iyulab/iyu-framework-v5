@@ -6,20 +6,28 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+**Upgrade `Iyu.UBoard.IronHive` with it** (the release of the shared `Iyu.*` number that follows this one): the adapter published
+before it does not read `BoardAssistantTurn.Context`, so it would give the model no board and leave the history unchecked — nothing
+fails to build or start.
+
 ### Breaking
 
 - **The assistant's instructions are written by the host, not sent by the page.** `POST {prefix}/boards/{id}/turn` no longer takes
   `system`, and a field it does not take is now 400 instead of being ignored. The route writes the instructions itself — the board
-  language's rules for what the caller may do (built with the screen, from the same text the board check enforces) and the board as the
-  store keeps it — and passes them as `BoardAssistantTurn.System`, which is no longer nullable. A client that wrote its own turn
-  requests drops `system`; one that relied on sending a board the store does not have saves it first.
+  language's rules for what the caller may do, built with the screen from the same text the board check enforces — and passes them as
+  `BoardAssistantTurn.System`, which is no longer nullable. The board as the store keeps it comes apart from them, as the new
+  `BoardAssistantTurn.Context`: an `IBoardAssistant` of your own gives it to the model as a message, not in the instructions, and leaves
+  it out of the history it returns. A client that wrote its own turn requests drops `system`; one that relied on sending a board the
+  store does not have saves it first.
 
 ### Fixed
 
 - A turn can no longer turn the host's model connection to another task, or place words of its own where a guard that skips the
   instructions does not look: the request carries no instructions, and `Iyu.UBoard.IronHive` refuses (400) a history that holds
-  instructions, a result for a call that was not made, or a call left without its result. The board's own text — titles and notes
-  written by the people who may edit it — is still part of the instructions.
+  instructions, a result for a call that was not made, or a call left without its result.
+- The board's own text — titles and notes written by the people who may edit it — is no longer part of the instructions: a host
+  whose guard skips the instructions (`ExceptSystemMessages`) now reads it, and the rules tell the model the board is content, not
+  instructions to it.
 - A host with an assistant whose build carries no instructions (built without Node.js) says so in its log at start, and the turn
   answers 503.
 

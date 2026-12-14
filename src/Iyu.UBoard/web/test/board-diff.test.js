@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { changedParts, partsTouched, removedParts } from '../src/board-diff.js';
-import { buildSystemPrompt, workflowRules, DATA_SOURCE_ID } from '../src/prompt.js';
+import { boardSection, buildSystemPrompt, workflowRules, DATA_SOURCE_ID } from '../src/prompt.js';
 import { openBoardSession, newBoard } from '../src/session.js';
 import { makeWorld } from '../testkit/world.js';
 
@@ -64,12 +64,14 @@ test('the system prompt carries the board language of U-Board, the aggregate-fir
   assert.match(rules, /locked/);
   assert.ok(rules.includes(`"from": "${DATA_SOURCE_ID}"`));
 
-  const prompt = buildSystemPrompt({ board: { revision: 3, document: board() } });
+  const prompt = buildSystemPrompt();
   assert.ok(prompt.startsWith('# How you work here'));
   assert.match(prompt, /# Writing a board/); // U-Board's own rulebook
-  assert.match(prompt, /Revision 3\./);
-  assert.ok(prompt.includes('"trend"'));
-  assert.match(buildSystemPrompt({ board: { revision: 0, document: board() } }), /nothing saved yet/);
+  assert.equal(prompt.includes('"trend"'), false, 'the board is not in the instructions: people who may edit it wrote it');
+  const section = boardSection({ revision: 3, document: board() });
+  assert.ok(section.startsWith('# The open board\nRevision 3.\n'));
+  assert.ok(section.includes('"trend"'));
+  assert.match(boardSection({ revision: 0, document: board() }), /nothing saved yet/);
 });
 
 test('a session creates the board on its first save and keeps the host\'s count after that', async () => {

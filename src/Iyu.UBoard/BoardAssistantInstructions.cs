@@ -7,8 +7,8 @@ namespace Iyu.UBoard;
 
 /// <summary>
 /// What the assistant is told, written by the host and never taken from the request: the screen's rules for a person who may edit or only
-/// read (built with the screen as <c>uboard-web/assistant.json</c>, so the rules and the board check stay one text), the host's data root,
-/// and the board as the store keeps it.
+/// read (built with the screen as <c>uboard-web/assistant.json</c>, so the rules and the board check stay one text) with the host's data
+/// root, and apart from them the board as the store keeps it.
 /// </summary>
 /// <remarks>
 /// A page that wrote the instructions could turn the host's model connection to anything, and its words would sit where a guard that
@@ -55,15 +55,15 @@ internal sealed class BoardAssistantInstructions
         return new BoardAssistantInstructions(Text("edit"), Text("view"), Read(built, "board"), Read(built, "unsaved"), Read(marks, "revision"), Read(marks, "document"));
     }
 
-    /// <summary>The instructions for one turn: the rules for what the caller may do, then the board as the store keeps it.</summary>
-    internal string For(BoardRecord? board, bool canEdit)
-    {
-        var rules = canEdit ? _edit : _view;
-        if (board is null) return rules + _unsaved;
-        return rules + _board
+    /// <summary>The rules for what the caller may do: the instructions for one turn.</summary>
+    internal string Rules(bool canEdit) => canEdit ? _edit : _view;
+
+    /// <summary>The board as the store keeps it, in words for the model — content the people who may edit the board wrote, never instructions.</summary>
+    internal string Context(BoardRecord? board) => board is null
+        ? _unsaved
+        : _board
             .Replace(_revisionMark, board.CurrentRevision.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
             .Replace(_documentMark, Compact(board.Document), StringComparison.Ordinal);
-    }
 
     // The store keeps the document as it was saved; the model reads it in one line, as the screen wrote it.
     private static string Compact(string document)

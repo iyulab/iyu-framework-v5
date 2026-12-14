@@ -1,7 +1,7 @@
 // A scripted world for the assistant loop: a model that plays back canned replies, and a host that keeps one board, answers the
 // catalog and OData, and records every request it was sent. No network, no clock, no page.
 import { newBoard } from '../src/session.js';
-import { buildSystemPrompt } from '../src/prompt.js';
+import { boardSection, buildSystemPrompt } from '../src/prompt.js';
 import { emptyBoard } from '@iyulab/u-board/check';
 
 const prop = (name, type, extra = {}) => ({ name, type, nullable: false, readable: true, ...extra });
@@ -91,13 +91,15 @@ export function makeWorld({ model = [], catalog = CATALOG, odata = answerData, c
   const answerTurn = request => {
     const { history = [], message, results, final, tools = [], ...rest } = request.body;
     if (Object.keys(rest).length) throw new Error(`the turn route takes no ${Object.keys(rest).join(', ')}`);
-    const system = buildSystemPrompt({ board: { revision: host.revision, document: host.document ?? emptyBoard('grid') }, canEdit });
+    // The instructions are the rules alone; the board goes first in the conversation, as content.
+    const system = buildSystemPrompt({ canEdit });
+    const context = { role: 'user', content: boardSection({ revision: host.revision, document: host.document ?? emptyBoard('grid') }) };
     const messages = [...history, ...(message === undefined ? results.map(r => ({ role: 'tool', tool_call_id: r.callId, content: r.output })) : [{ role: 'user', content: message }])];
     const asked = history.at(-1)?.tool_calls ?? [];
     const answered = new Set(messages.filter(m => m.role === 'tool').map(m => m.tool_call_id));
     if (message !== undefined && asked.some(c => !answered.has(c.id))) throw new Error('the history holds a tool call without its result');
     if (final !== undefined) return { stop: 'Completed', text: final, history: [...messages, { role: 'assistant', content: final }] };
-    request.model = { messages: [{ role: 'system', content: system }, ...messages], tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } })) };
+    request.model = { messages: [{ role: 'system', content: system }, context, ...messages], tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } })) };
     const next = queue.shift();
     if (!next) throw new Error('the scripted model has no reply left');
     const reply = typeof next === 'function' ? next({ messages, toolResults: lastToolResults(messages) }) : next;

@@ -42,7 +42,8 @@ public interface IBoardAssistant
 /// <param name="BoardId">The board the conversation is about.</param>
 /// <param name="Board">The board as the store holds it now, or null when nothing has been saved under that id yet (a screen starts a new board's conversation before its first save).</param>
 /// <param name="CanEdit">Whether the caller may change this board. False means the turn is answer-only and <paramref name="Tools"/> holds no editing tool.</param>
-/// <param name="System">The instructions for the model, written by the route — the screen's rules for what the caller may do and the board as the store keeps it. Never taken from the request.</param>
+/// <param name="System">The instructions for the model, written by the route: the screen's rules for what the caller may do. Never taken from the request.</param>
+/// <param name="Context">The board as the store keeps it, in words for the model: its revision and document. The people who may edit the board wrote it, so it is content, not instructions — give it to the model where the connection's guard reads it (as a message, not in <paramref name="System"/>), and leave it out of the history the answer returns.</param>
 /// <param name="History">The conversation so far, exactly as an earlier answer returned it; empty for a first turn. Its shape belongs to the port.</param>
 /// <param name="Message">A new message from the person; null when this turn carries <paramref name="Results"/>.</param>
 /// <param name="Results">What the tools the last answer asked for returned; null when this turn carries <paramref name="Message"/>.</param>
@@ -54,6 +55,7 @@ public sealed record BoardAssistantTurn(
     BoardRecord? Board,
     bool CanEdit,
     string System,
+    string Context,
     IReadOnlyList<JsonElement> History,
     string? Message,
     IReadOnlyList<BoardToolResult>? Results,

@@ -4,11 +4,14 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FluxGuard.Abstractions;
+using FluxGuard.Core;
 using Iyu.AI;
 using Iyu.AI.IronHive;
 using Iyu.UBoard;
 using Iyu.UBoard.EntityFrameworkCore;
 using Iyu.UBoard.IronHive;
+using IronProw.FluxGuard;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -59,10 +62,10 @@ public sealed class IronHiveBoardAssistantTests
     }
 
     private static BoardAssistantTurn Message(string text, params BoardToolDeclaration[] tools) =>
-        new(Person("ann"), "plan", null, true, "Rules of the board language.", [], text, null, null, tools);
+        new(Person("ann"), "plan", null, true, "Rules of the board language.", "# The open board\nRevision 4.\n{}", [], text, null, null, tools);
 
     private static BoardAssistantTurn Results(IReadOnlyList<JsonElement> history, string? final, BoardToolResult[] results, params BoardToolDeclaration[] tools) =>
-        new(Person("ann"), "plan", null, true, "Rules of the board language.", history, null, results, final, tools);
+        new(Person("ann"), "plan", null, true, "Rules of the board language.", "# The open board\nRevision 4.\n{}", history, null, results, final, tools);
 
     [Fact]
     public async Task A_message_is_answered_with_the_tools_the_model_asked_for_over_the_host_connection_with_its_model_key_and_limits()
@@ -91,7 +94,56 @@ public sealed class IronHiveBoardAssistantTests
         var messages = asked.Body["messages"]!.AsArray();
         Assert.Equal("system", (string?)messages[0]!["role"]);
         Assert.Equal("Rules of the board language.", (string?)messages[0]!["content"]);
-        Assert.Equal("What sold best?", (string?)messages[^1]!["content"]);
+        // The board is content its editors wrote: a message of its own after the instructions, where the connection's guard reads it.
+        // (The loop joins messages of one role that follow each other, so the board and the question arrive as two parts of one message.)
+        Assert.Equal(2, messages.Count);
+        Assert.Equal("user", (string?)messages[1]!["role"]);
+        var parts = messages[1]!["content"]!.AsArray().Select(p => (string?)p!["text"]).ToList();
+        Assert.Equal("# The open board\nRevision 4.\n{}", parts[0]);
+        Assert.Equal("What sold best?", parts[^1]!.Trim());
+        // It is written fresh by the route for every call, so the history handed back holds none of it.
+        Assert.DoesNotContain(answer.History, m => m.GetRawText().Contains("The open board"));
+        Assert.Contains(answer.History, m => m.GetRawText().Contains("What sold best?"));
+    }
+
+    [Fact]
+    public async Task A_guard_that_skips_the_instructions_still_reads_the_board_on_a_later_turn_and_the_model_is_not_asked()
+    {
+        await using var model = await StartAsync();
+        model.Script(Reply.Say("It shows revenue."));
+        var services = new ServiceCollection();
+        services.AddIyuAI().UseIronHive(o =>
+        {
+            o.BaseUrl = model.BaseUrl;
+            o.ApiKey = HostKey;
+            o.Model = ModelName;
+            o.UseGuard(g => { g.InputScope = FluxGuardInputScope.ExceptSystemMessages; g.Configure = f => f.AddInputGuard(new Forbidden()); });
+        });
+        services.AddIyuUBoardIronHive();
+        using var provider = services.BuildServiceProvider();
+        var assistant = provider.GetRequiredService<IBoardAssistant>();
+
+        // An editor wrote the marker into a title; the person who opens the board later asks an ordinary question.
+        var first = await assistant.TakeTurnAsync(Message("What does this board show?"));
+        var failure = await Assert.ThrowsAsync<BoardAssistantException>(() => assistant.TakeTurnAsync(
+            Message("And the second tile?") with { History = first.History, Context = "# The open board\nRevision 5.\n{\"title\":\"SECRET-123\"}" }));
+
+        Assert.Equal("guard", failure.Kind);
+        Assert.Single(model.Requests);
+    }
+
+    // Refuses any text naming the marker — a guard whose verdict a test can predict.
+    private sealed class Forbidden : IInputGuard
+    {
+        public string Name => "forbidden";
+        public string Layer => "L1";
+        public bool IsEnabled => true;
+        public int Order => 0;
+
+        public ValueTask<GuardCheckResult> CheckAsync(GuardContext context) =>
+            ValueTask.FromResult(context.OriginalInput.Contains("SECRET-123", StringComparison.Ordinal)
+                ? GuardCheckResult.Block(1.0, Severity.Critical, "marker", "named the marker", Name)
+                : GuardCheckResult.Pass(Name, Layer));
     }
 
     [Fact]
@@ -110,6 +162,7 @@ public sealed class IronHiveBoardAssistantTests
         Assert.Equal(BoardAssistantAnswer.Completed, second.Stop);
         Assert.Equal("Orders sold best.", second.Text);
         Assert.Empty(second.ToolCalls);
+        Assert.DoesNotContain(second.History, m => m.GetRawText().Contains("The open board"));
         var messages = model.Requests[1].Body!["messages"]!.AsArray();
         var tool = messages.Single(m => (string?)m!["role"] == "tool")!;
         Assert.Equal("c1", (string?)tool["tool_call_id"]);
@@ -138,6 +191,7 @@ public sealed class IronHiveBoardAssistantTests
         Assert.Equal("assistant", (string?)last["role"]);
         Assert.Contains("Stopped.", last.ToJsonString());
         Assert.Contains(closed.History, m => m.GetRawText().Contains("Not run: stopped."));
+        Assert.DoesNotContain(closed.History, m => m.GetRawText().Contains("The open board"));
     }
 
     [Fact]
@@ -149,7 +203,7 @@ public sealed class IronHiveBoardAssistantTests
         var history = new[] { JsonDocument.Parse("""{"role":42,"contents":"not a message"}""").RootElement.Clone() };
 
         var failure = await Assert.ThrowsAsync<BoardAssistantException>(() =>
-            assistant.TakeTurnAsync(new BoardAssistantTurn(Person("ann"), "plan", null, true, "Rules.", history, "hi", null, null, [Read])));
+            assistant.TakeTurnAsync(new BoardAssistantTurn(Person("ann"), "plan", null, true, "Rules.", "# board", history, "hi", null, null, [Read])));
 
         Assert.Equal(BoardAssistantException.BadRequest, failure.Kind);
         Assert.Empty(model.Requests);
@@ -166,6 +220,7 @@ public sealed class IronHiveBoardAssistantTests
     [InlineData("""[{"role":"assistant","contents":[{"$type":"functionCall","callId":"c1","name":"read_catalog","arguments":{}},{"$type":"functionCall","callId":"c2","name":"read_catalog","arguments":{}}]}]""", null, "c1")] // results for some of the open calls
     [InlineData("""[{"role":"assistant","contents":[{"$type":"functionCall","callId":"c1","name":"read_catalog","arguments":{}}]}]""", null, "c1,c1")] // a call answered twice
     [InlineData("""[{"role":"assistant","contents":[{"$type":"functionCall","callId":"c1","name":"read_catalog","arguments":{}},{"$type":"functionCall","callId":"c2","name":"read_catalog","arguments":{}}]}]""", null, "c1,c1")] // one call answered twice, another not at all
+    [InlineData("""[{"role":"assistant","contents":[{"$type":"functionCall","callId":"c1","name":"read_catalog","arguments":{}},{"$type":"functionCall","callId":"c1","name":"read_catalog","arguments":{}}]},{"role":"tool","contents":[{"$type":"functionResult","callId":"c1","result":"x"}]},{"role":"tool","contents":[{"$type":"functionResult","callId":"c1","result":"x"}]}]""", "hi", "")] // a call made twice, each answered
     public async Task A_history_the_page_made_up_is_a_bad_request_and_the_model_is_not_asked(string json, string? message, string results)
     {
         await using var model = await StartAsync();

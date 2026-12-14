@@ -247,7 +247,8 @@ public sealed class BoardAssistantTurnTests
         Assert.Equal("eve", turn.User.Identity!.Name);
         Assert.Equal("What sold best?", turn.Message);
         // The instructions are the host's: the rules for a person who may edit, then the board as the store keeps it.
-        Assert.Equal("Edit rules; read /$data/<Entity>.\n\n# board r1\n" + Doc, turn.System);
+        Assert.Equal("Edit rules; read /$data/<Entity>.", turn.System);
+        Assert.Equal("# board r1\n" + Doc, turn.Context);
     }
 
     [Fact]
@@ -260,8 +261,8 @@ public sealed class BoardAssistantTurnTests
 
         Assert.Equal(HttpStatusCode.OK, viewer.StatusCode);
         Assert.Equal(HttpStatusCode.OK, maker.StatusCode);
-        Assert.Equal("View rules; read /$data/<Entity>.\n\n# board r1\n" + Doc, host.Assistant.Turns[0].System);
-        Assert.Equal("Edit rules; read /$data/<Entity>.\n\n# board not saved", host.Assistant.Turns[1].System);
+        Assert.Equal(("View rules; read /$data/<Entity>.", "# board r1\n" + Doc), (host.Assistant.Turns[0].System, host.Assistant.Turns[0].Context));
+        Assert.Equal(("Edit rules; read /$data/<Entity>.", "# board not saved"), (host.Assistant.Turns[1].System, host.Assistant.Turns[1].Context));
     }
 
     [Fact]

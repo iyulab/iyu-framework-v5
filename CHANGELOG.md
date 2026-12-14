@@ -62,6 +62,10 @@ onward; earlier entries state the same consequence in prose where it applies.
   one that holds instructions (a `system` message), a tool result for a call that was not made, a call left without its result,
   or results that do not answer exactly the calls still open. The model is not asked. The instructions are the route's, written
   by `Iyu.UBoard` (see its changelog); a history is handed back by the page and read as untrusted.
+- **🔇 no build-time signal** — **`Iyu.UBoard.IronHive` gives the model the board as a message, not in its instructions.** The
+  board is text its editors wrote, so the connection's guard now reads it even when set to skip the instructions. It is written fresh
+  for every call and is not in the history the answer returns. It needs the `Iyu.UBoard` released with it (it reads
+  `BoardAssistantTurn.Context`, which is new there); the package declares that floor.
 
 ## [0.60.0] - 2026-12-13
 

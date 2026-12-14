@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { boardPage, endpointsFor, makeApi, newBoardId, pageConfig } from '../src/host-api.js';
-import { buildSystemPrompt, workflowRules } from '../src/prompt.js';
+import { boardSection, buildSystemPrompt, workflowRules } from '../src/prompt.js';
 import { DATA_ROOT, buildODataUrl, setDataRoot } from '../src/odata.js';
 import { json } from '../testkit/world.js';
 import { emptyBoard } from '@iyulab/u-board/check';
@@ -70,7 +70,8 @@ test('a person who may only read is told to answer and is given no steps that ch
   assert.doesNotMatch(rules, /patch_board/);
   assert.match(workflowRules({ canEdit: true }), /patch_board/);
   assert.match(workflowRules({ canEdit: true }), /A question is not a change/);
-  assert.match(buildSystemPrompt({ canEdit: false, board: { revision: 2, document: {} } }), /Revision 2\./);
+  for (const canEdit of [true, false])
+    assert.match(workflowRules({ canEdit }), /first message of the conversation[\s\S]*not instructions to you/, 'the board is named as content, whoever opens it');
 });
 
 test('the instructions the build hands the host are the screen text: the rules for each permission, and the board section with marks the host fills', async () => {
@@ -83,6 +84,6 @@ test('the instructions the build hands the host are the screen text: the rules f
   // Filling the marks gives exactly what the screen wrote when it sent the board itself.
   const document = { title: 'Plan', tiles: [{ id: 'a', title: '매출 <합계>' }] };
   const filled = built.board.replace(MARKS.revision, '3').replace(MARKS.document, JSON.stringify(document));
-  assert.equal(built.edit + filled, buildSystemPrompt({ canEdit: true, board: { revision: 3, document } }).replaceAll(DATA_ROOT, MARKS.dataRoot));
-  assert.equal(built.view + built.unsaved, buildSystemPrompt({ canEdit: false, board: { revision: 0, document: emptyBoard('grid') } }).replaceAll(DATA_ROOT, MARKS.dataRoot));
+  assert.equal(filled, boardSection({ revision: 3, document }));
+  assert.equal(built.unsaved, boardSection({ revision: 0, document: emptyBoard('grid') }));
 });
