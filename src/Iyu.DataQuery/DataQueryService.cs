@@ -84,7 +84,7 @@ public sealed record DataQueryAnswer(
 }
 
 /// <summary>A step of a question, reported as it happens — for a screen that shows progress, or a log.</summary>
-/// <param name="Name">The step: <c>shortcut</c>, <c>sql</c>, <c>guard</c>, <c>period</c>, <c>rewrite</c>, <c>run</c>, <c>answer</c>, <c>check</c>.</param>
+/// <param name="Name">The step: <c>split</c>, <c>branch</c>, <c>shortcut</c>, <c>sql</c>, <c>guard</c>, <c>period</c>, <c>rewrite</c>, <c>run</c>, <c>answer</c>, <c>check</c>.</param>
 /// <param name="Detail">What the step produced that is safe to show: the statement, a code, a row count. Never the scope.</param>
 public sealed record DataQueryStage(string Name, string? Detail);
 
@@ -244,10 +244,12 @@ public sealed class DataQueryService(
             }
             progress?.Report(new DataQueryStage("run", result.Rows.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)));
 
+            // Judged on the statement that ran: a later rewrite (after the database rejected one) may drop the period the checked one had.
+            var ignored = period.IgnoredBy(sql);
             var answer = result.Rows.Count == 0
                 ? new DataQueryAnswer(DataQueryOutcome.Empty, prompts.EmptyAnswer(context), sql, check.Views, result, null, [])
-                : await AnswerAsync(context, sql, check.Views, result, settings, progress, cancellationToken, period.Ignored).ConfigureAwait(false);
-            return answer with { Period = period.Used(sql) ? context.Period : null, PeriodIsNow = period.IsNow, PeriodIgnored = period.Ignored };
+                : await AnswerAsync(context, sql, check.Views, result, settings, progress, cancellationToken, ignored).ConfigureAwait(false);
+            return answer with { Period = period.Used(sql) ? context.Period : null, PeriodIsNow = period.IsNow, PeriodIgnored = ignored };
         }
     }
 
@@ -283,13 +285,16 @@ public sealed class DataQueryService(
 
         public bool IsNow { get; private set; }
 
-        public bool Ignored { get; private set; }
+        private bool Ignored { get; set; }
 
         public string Name => IsNow ? "now" : Ignored ? "ignored" : "applied";
 
         public bool Pending(string sql) => period is not null && !_checked && !period.IsUsedBy(sql);
 
         public bool Used(string sql) => period is not null && period.IsUsedBy(sql);
+
+        // A question with a period, answered by a statement that does not filter by it, unless the model said the state now is meant.
+        public bool IgnoredBy(string sql) => period is not null && !IsNow && !period.IsUsedBy(sql);
 
         public void Keep() => (_checked, IsNow) = (true, true);
 

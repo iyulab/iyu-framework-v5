@@ -110,7 +110,7 @@ public sealed class DataQueryServiceTests
         var sqlPrompt = h.Turns[0].Messages[0].Text;
         Assert.Contains("q_invoice (Expenses)", sqlPrompt);
         Assert.Contains("TRV=travel", sqlPrompt);
-        Assert.Contains("unit_price number — Price per unit (do not add up)", sqlPrompt);
+        Assert.Contains("unit_price (number) — Price per unit (do not add up)", sqlPrompt);
         Assert.Contains("Today is 2026-12-14", sqlPrompt);
         Assert.Equal("Spending by category?", h.Turns[0].LastUserText);
         Assert.Contains("\"total\":2550000", h.Turns[1].LastUserText);
@@ -514,6 +514,31 @@ public sealed class DataQueryServiceTests
 
         Assert.True(answer.PeriodIgnored);
         Assert.Equal(["SELECT sum(amount) AS total FROM q_invoice"], h.Ran);
+    }
+
+    [Fact]
+    public async Task A_rewrite_after_the_database_rejected_the_checked_statement_is_judged_again_for_the_period()
+    {
+        var h = new Harness { AnswerReply = "Trips cost 900 overall.", Views = [Expense, DatedTrip] };
+        h.SqlReplies.Enqueue("SELECT sum(cost) AS total FROM q_order");   // no period: checked once, and the rewrite …
+        h.SqlReplies.Enqueue("SELECT sum(cost) AS total FROM q_order WHERE departed >= '2026-11-01' AND departed < '2026-12-01' AND cst > 0");
+        h.SqlReplies.Enqueue("SELECT sum(cost) AS total FROM q_order");   // … the database rejects is replaced by one that drops it again
+        h.Results.Enqueue(Throws(DataQueryExecutionException.InvalidQuery));
+        h.Results.Enqueue(Rows(new Dictionary<string, object?> { ["total"] = 900m }));
+
+        var answer = await h.Build(more: s => s.AddSingleton<IDataQueryPeriodReader>(new FixedPeriod(November))).AskAsync("Trip cost last month?", Caller);
+
+        Assert.Equal(DataQueryOutcome.Answered, answer.Outcome);
+        Assert.True(answer.PeriodIgnored);
+        Assert.Null(answer.Period);
+        Assert.Contains("not limited to the question's period", h.Turns[^1].Messages[0].Text);
+    }
+
+    [Fact]
+    public void A_columns_type_is_set_apart_from_its_name_so_the_two_are_not_read_as_one_name()
+    {
+        var prompt = new DataQueryPrompts().SqlInstructions(new DataQueryContext("q", [DatedTrip], new DateOnly(2026, 12, 14)));
+        Assert.Contains("departed (date) — Day of departure", prompt);
     }
 
     [Fact]

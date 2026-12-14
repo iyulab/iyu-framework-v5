@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- A column's type is written in parentheses in the SQL prompt (`booked (date) — Day booked`). Written after the name
+  (`booked date — …`), a model read the two as one name and wrote a column that does not exist (`booked_date`), most often on the date
+  column a question's period is filtered by.
+- `PeriodIgnored` is judged on the statement that ran. When the period had already been asked about and a later rewrite (after the
+  database rejected the statement) dropped it, the answer came without `PeriodIgnored` and without the warning not to present the
+  result as that period's.
+
 ## [0.2.0] - 2026-12-14
 
 ### Breaking

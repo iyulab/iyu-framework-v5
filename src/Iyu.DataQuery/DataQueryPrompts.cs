@@ -177,7 +177,7 @@ public class DataQueryPrompts
         sb.Append(CultureInfo.InvariantCulture, $"- {view.Name} ({view.Label}): {view.Description}");
         foreach (var c in view.Columns)
         {
-            sb.Append(CultureInfo.InvariantCulture, $"\n    {c.Name} {c.Type} — {c.Description}");
+            sb.Append(CultureInfo.InvariantCulture, $"\n    {c.Name} ({c.Type}) — {c.Description}");
             if (c.Codes is { Count: > 0 } codes) sb.Append(" [").Append(string.Join(", ", codes.Select(kv => $"{kv.Key}={kv.Value}"))).Append(']');
             if (!c.Additive) sb.Append(" (do not add up)");
         }
