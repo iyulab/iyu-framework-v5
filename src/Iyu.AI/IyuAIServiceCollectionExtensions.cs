@@ -18,23 +18,38 @@ public static class IyuAIServiceCollectionExtensions
     /// Features resolve the keyed client, so a host's own unkeyed <see cref="IChatClient"/> registered for something else neither
     /// replaces this connection nor is replaced by it.
     /// </remarks>
-    public static IyuAIBuilder AddIyuAI(this IServiceCollection services, Action<IyuAIOptions>? configure = null)
+    public static IyuAIBuilder AddIyuAI(this IServiceCollection services, Action<IyuAIOptions>? configure = null) =>
+        Add(services, Options.DefaultName, configure);
+
+    /// <summary>
+    /// Registers a further model connection, <paramref name="name"/>, beside the host's own: its own policy, its own provider, and the
+    /// key <see cref="IyuAI.KeyFor"/> gives for the name. It never stands in for the host's connection, nor that one for it — a feature
+    /// that must reach one model service and never the other (a connection an administrator enters for one feature) resolves it by
+    /// that key.
+    /// </summary>
+    /// <remarks>A named connection that names no provider, or a limit out of range, stops the host the same way, naming the connection.</remarks>
+    public static IyuAIBuilder AddIyuAI(this IServiceCollection services, string name, Action<IyuAIOptions>? configure = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        return Add(services, name, configure);
+    }
+
+    private static IyuAIBuilder Add(IServiceCollection services, string name, Action<IyuAIOptions>? configure)
     {
         ArgumentNullException.ThrowIfNull(services);
-
         if (configure is not null)
-            services.Configure(configure);
+            services.Configure(name, configure);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<IyuAIOptions>, IyuAIOptionsValidator>());
-        services.AddOptions<IyuAIOptions>().ValidateOnStart();
-
-        services.TryAddKeyedSingleton<IChatClient>(IyuAI.ServiceKey, (sp, _) =>
+        services.AddOptions<IyuAIOptions>(name).ValidateOnStart();
+        services.TryAddKeyedSingleton<IChatClient>(IyuAI.KeyFor(name), (sp, _) =>
         {
-            var options = sp.GetRequiredService<IOptions<IyuAIOptions>>().Value;
+            var options = sp.GetRequiredService<IOptionsMonitor<IyuAIOptions>>().Get(name);
             var provider = options.Client ?? throw new InvalidOperationException("AddIyuAI needs a model provider.");
             return new IyuAIChatClient(provider(sp), options);
         });
-        services.TryAddSingleton<IChatClient>(sp => new HostAlias(sp.GetRequiredKeyedService<IChatClient>(IyuAI.ServiceKey)));
-        return new IyuAIBuilder(services);
+        if (name == Options.DefaultName)
+            services.TryAddSingleton<IChatClient>(sp => new HostAlias(sp.GetRequiredKeyedService<IChatClient>(IyuAI.ServiceKey)));
+        return new IyuAIBuilder(services, name);
     }
 
     // The unkeyed registration hands out the keyed connection without owning it, so the container disposes it once.
@@ -49,10 +64,23 @@ public static class IyuAIServiceCollectionExtensions
 /// <summary>Names the provider of the host's model connection.</summary>
 public sealed class IyuAIBuilder
 {
-    internal IyuAIBuilder(IServiceCollection services) => Services = services;
+    internal IyuAIBuilder(IServiceCollection services, string name)
+    {
+        Services = services;
+        Name = name;
+    }
 
     /// <summary>The service collection the connection is registered in.</summary>
     public IServiceCollection Services { get; }
+
+    /// <summary>
+    /// The connection's name: <see cref="Options.DefaultName"/> (empty) for the host's own, or the name given to
+    /// <c>AddIyuAI(name, …)</c>. A provider package configures its options under this name.
+    /// </summary>
+    public string Name { get; }
+
+    /// <summary>The key the connection is registered under — <see cref="IyuAI.KeyFor"/> of <see cref="Name"/>.</summary>
+    public string Key => IyuAI.KeyFor(Name);
 
     /// <summary>
     /// Names the provider: <paramref name="client"/> builds the client that reaches the model service, once, when the connection is
@@ -64,7 +92,7 @@ public sealed class IyuAIBuilder
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(client);
-        Services.Configure<IyuAIOptions>(o =>
+        Services.Configure<IyuAIOptions>(Name, o =>
         {
             o.Client = client;
             o.ClientName = name;

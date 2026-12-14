@@ -26,10 +26,11 @@ public static class IyuAIIronHiveExtensions
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(configure);
 
-        builder.Services.Configure(configure);
+        var name = builder.Name;
+        builder.Services.Configure(name, configure);
         builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<IronHiveModelOptions>, IronHiveModelOptionsValidator>());
-        builder.Services.AddOptions<IronHiveModelOptions>().ValidateOnStart();
-        return builder.UseClient("ironhive", sp => new IronHiveChatClient(sp.GetRequiredService<IOptions<IronHiveModelOptions>>().Value));
+        builder.Services.AddOptions<IronHiveModelOptions>(name).ValidateOnStart();
+        return builder.UseClient("ironhive", sp => new IronHiveChatClient(sp.GetRequiredService<IOptionsMonitor<IronHiveModelOptions>>().Get(name)));
     }
 }
 
@@ -44,17 +45,39 @@ internal sealed class IronHiveChatClient : DelegatingChatClient
 
     private IronHiveChatClient(IServiceProvider models) : base(models.GetRequiredService<IChatClient>()) => _models = models;
 
-    private static IServiceProvider Build(IronHiveModelOptions settings)
-    {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        var gateway = services.AddIronProw().AddIronHiveOpenAICompatible("model", 10, settings.Model!, config =>
+    private static IServiceProvider Build(IronHiveModelOptions settings) =>
+        IronHiveGateway.Build(settings.Guard, gateway => gateway.AddIronHiveOpenAICompatible("model", 10, settings.Model!, config =>
         {
             config.BaseUrl = settings.BaseUrl;
             config.ApiKey = settings.ApiKey;
             config.Headers = new Dictionary<string, string>(settings.Headers) { ["User-Agent"] = settings.UserAgent };
-        });
-        if (settings.Guard is { } guard)
+        }));
+
+    public override Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+        IronHiveGateway.Answer(InnerClient, messages, options, cancellationToken);
+
+    public override IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+        CancellationToken cancellationToken = default) =>
+        IronHiveGateway.Stream(InnerClient, messages, options, cancellationToken);
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            (_models as IDisposable)?.Dispose();
+        base.Dispose(disposing);
+    }
+}
+
+// What both providers share: IronProw on a container of its own, the guard the host turned on, and a guard refusal read as AIAnswerException.
+internal static class IronHiveGateway
+{
+    public static IServiceProvider Build(IronHiveGuardOptions? guard, Action<IronProwBuilder> provider)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        var gateway = services.AddIronProw();
+        provider(gateway);
+        if (guard is not null)
         {
             gateway.UseFluxGuard(guard.Configure, guard.FailMode, guard.FlaggedAction, guard.InputScope);
             gateway.Configure(o => o.GuardStreamingOutput = guard.StreamingOutput);
@@ -62,11 +85,11 @@ internal sealed class IronHiveChatClient : DelegatingChatClient
         return services.BuildServiceProvider();
     }
 
-    public override async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+    public static async Task<ChatResponse> Answer(IChatClient client, IEnumerable<ChatMessage> messages, ChatOptions? options, CancellationToken cancellationToken)
     {
         try
         {
-            return await base.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
+            return await client.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
         }
         catch (GuardException ex)
         {
@@ -74,10 +97,10 @@ internal sealed class IronHiveChatClient : DelegatingChatClient
         }
     }
 
-    public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    public static async IAsyncEnumerable<ChatResponseUpdate> Stream(IChatClient client, IEnumerable<ChatMessage> messages, ChatOptions? options,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        await using var updates = base.GetStreamingResponseAsync(messages, options, cancellationToken).GetAsyncEnumerator(cancellationToken);
+        await using var updates = client.GetStreamingResponseAsync(messages, options, cancellationToken).GetAsyncEnumerator(cancellationToken);
         while (true)
         {
             try
@@ -89,6 +112,7 @@ internal sealed class IronHiveChatClient : DelegatingChatClient
             {
                 throw Blocked(ex);
             }
+
             yield return updates.Current;
         }
     }
@@ -96,11 +120,4 @@ internal sealed class IronHiveChatClient : DelegatingChatClient
     // The reason names what the guard matched — possibly the text it exists to keep out — so it stays on the inner exception.
     private static AIAnswerException Blocked(GuardException ex) =>
         new(AIAnswerException.Blocked, null, null, "The model's guard refused the call.", ex);
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
-            (_models as IDisposable)?.Dispose();
-        base.Dispose(disposing);
-    }
 }
