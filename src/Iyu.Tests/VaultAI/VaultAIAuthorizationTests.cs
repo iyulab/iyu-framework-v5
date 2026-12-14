@@ -67,7 +67,8 @@ public sealed class VaultAIAuthorizationTests : IDisposable
         return req;
     }
 
-    // Every kind of route the module owns: the API, the viewer, the report folders (browsing), and the GET that starts a generation.
+    // Every kind of route the module owns: the API (with the POST that starts a generation), the viewer, the report folders (browsing),
+    // and the old GET trigger, which now only says where the trigger went.
     public static TheoryData<string, string> ModuleRoutes => new()
     {
         { "GET", "/api/vault-ai/reports" },
@@ -75,6 +76,7 @@ public sealed class VaultAIAuthorizationTests : IDisposable
         { "POST", "/api/vault-ai/reports/daily/generate" },
         { "PATCH", "/api/vault-ai/reports/daily" },
         { "GET", "/vault-ai-reports" },
+        { "POST", "/api/vault-ai/reports/daily/start" },
         { "GET", "/vault-ai-reports/daily/new" },
         { "GET", "/vault-ai-reports-files/" },
         { "GET", "/VAULT-AI-REPORTS-FILES/" },
@@ -194,18 +196,21 @@ public sealed class VaultAIAuthorizationTests : IDisposable
         Assert.Contains("AllowAnonymous", ex.Message, StringComparison.Ordinal);
     }
 
-    // GET .../new starts an LLM call, so a signed-in user must not be sendable there by another site. The folder does
-    // not exist, so a request that gets past the check ends 404 without starting anything.
+    // A request that changes something — starting a generation (an LLM call), editing, deleting — must not be one another site started in a
+    // signed-in user's browser. The folder does not exist, so a request that gets past the check ends 404 without doing anything.
     [Theory]
-    [InlineData("cross-site", HttpStatusCode.Forbidden)]
-    [InlineData("same-site", HttpStatusCode.Forbidden)]
-    [InlineData("same-origin", HttpStatusCode.NotFound)]
-    [InlineData("none", HttpStatusCode.NotFound)]
-    [InlineData(null, HttpStatusCode.NotFound)]
-    public async Task The_generation_trigger_refuses_a_request_another_site_started(string? site, HttpStatusCode expected)
+    [InlineData("POST", "/api/vault-ai/reports/missing/start", "cross-site", HttpStatusCode.Forbidden)]
+    [InlineData("POST", "/api/vault-ai/reports/missing/start", "same-site", HttpStatusCode.Forbidden)]
+    [InlineData("POST", "/api/vault-ai/reports/missing/start", "same-origin", HttpStatusCode.NotFound)]
+    [InlineData("POST", "/api/vault-ai/reports/missing/start", "none", HttpStatusCode.NotFound)]
+    [InlineData("POST", "/api/vault-ai/reports/missing/start", null, HttpStatusCode.NotFound)]
+    [InlineData("POST", "/api/vault-ai/reports/missing/generate", "cross-site", HttpStatusCode.Forbidden)]
+    [InlineData("PATCH", "/api/vault-ai/reports/missing", "cross-site", HttpStatusCode.Forbidden)]
+    [InlineData("DELETE", "/api/vault-ai/reports/missing/outputs/a.md", "cross-site", HttpStatusCode.Forbidden)]
+    public async Task A_change_refuses_a_request_another_site_started(string method, string path, string? site, HttpStatusCode expected)
     {
         var client = await Host();
-        var req = Request(HttpMethod.Get, "/vault-ai-reports/missing/new", perm: "anything");
+        var req = Request(new HttpMethod(method), path, perm: "anything");
         if (site is not null) req.Headers.Add("Sec-Fetch-Site", site);
 
         using var resp = await client.SendAsync(req);
@@ -224,12 +229,58 @@ public sealed class VaultAIAuthorizationTests : IDisposable
     public async Task Without_fetch_metadata_the_origin_or_referer_decides(string header, string value, HttpStatusCode expected)
     {
         var client = await Host();
-        var req = Request(HttpMethod.Get, "/vault-ai-reports/missing/new", perm: "anything");
+        var req = Request(HttpMethod.Post, "/api/vault-ai/reports/missing/start", perm: "anything");
         req.Headers.Add(header, value);
 
         using var resp = await client.SendAsync(req);
 
         Assert.Equal(expected, resp.StatusCode);
+    }
+
+    // The trigger that was a GET on the viewer's path does not start anything any more, and does not answer with the viewer's page either:
+    // a monitor still calling it sees it fail, and is told where the trigger went.
+    [Fact]
+    public async Task The_old_get_trigger_is_gone_and_names_the_post_that_replaced_it()
+    {
+        var client = await Host();
+
+        using var resp = await client.SendAsync(Request(HttpMethod.Get, "/vault-ai-reports/daily/new", perm: "anything"));
+
+        Assert.Equal(HttpStatusCode.Gone, resp.StatusCode);
+        Assert.Contains("POST /api/vault-ai/reports/daily/start", await resp.Content.ReadAsStringAsync());
+    }
+
+    // The viewer is built and embedded by the package's build when Node.js is there. With it, a page of the viewer carries the <base> its
+    // relative addresses resolve against — the host's BasePath — and its files are served by their path; without it, the pages say so.
+    [Fact]
+    public async Task The_viewer_is_served_under_the_hosts_base_path_or_says_this_build_has_none()
+    {
+        var client = await Host(("BasePath", "/ai-reports"));
+        var embedded = typeof(VaultAIMiddleware).Assembly.GetManifestResourceNames().Contains("vaultai-web/index.html");
+
+        using var page = await client.SendAsync(Request(HttpMethod.Get, "/ai-reports/daily", perm: "anything"));
+
+        if (!embedded)
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, page.StatusCode);
+            Assert.Contains("Node.js", await page.Content.ReadAsStringAsync());
+            return;
+        }
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        var html = await page.Content.ReadAsStringAsync();
+        Assert.Contains("<head><base href=\"/ai-reports/\"><script>window.__VAULT_AI_CONFIG__=", html);
+        var script = System.Text.RegularExpressions.Regex.Match(html, "src=\"\\./(assets/[^\"]+\\.js)\"").Groups[1].Value;
+        Assert.NotEmpty(script);
+
+        using var file = await client.SendAsync(Request(HttpMethod.Get, "/ai-reports/" + script, perm: "anything"));
+        Assert.Equal(HttpStatusCode.OK, file.StatusCode);
+        Assert.Equal("application/javascript", file.Content.Headers.ContentType?.MediaType);
+
+        using var notices = await client.SendAsync(Request(HttpMethod.Get, "/ai-reports/THIRD-PARTY-NOTICES.txt", perm: "anything"));
+        Assert.Equal(HttpStatusCode.OK, notices.StatusCode);
+
+        using var missing = await client.SendAsync(Request(HttpMethod.Get, "/ai-reports/assets/none.js", perm: "anything"));
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
 
     [Fact]

@@ -6,7 +6,7 @@ using Xunit;
 namespace Iyu.Tests.VaultAI;
 
 /// <summary>
-/// A report generation started by hand (<c>GET …/{folder}/new</c>, answered 202 before it runs)
+/// A report generation started by hand (<c>POST /api/vault-ai/reports/{folder}/start</c>, answered 202 before it runs)
 /// that fails leaves the same visible marker a failed scheduled run does — the caller otherwise has
 /// to discover on their own that nothing arrived.
 /// </summary>

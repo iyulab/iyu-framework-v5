@@ -7,13 +7,12 @@
          GenerateDocumentationFile이 없어 드러나지 않던 것). verbatim 보존을 위해 주석을
          고치는 대신 이 진단만 억제한다(CS1591은 루트 Directory.Build.props에서 이미 억제). -->
     <NoWarn>$(NoWarn);CS1573</NoWarn>
+    <!-- The viewer's sources live in web/ and are built by npm; they are not part of the C# build, and web/node_modules is far too large to glob. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);web/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Cronos" Version="0.13.0" />
-  </ItemGroup>
-  <ItemGroup>
-    <EmbeddedResource Include="wwwroot\**\*" />
   </ItemGroup>
   <ItemGroup>
     <!-- The rule for a request started by another site, shared as source by every package that refuses one. -->
@@ -23,4 +22,74 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Iyu.Tests" />
   </ItemGroup>
+
+  <!--
+    The report viewer. The build runs npm over web/ and embeds what it writes (obj/vaultai-web: the page, its scripts, the diagram
+    renderer's WebAssembly module and THIRD-PARTY-NOTICES.txt generated from the lockfile) as the resources "vaultai-web/...". Nothing built
+    is committed.
+
+    - Node.js 22.12 or later on the path: `npm ci` (when the lockfile is newer than the installed packages) and `npm run build` run, and a
+      failure of either fails the build.
+    - No Node.js, or one that is too old: the build still succeeds and says so. The library then has no viewer: its pages answer an explicit
+      503 that names this. Only `dotnet pack` refuses - a package without its viewer must not be made.
+    - `-p:VaultAIWeb=false` skips the viewer on purpose; pack refuses that too. A design-time build and a run told not to build touch nothing.
+  -->
+  <PropertyGroup>
+    <VaultAIWebDir>$(MSBuildProjectDirectory)/web/</VaultAIWebDir>
+    <VaultAIWebOut>$(MSBuildProjectDirectory)/obj/vaultai-web/</VaultAIWebOut>
+    <VaultAIWebStamp>$(MSBuildProjectDirectory)/obj/$(Configuration)/vaultai-web.embedded</VaultAIWebStamp>
+    <_VaultAIWebActive Condition="'$(VaultAIWeb)' != 'false' And '$(NoBuild)' != 'true' And '$(DesignTimeBuild)' != 'true'">true</_VaultAIWebActive>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <VaultAIWebSource Include="web/src/**;web/index.html;web/package.json;web/package-lock.json;web/vite.config.js;web/licenses.json;web/licenses/**;../Shared/web/**" />
+  </ItemGroup>
+
+  <Target Name="VaultAIWebBuild" BeforeTargets="AssignTargetPaths" DependsOnTargets="VaultAIWebBegin;VaultAIWebCheckNode;VaultAIWebInstall;VaultAIWebCompile;VaultAIWebEmbed" />
+
+  <Target Name="VaultAIWebBegin" Condition="'$(NoBuild)' != 'true' And '$(DesignTimeBuild)' != 'true'">
+    <Delete Files="$(VaultAIWebStamp)" />
+  </Target>
+
+  <Target Name="VaultAIWebCheckNode" Condition="'$(_VaultAIWebActive)' == 'true'">
+    <Exec Command="node ../../Shared/web/check-node.mjs" WorkingDirectory="$(VaultAIWebDir)" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="_VaultAINodeExit" />
+    </Exec>
+    <PropertyGroup>
+      <_VaultAINodeAvailable Condition="'$(_VaultAINodeExit)' == '0'">true</_VaultAINodeAvailable>
+    </PropertyGroup>
+    <Message Importance="high" Condition="'$(_VaultAINodeAvailable)' != 'true'"
+             Text="Iyu.VaultAI: Node.js 22.12 or later was not found, so the report viewer is not built and not embedded. The library builds without it; the viewer's pages answer 503 until it is built, and dotnet pack refuses." />
+  </Target>
+
+  <Target Name="VaultAIWebInstall" Condition="'$(_VaultAINodeAvailable)' == 'true'" Inputs="web/package-lock.json" Outputs="web/node_modules/.package-lock.json">
+    <Exec Command="npm ci --no-audit --no-fund" WorkingDirectory="$(VaultAIWebDir)" />
+  </Target>
+
+  <Target Name="VaultAIWebCompile" Condition="'$(_VaultAINodeAvailable)' == 'true'" Inputs="@(VaultAIWebSource)" Outputs="$(VaultAIWebOut)THIRD-PARTY-NOTICES.txt">
+    <Exec Command="npm run build" WorkingDirectory="$(VaultAIWebDir)" />
+  </Target>
+
+  <Target Name="VaultAIWebEmbed" Condition="'$(_VaultAINodeAvailable)' == 'true' And Exists('$(VaultAIWebOut)index.html')">
+    <ItemGroup>
+      <_VaultAIWebFile Include="$(VaultAIWebOut)**" />
+      <EmbeddedResource Include="@(_VaultAIWebFile)" WithCulture="false" LogicalName="vaultai-web/$([System.String]::Copy('%(RecursiveDir)').Replace('\', '/'))%(Filename)%(Extension)" />
+    </ItemGroup>
+    <Touch Files="$(VaultAIWebStamp)" AlwaysCreate="true" />
+  </Target>
+
+  <!-- A package without its viewer must not be made: a stale or absent bundle is an error at pack time, whatever the build did. -->
+  <Target Name="VaultAIWebRequireBundleToPack" BeforeTargets="GenerateNuspec" Condition="'$(IsPackable)' != 'false'">
+    <Error Code="VAULTAI001" Condition="'$(VaultAIWeb)' == 'false'"
+           Text="Iyu.VaultAI cannot be packed with -p:VaultAIWeb=false: the package carries the report viewer." />
+    <Error Code="VAULTAI002" Condition="!Exists('$(VaultAIWebStamp)')"
+           Text="Iyu.VaultAI cannot be packed without the report viewer: the last build did not embed it (Node.js was not found, or the viewer was skipped). Install Node.js (22.12 or later), build, then pack." />
+  </Target>
+
+  <Target Name="VaultAIWebPackNotices" BeforeTargets="_GetPackageFiles" Condition="'$(IsPackable)' != 'false' And Exists('$(VaultAIWebOut)THIRD-PARTY-NOTICES.txt')">
+    <ItemGroup>
+      <None Include="$(VaultAIWebOut)THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="\" Visible="false" />
+    </ItemGroup>
+  </Target>
+
 </Project>

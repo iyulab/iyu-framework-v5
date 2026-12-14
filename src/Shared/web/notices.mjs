@@ -50,7 +50,11 @@ export function buildNotices(lock, rules, installed, screen = 'The screen') {
     let { text } = own;
     let note = '';
     const donor = rules.licenseTextFrom?.[pkg.name];
-    if (text === undefined && donor !== undefined) {
+    const kept = rules.licenseTexts?.[pkg.name];
+    if (text === undefined && kept !== undefined) {
+      text = kept;
+      note = 'The package ships no licence file; the text below is the licence of its source repository, kept next to the screen\'s sources.\n\n';
+    } else if (text === undefined && donor !== undefined) {
       const from = byName.get(donor);
       text = from ? installed(from.path).text : undefined;
       note = `The package ships no licence file; the text below is the one of ${donor}, released with it by the same project under the licence named above.\n\n`;
@@ -62,7 +66,7 @@ export function buildNotices(lock, rules, installed, screen = 'The screen') {
     sections.push([`${pkg.name} ${pkg.version}`, `License: ${pkg.license}`, ...(own.repository ? [`Source: ${own.repository}`] : []), '', `${note}${text}`].join('\n'));
   }
   if (missing.length > 0)
-    problems.push(`These shipped packages have no licence text to ship — add the text, or name a sibling that carries it under licenseTextFrom in licenses.json:\n  ${missing.join('\n  ')}`);
+    problems.push(`These shipped packages have no licence text to ship — name a sibling that carries it under licenseTextFrom, or keep the source repository's licence text in a file named under licenseTextFile, in licenses.json:\n  ${missing.join('\n  ')}`);
   if (problems.length > 0) return { problems };
 
   const header = [
@@ -87,6 +91,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const out = resolve(web, outArg);
   const lock = JSON.parse(readFileSync(join(web, 'package-lock.json'), 'utf8'));
   const rules = JSON.parse(readFileSync(join(web, 'licenses.json'), 'utf8'));
+  // licenseTextFile: { package: file } — for a package that ships no licence file, its source repository's licence, kept in the screen folder.
+  rules.licenseTexts = Object.fromEntries(Object.entries(rules.licenseTextFile ?? {})
+    .map(([name, file]) => [name, readFileSync(join(web, file), 'utf8').replace(/\r\n/g, '\n').trim()]));
   const built = buildNotices(lock, rules, path => ({ text: readLicenseText(join(web, path)), repository: readRepository(join(web, path)) }), screen);
   if (built.problems.length > 0) {
     for (const problem of built.problems) console.error(problem);

@@ -77,3 +77,9 @@ test('a licence off the list stops the notices before any text is looked at', ()
   const built = buildNotices(lockOf({ a: 'MIT', g: 'GPL-3.0-only' }), RULES, installed);
   assert.match(built.problems[0], /g@1\.0\.0: GPL-3\.0-only/);
 });
+
+test('a package that ships no licence file takes the text kept for it, and the notice says where it came from', () => {
+  const built = buildNotices(lockOf({ a: 'MIT', bare: 'MIT' }), { ...RULES, licenseTexts: { bare: 'MIT text of the bare project' } }, installed);
+  assert.deepEqual(built.problems, []);
+  assert.match(built.text, /bare 1\.0\.0\nLicense: MIT[^]*ships no licence file; the text below is the licence of its source repository[^]*MIT text of the bare project/);
+});

@@ -539,12 +539,11 @@ internal static class VaultAIReportsApi
             try { File.Delete(old); } catch { /* 정리 실패는 무해 */ }
     }
 
-    // ── C: 수동 생성 트리거 (GET .../{folder}/new) ─────────────────────────────
-    // 예약 생성이 누락된 슬롯을 URL 직접 호출로 즉시 재생성. 생성은 백그라운드로 던지고
-    // 즉시 202를 응답한다(긴 AI 호출을 브라우저가 기다리지 않도록).
-    // GET이 부수효과를 갖지만, 브라우저·외부 모니터링이 손쉽게 트리거하도록 의도한 편의 경로.
+    // ── C: 생성 시작 (POST /api/vault-ai/reports/{folder}/start) ──────────────────
+    // 뷰어의 «지금 생성» 단추 · 모니터가 부른다. 생성은 백그라운드로 던지고 즉시 202를 응답한다
+    // (긴 AI 호출을 브라우저가 기다리지 않도록).
 
-    internal static Task GenerateNewAsync(
+    internal static Task StartGenerationAsync(
         HttpContext ctx, string reportPath,
         IVaultAIClient client, Guid agentId, VaultAISettings settings, string folder,
         IReportDataProvider? dataProvider = null)

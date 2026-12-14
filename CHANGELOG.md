@@ -31,6 +31,31 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.VaultAI` (the report viewer is built from source; generation starts with a POST; cross-site report changes are refused).
+
+### Breaking
+
+- **`Iyu.VaultAI`: a generation is started with `POST /api/vault-ai/reports/{folder}/start`, not `GET {BasePath}/{folder}/new`.**
+  A `GET` that starts an LLM call could be set off by a link or an image on another page. The old address now answers `410` and
+  names the new route, so a monitor still calling it fails visibly. Migration: a monitor or a script sends
+  `POST /api/vault-ai/reports/{folder}/start` (same `202`, same "already running" answer); a person uses the viewer's new «지금 생성»
+  button.
+- **`Iyu.VaultAI`: every request that changes a report refuses one another site started** — `POST …/generate`, `POST …/start`,
+  `PATCH` and `DELETE` answer `403` when the browser says another site started them (`Sec-Fetch-Site`, else `Origin` / `Referer`).
+  Before, only the old `GET …/new` was checked. The bundled viewer, typed requests and non-browser callers are not affected.
+
+### Changed
+
+- **`Iyu.VaultAI`: the report viewer is built from its own sources** (`src/Iyu.VaultAI/web`) by the package's build, on pinned
+  `@iyulab/*` packages, instead of shipping a copy of a bundle built elsewhere. The package now carries `THIRD-PARTY-NOTICES.txt`
+  (also served at `{BasePath}/THIRD-PARTY-NOTICES.txt`). Building from source needs Node.js 22.12 or later; without it the build
+  succeeds, the viewer's pages answer `503` saying so, and `dotnet pack` refuses. The page is addressed through a `<base>` element
+  the server writes from `VaultAI:BasePath`, so the viewer and its diagram renderer load wherever the host mounts it. The viewer
+  draws reports' `view-json` charts and diagrams by reading them as the blocks of the current `@iyulab/chat-components`
+  (`block-json` with `u-chart-block`, and a `declart` fence for a diagram); reports already in those forms are drawn as they are.
+- **`Iyu.VaultAI`: the viewer has a «지금 생성» button** that starts a generation of the report shown, and a «새로 읽기» link that
+  reads its outputs again.
+
 ## [0.61.0] - 2026-12-14
 
 **Packages affected:** `Iyu.UBoard.IronHive` (`AddIyuUBoardIronHive`; `IronHiveAssistantOptions` removed; a turn's history is checked).

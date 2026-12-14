@@ -2159,20 +2159,34 @@ app.UseVaultAIReports();   // API + SPA at VaultAISettings.BasePath (default "/v
 }
 ```
 
-**Access is authorization-gated.** Every route the module serves — the report API under `/api/vault-ai`, the viewer at
-`BasePath`, the report folders browsable at `{BasePath}-files`, and the `GET {BasePath}/{folder}/new` link that starts a
-generation — requires a signed-in user by default, and the module answers `401`/`403` through your authentication scheme
-like any protected endpoint. Reading, generating (an LLM call), editing and deleting reports are all behind that one gate.
-Name a stricter policy with `VaultAI:AuthorizationPolicy` (register it with `AddAuthorization`; a name that is not
-registered fails at `UseVaultAIReports()`). The host needs authentication configured and `app.UseAuthentication()` before
-`app.UseVaultAIReports()`. `GET {BasePath}/{folder}/new` changes state (it starts a generation), so a browser request
-that another site started — `Sec-Fetch-Site` other than `same-origin` or `none`, or without that header an `Origin` or
-`Referer` of another origin — is refused with `403`; typed URLs, the viewer and
-non-browser callers such as a monitor are not affected. The bundled viewer calls the API with the browser's own credentials, so a signed-in browser
-session means a cookie-based scheme. `VaultAI:AllowAnonymous` = `true` turns the gate off — meant for a host whose network boundary or
-authenticating reverse proxy already decides who reaches it, because anonymous callers can then start generations and read
-the report folders, which hold prompts and run logs.
-<!-- pinned-by: VaultAIAuthorizationTests.An_anonymous_caller_is_challenged_on_every_route_of_the_module, VaultAIAuthorizationTests.A_named_policy_forbids_a_user_who_does_not_meet_it_and_admits_one_who_does, VaultAIAuthorizationTests.The_generation_trigger_refuses_a_request_another_site_started, VaultAIAuthorizationTests.Without_fetch_metadata_the_origin_or_referer_decides, VaultAIAuthorizationTests.Anonymous_access_is_an_explicit_opt_in -->
+**Access is authorization-gated.** Every route the module serves — the report API under `/api/vault-ai` (including
+`POST /api/vault-ai/reports/{folder}/start`, which starts a generation), the viewer at `BasePath` and the report folders
+browsable at `{BasePath}-files` — requires a signed-in user by default, and the module answers `401`/`403` through your
+authentication scheme like any protected endpoint. Reading, generating (an LLM call), editing and deleting reports are all
+behind that one gate. Name a stricter policy with `VaultAI:AuthorizationPolicy` (register it with `AddAuthorization`; a name
+that is not registered fails at `UseVaultAIReports()`). The host needs authentication configured and `app.UseAuthentication()`
+before `app.UseVaultAIReports()`. A request that changes something — starting a generation, editing, deleting — and that a
+browser says another site started (`Sec-Fetch-Site` other than `same-origin` or `none`, or without that header an `Origin` or
+`Referer` of another origin) is refused with `403`; the viewer and non-browser callers such as a monitor are not affected.
+The bundled viewer calls the API with the browser's own credentials, so a signed-in browser session means a cookie-based
+scheme. `VaultAI:AllowAnonymous` = `true` turns the gate off — meant for a host whose network boundary or authenticating
+reverse proxy already decides who reaches it, because anonymous callers can then start generations and read the report
+folders, which hold prompts and run logs.
+<!-- pinned-by: VaultAIAuthorizationTests.An_anonymous_caller_is_challenged_on_every_route_of_the_module, VaultAIAuthorizationTests.A_named_policy_forbids_a_user_who_does_not_meet_it_and_admits_one_who_does, VaultAIAuthorizationTests.A_change_refuses_a_request_another_site_started, VaultAIAuthorizationTests.Without_fetch_metadata_the_origin_or_referer_decides, VaultAIAuthorizationTests.Anonymous_access_is_an_explicit_opt_in -->
+
+**Starting a generation by hand.** The viewer's «지금 생성» button, or `POST /api/vault-ai/reports/{folder}/start` from a
+monitor, starts one run and answers `202` at once; the new output appears in the viewer's list when the run ends (a run
+already going is not started twice). `POST /api/vault-ai/reports/{folder}/generate` does the same and answers when the output
+is written. A `GET` never starts one: the old `GET {BasePath}/{folder}/new` answers `410` and names the route above.
+<!-- pinned-by: VaultAIAuthorizationTests.The_old_get_trigger_is_gone_and_names_the_post_that_replaced_it -->
+
+**The viewer.** The package carries a viewer built from its own sources by its build (Node.js 22.12 or later at build time;
+the package from the feed always has it) together with `THIRD-PARTY-NOTICES.txt`, served at `{BasePath}/THIRD-PARTY-NOTICES.txt`.
+A build made without Node.js has no viewer, and its pages answer `503` saying so; the API is not affected. The viewer draws
+charts and diagrams written in the `view-json` form the generation instructions ask for (`u-chart-view`, `u-declart-view`) by
+reading them as the blocks of the current `@iyulab/chat-components` (`block-json` with `u-chart-block`, and a `declart` fence
+holding the diagram's declaration); reports written in those current forms are drawn as they are. The files are not changed.
+<!-- pinned-by: VaultAIAuthorizationTests.The_viewer_is_served_under_the_hosts_base_path_or_says_this_build_has_none -->
 
 **Letting everyone read but only some edit.** `VaultAI:ReportEditPolicy` names a second policy that editing a report's
 description (`PATCH`) and deleting an output (`DELETE`) must also satisfy — on top of `VaultAI:AuthorizationPolicy`, which
