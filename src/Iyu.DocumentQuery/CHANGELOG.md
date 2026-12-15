@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-15
+
 ### Added
 
 - `Iyu.DocumentQuery`: evidence from an application's own documents, limited to what the caller may see. The application supplies its
