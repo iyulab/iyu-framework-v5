@@ -16,6 +16,7 @@ public interface IIyuChangeFeed
     /// start of the record when it is <see langword="null"/>).
     /// </summary>
     /// <exception cref="ArgumentException">The dataset is not tracked, or the token is not one this feed issued for it.</exception>
+    /// <exception cref="ChangeFeedTokenExpiredException">The token stands before changes that are no longer kept; read the dataset from the start.</exception>
     Task<ChangeFeedPage> ReadAsync(string dataset, string? token, int pageSize, CancellationToken cancellationToken = default);
 
     /// <summary>

@@ -49,8 +49,9 @@ public static class MainServerExtensions
         configure(options);
         ApplyEntityPolicies(options);
 
-        // Maps write-path DbUpdateException (unique/FK/concurrency violations, ...) to a structured
-        // 409 ProblemDetails instead of a bare 500 — see IyuWriteExceptionHandler. Wired
+        // Maps write-path failures (unique/FK/concurrency violations, write-rule refusals, a missing
+        // table, ...) to a structured error with a stable code — 409, 400, 422 or 500 by cause, instead
+        // of a bare 500 — see IyuWriteExceptionHandler. Wired
         // unconditionally: it costs nothing for a consumer that never hits it, matching this
         // extension's own AddDbContext line just above.
         // The search binder runs inside the OData query pipeline, which hands it no request; the accessor is
