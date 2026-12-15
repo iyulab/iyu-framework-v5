@@ -21,7 +21,8 @@ consumer app doesn't reimplement them per project; mdd-booster owns the parts th
 the model itself. Neither side assumes anything about which app is consuming it.
 
 Why the library is shaped this way — the few rules that hold across every module — is in
-[docs/design-principles.md](docs/design-principles.md).
+[docs/design-principles.md](docs/design-principles.md). What each package throws and answers when something goes
+wrong is in [docs/errors.md](docs/errors.md).
 
 ## What this stack does and does not do
 
