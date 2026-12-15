@@ -1,0 +1,148 @@
+# HTTP API
+
+Every route the packages serve: how it gets mapped, its path, who may call it, and the shape of what goes in and
+comes out. Error bodies and their codes are in [errors.md](errors.md); the settings that move a path or a policy
+are in [configuration.md](configuration.md). A package not named here serves no HTTP: `Iyu.AI*`,
+`Iyu.BulkImport*`, `Iyu.Notifications*`, `Iyu.DataQuery*`, `Iyu.DocumentQuery*`, `Iyu.Report`, `Iyu.DocConvert`,
+`Iyu.Core`, `Iyu.Data*`, `Iyu.UBoard.MainServer`, `Iyu.UBoard.IronHive`.
+
+JSON property names are camelCase throughout.
+
+## Data — OData (`Iyu.MainServer`)
+
+Mapped by `UseIyuMainServer()` (or `MapIyuMainServer()`). The prefix is `IyuMainServerOptions.ODataRoutePrefix`,
+default `$data` (surrounding `/` trimmed). Who may read, write and delete each set is the policy given to
+`Authorize<T>(read, write, delete)`; a set with none falls to the host's fallback policy.
+
+| Method | Path | Body in | Success |
+|---|---|---|---|
+| `GET` | `/{prefix}/$metadata` | — | `200` CSDL |
+| `GET` | `/{prefix}/{Set}` | — (query options) | `200` OData collection |
+| `GET` | `/{prefix}/{Set}({key})` | — | `200` entity with `@odata.etag` |
+| `POST` | `/{prefix}/{Set}` | JSON in the set's read shape | `201` with `Location` and the row — no body when the caller may not read it back |
+| `PATCH` | `/{prefix}/{Set}({key})` | the changed properties; `If-Match` | `204` |
+| `DELETE` | `/{prefix}/{Set}({key})` | `If-Match` | `204` |
+
+A read-only set answers every write with `405` `ReadOnlySet`. Query options, paging, change tracking and the
+failure bodies are in the README from [Read/Write pair model](../README.md#readwrite-pair-model) on.
+
+## Data — GraphQL (`Iyu.MainServer.GraphQL`)
+
+`POST /graphql` — mapped by `MapIyuMainServer()` when at least one query field is declared. Reads only. The
+endpoint carries no policy of its own; each field is checked against its set's read policy.
+
+## Identity (`Iyu.MainServer`)
+
+Paths are fixed. "Cookie" means the signed-in user's cookie session.
+
+| Mapped by | Method | Path | Who | Body in | Success |
+|---|---|---|---|---|---|
+| `MapIyuIdentity()` | `POST` | `/api/auth/token` | anyone | form: `grant_type`, `client_id`, `client_secret`, `scope`, `refresh_token` (or Basic credentials) | `200` `{ access_token, token_type, expires_in, scope }`, plus `refresh_token` on that grant |
+| `MapIyuIdentity()` with `AddIyuServiceClients` | `POST` | `/api/service-clients` | cookie | `{ displayName, permissions, expiresAt }` | `201` `{ id, clientId, secret }` |
+| 〃 | `GET` | `/api/service-clients` | cookie | — | `200` list of client summaries |
+| 〃 | `DELETE` | `/api/service-clients/{id}` | cookie | — | `204` |
+| 〃 | `POST` | `/api/service-clients/{id}/rotate` | cookie | — | `200` `{ secret }` |
+| 〃 | `PATCH` | `/api/service-clients/{id}/permissions` | cookie | `{ permissions }` | `204` |
+| `MapIyuServiceClientAdministration(policy)` | `GET` | `/api/admin/service-clients?owner=&issuer=` | cookie + policy | — | `200` list of client summaries |
+| 〃 | `DELETE` | `/api/admin/service-clients/{id}` | cookie + policy | — | `204` |
+| 〃 | `DELETE` | `/api/admin/service-clients/owner/{ownerId}` | cookie + policy | — | `200` `{ revoked }` |
+| 〃 with `IServiceAccounts` | `POST` | `/api/admin/service-clients` | cookie + policy | `{ ownerUserId, displayName, permissions, expiresAt }` | `201` `{ id, clientId, secret }` |
+| 〃 | `POST` | `/api/admin/service-clients/{id}/rotate` | cookie + policy | — | `200` `{ secret }` |
+| 〃 | `PATCH` | `/api/admin/service-clients/{id}/permissions` | cookie + policy | `{ permissions }` | `204` |
+| `MapIyuExternalSignIn()` | `GET` | `/api/auth/external/{provider}?returnUrl=` | anyone | — | redirect to the provider |
+| 〃 | `GET` | `/api/auth/external/complete?returnUrl=` | anyone | — | local redirect |
+| 〃 | `POST` | `/api/auth/sign-out?returnUrl=` | anyone | — | redirect |
+| `MapIyuBackChannelLogout()` (`Iyu.MainServer.OpenIdConnect`) | `POST` | `/api/auth/external/{provider}/backchannel-logout` | the provider | form: `logout_token` | `200`, no body |
+
+A client summary is `{ id, ownerUserId, issuedBy, clientId, displayName, permissions, createdAt, expiresAt,
+lastUsedAt, secretRotatedAt, isActive }`. A permission request beyond what the owner holds is `400`
+`{ error, exceeding }`. See [Identity](../README.md#identity).
+
+## Files (`Iyu.FileServer`)
+
+Mapped by `MapIyuFileGateway()` at `FileGatewayOptions.RoutePrefix`, default `/files`. The credential is the signed
+token in `?token=`; `PUT` and `DELETE` also take it as a Bearer header.
+
+| Method | Body in | Success |
+|---|---|---|
+| `PUT` | the file's bytes, with its `Content-Type` | `200` |
+| `GET` | — | `200` the file, `Range` honoured |
+| `HEAD` | — | `200` when it exists |
+| `DELETE` | — | `200` |
+
+See [File gateway](../README.md#file-gateway-iyufileserver).
+
+## Lowline (`Iyu.Lowline`)
+
+Mapped by `MapIyuLowline(prefix)`, default `/lowline`. Policy `IyuLowlineOptions.Policy`, or any signed-in user; a
+form may add its own. Same-origin JSON only; a body over `MaxRequestBytes` (256 KiB) is `413`.
+
+| Method | Path | Body in | Success |
+|---|---|---|---|
+| `POST` | `{prefix}/{form}/propose` | `{ id, values }` | `200` array of proposals |
+| `POST` | `{prefix}/{form}/settle` | `{ id, draft }` | `200` `{ id, settledAt }` |
+
+See [Learning from confirmed records](../README.md#learning-from-confirmed-records-iyulowline).
+
+## Boards (`Iyu.UBoard`)
+
+Mapped by `MapIyuUBoard(prefix)`, default `/uboard`. Policy `IyuUBoardOptions.Policy`, or any signed-in user; every
+route is same-origin only and `Cache-Control: no-store`. Per board, a caller who may not view it gets `404`, one who
+may view but not act gets `403`.
+
+A board is `{ id, name, revision, publishedRevision, document, can: { edit, publish, delete } }`.
+
+| When | Method | Path | Success |
+|---|---|---|---|
+| always | `GET` | `access` | `200` `{ create, assistant, catalog, dataRoot }` |
+| `Boards()` | `GET` | `boards?skip=&take=` | `200` list, next page in `X-UBoard-Next-Skip` |
+| 〃 | `POST` | `boards/{id}?name=` — body: the document (≤ 4 MiB) | `201` board |
+| 〃 | `GET` | `boards/{id}` | `200` board |
+| 〃 | `PUT` | `boards/{id}?expected=` — body: the document | `200` board; `409` with the current board |
+| 〃 | `PUT` | `boards/{id}/name?name=` | `200` board |
+| 〃 | `DELETE` | `boards/{id}` | `204` |
+| 〃 | `GET` | `boards/{id}/revisions` | `200` `[{ revision, createdAt, createdBy }]` |
+| 〃 | `GET` | `boards/{id}/revisions/{revision}` | `200` the same plus `document` |
+| 〃 | `POST` | `boards/{id}/publish?revision=`, `boards/{id}/withdraw` | `200` `{ boardId, sequence, revision, publishedAt, publishedBy }` |
+| 〃 | `GET` | `boards/{id}/publications` | `200` list of those |
+| 〃 | `GET` | `boards/{id}/published` | `200` `{ revision, document }`; `204` when none |
+| 〃 | `GET` | `boards/{id}/fallback` | `200` `[{ revision, document }]` |
+| an `IBoardAssistant` | `POST` | `boards/{id}/turn` — `{ history, message` or `results, final, tools }` (≤ 1 MiB, ≤ 32 tools) | `200` `{ stop, text, toolCalls, history, usage, answerOnly }` |
+| `Catalog()` | `GET` | `catalog` | `200` `{ entities }` |
+| `Screen()` | `GET` | `ui`, `ui/boards/{id}`, `ui/assets/{path}`, `ui/third-party-notices.txt` | `200`; `503` in a build without the screen |
+
+See [Keeping boards](../README.md#keeping-boards-and-their-history-iyuuboard).
+
+## Reports and chat (`Iyu.VaultAI`)
+
+Off while `VaultAI:Url` is empty. Guarded by `AuthorizationPolicy`, or any signed-in user, unless
+`AllowAnonymous`; a change started from another site is `403`.
+
+`UseVaultAIReports()` serves:
+
+| Method | Path | Success |
+|---|---|---|
+| `GET` | `/api/vault-ai/reports` | `200` `[{ name, folder, icon, outputs }]` |
+| `GET` | `/api/vault-ai/reports/{folder}/outputs/{file}` | `200` text |
+| `POST` | `/api/vault-ai/reports/{folder}/generate` | `200` `{ file, folder, warnings }` |
+| `POST` | `/api/vault-ai/reports/{folder}/start` | `202` `{ message }`; `200` when a run is already going |
+| `PATCH` | `/api/vault-ai/reports/{folder}` — also `ReportEditPolicy` | `200` the report's info |
+| `DELETE` | `/api/vault-ai/reports/{folder}/outputs/{file}` — also `ReportEditPolicy` | `204` |
+| `GET` | `{BasePath}/…` (default `/vault-ai-reports`) | the viewer; `503` in a build without it |
+| `GET` | `{BasePath}-files/…` | the report files |
+
+`MapVaultAIEmbed(pattern)`, default `/api/vault-ai-embed`, serves:
+
+| Method | Path | Success |
+|---|---|---|
+| `GET` | `config` | `200` `{ enabled, origin, channelId }`, plus `bots` for a signed-in caller while folder chatbots run |
+| `POST` | `token` | `200` `{ token, expiresAt }` |
+| `GET` | `channels` | `200` `{ enabled, origin, channels: [{ id, label }] }` |
+| `POST` | `channels/{id}/token` | `200` `{ token, expiresAt }`; `404` for an id not listed |
+
+See [Scheduled reports](../README.md#scheduled-reports-iyuvaultai).
+
+## Chat (`Iyu.Server.Chat`)
+
+`UseIyuChat()` adds the chat server's own routes when `Chat:Enabled` is `true`; they are that package's. See
+[Chat](../README.md#chat-iyuserverchat).

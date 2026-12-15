@@ -23,7 +23,8 @@ the model itself. Neither side assumes anything about which app is consuming it.
 Why the library is shaped this way — the few rules that hold across every module — is in
 [docs/design-principles.md](docs/design-principles.md). What each package throws and answers when something goes
 wrong is in [docs/errors.md](docs/errors.md), and what they do not do and the limits they hold is in
-[docs/limitations.md](docs/limitations.md).
+[docs/limitations.md](docs/limitations.md). The settings read from configuration are in
+[docs/configuration.md](docs/configuration.md), and every route served in [docs/http-api.md](docs/http-api.md).
 
 ## What this stack does and does not do
 
