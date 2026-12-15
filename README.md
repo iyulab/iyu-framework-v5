@@ -3367,6 +3367,17 @@ dotnet test  IyuFramework.slnx
 
 All warnings are treated as errors across every project in the solution.
 
+The PostgreSQL tests (`Iyu.DataQuery.PostgreSql`, `Iyu.DocumentQuery.FluxIndex`) run when `IYU_TEST_POSTGRES` holds the connection
+string of a role that may create databases and roles; each run creates its own databases and drops them. The server needs the
+`vector` extension, 0.8 or later — for example the `pgvector/pgvector:pg18` image:
+
+```bash
+docker run -d --name iyu-test-pg -e POSTGRES_PASSWORD=<password> -p 127.0.0.1:5432:5432 pgvector/pgvector:pg18
+IYU_TEST_POSTGRES="Host=127.0.0.1;Username=postgres;Password=<password>;Database=postgres" dotnet test IyuFramework.slnx
+```
+
+Without it they are skipped, except under CI (`CI` set), where a missing server fails them.
+
 ## Status
 
 Version **0.61.0**. Unit and integration tests run against every project on each
