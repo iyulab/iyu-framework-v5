@@ -229,7 +229,8 @@ public sealed class FluxIndexDocumentIndexTests(VectorDatabase db) : IClassFixtu
             await host.StartAsync();
             var index = host.Services.GetRequiredService<IDocumentIndex>();
             var deadline = DateTime.UtcNow.AddSeconds(60);
-            while ((await index.GetPassageIdsAsync("note5", default)).Count == 0 && DateTime.UtcNow < deadline) await Task.Delay(100);
+            foreach (var id in source.Documents.Keys)   // every document, not the last one put: passes run in id order, in batches
+                while ((await index.GetPassageIdsAsync(id, default)).Count == 0 && DateTime.UtcNow < deadline) await Task.Delay(100);
 
             await using var scope = host.Services.CreateAsyncScope();
             var service = scope.ServiceProvider.GetRequiredService<DocumentQueryService>();
