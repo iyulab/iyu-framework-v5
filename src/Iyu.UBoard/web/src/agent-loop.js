@@ -605,6 +605,8 @@ ${text}`);
         try {
           if (item.parseError) outcome = result({ error: 'the arguments were not valid JSON' }, true);
           else if (item.name === 'query_data' && !step.query) outcome = result({ error: queryFromArguments(item.args).error }, true);
+          // What was not offered is not run: a model may name a tool it was not given (made up, or put up to it by text it read).
+          else if (!canEdit && MUTATING.has(item.name)) outcome = result({ error: `${item.name} was not offered: this person may not change the board, so answer only` }, true);
           else if (!['read_catalog', 'query_data', ...(deps.readView ? ['read_view'] : [])].includes(item.name) && !session.tools[item.name]) outcome = result({ error: `no tool called ${item.name}` }, true);
           else outcome = await runTool(step, item.name, item.args ?? {});
         } catch (error) {

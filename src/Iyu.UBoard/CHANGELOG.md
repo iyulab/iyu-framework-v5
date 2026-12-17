@@ -20,6 +20,12 @@ All notable changes to this package are documented here. The format follows
   model to answer from those values when they hold the answer, to keep the board's conditions when it reads data, and to answer in the language it
   is asked in.
 
+### Fixed
+
+- **An answer-only chat no longer runs an edit the model was not offered.** The screen left the editing tools out of what it declared for a person
+  who may not edit, but ran any tool the model named; a model that named one anyway (made up, or put up to it by text it read) had the edit
+  saved when the person could edit the board elsewhere. Such a call is now answered with an error and nothing is saved.
+
 ## [0.2.1] - 2026-12-17
 
 ### Fixed

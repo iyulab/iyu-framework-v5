@@ -284,3 +284,14 @@ test('a page that draws no board offers no read_view, and a model that asks for 
   assert.ok(!first.body.tools.some(t => t.function.name === 'read_view'));
   assert.match(second.body.messages.at(-1).content, /no tool called read_view/);
 });
+
+test('a person who may not edit gets no edit run, even when the model asks for a tool it was never offered', async () => {
+  const world = makeWorld({ model: [calls(['patch_board', { patch: FIRST_PATCH }]), say('Done.')] });
+  const assistant = createAssistant(world.assistantDeps({ canEdit: false }));
+
+  await assistant.send('Add a revenue tile');
+
+  assert.equal(world.boardWrites().length, 0, 'nothing was saved');
+  const [, second] = world.modelRequests();
+  assert.match(second.body.messages.at(-1).content, /not offered|may not change/);
+});
