@@ -31,7 +31,7 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.UBoard.MainServer`.
+**Packages affected:** `Iyu.UBoard.MainServer` · `Iyu.Notifications.EntityFrameworkCore` (a source file moved; nothing it does changed).
 
 ### Added
 

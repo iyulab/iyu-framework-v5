@@ -93,18 +93,20 @@ mentions_list_unparseably() {  # $1 = "Unreleased" or a version
 # Only src/<Package>/** counts. Root-level files are excluded deliberately: Directory.Build.props
 # carries the shared <Version> and therefore changes on every single release, so mapping it to
 # "all packages" would make this guard pass trivially and forever.
-# src/Shared/ is source compiled into each package whose project links it, so a change there is a
-# change to each of those packages.
+# src/Shared/ is source compiled into each package whose project links it, so a change to a file there
+# is a change to each package that links that file -- the web sources, which are linked as a directory,
+# to each package that builds them.
 changed_packages() {  # $1 = git range
-  local pkg proj
-  git diff --name-only "$1" -- src/ | awk -F/ 'NF > 2 { print $2 }' | while read -r pkg; do
-    if [ "$pkg" = "Shared" ]; then
-      for proj in src/*/*.csproj; do
-        if grep -q '\\Shared\\' "$proj"; then basename "$(dirname "$proj")"; fi
-      done
-    else
-      echo "$pkg"
-    fi
+  local path pkg proj linked
+  git diff --name-only "$1" -- src/ | awk -F/ 'NF > 2' | while read -r path; do
+    case "$path" in
+      src/Shared/web/*) linked='Shared/web/' ;;
+      src/Shared/*)     linked="Shared/${path#src/Shared/}" ;;
+      *)                echo "$path" | cut -d/ -f2; continue ;;
+    esac
+    for proj in src/*/*.csproj; do
+      if tr '\\' '/' < "$proj" | grep -qF "$linked"; then basename "$(dirname "$proj")"; fi
+    done
   done | sort -u | while read -r pkg; do
     own_version_line "src/$pkg" || echo "$pkg"
   done
