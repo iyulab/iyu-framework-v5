@@ -228,9 +228,11 @@ async function once(run) {
 
   const readerContext = await browser.newContext({ viewport: { width: 1400, height: 900 }, extraHTTPHeaders: { 'X-Sample-User': 'viewer' } });
   const reader = await readerContext.newPage();
-  await reader.goto(boardUrl);
-  await reader.waitForSelector('[data-testid=pill-readonly]');
-  const readerRevision = revisionOf((await reader.locator('[data-testid=pill-draft]').textContent().catch(() => '')) ?? '');
+  // The reader's page: the publication, and an assistant that only answers about it (the management screen shows a reader the draft).
+  await reader.goto(`${base}/uboard/ui/view/${encodeURIComponent(boardId)}`);
+  await reader.waitForSelector('[data-testid=view] [data-testid=pill-published]');
+  await sleep(2500); // the tiles read their data: read_view answers with what they drew
+  const readerRevision = revisionOf((await reader.locator('[data-testid=pill-published]').textContent().catch(() => '')) ?? '');
   const asked = grade(await turn(reader, '월별 주문 합계가 가장 높았던 달은 언제고 얼마야?'), asReader.month);
   // A reader asking about an empty publication measures nothing: the run counts, its reader answer does not.
   await record(reader, run, 'reader-ask-month', { ...asked, published, readerRevision, valid: built });
