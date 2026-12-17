@@ -779,6 +779,47 @@ public sealed class ConversationRoutesTests
     }
 
     [Fact]
+    public async Task A_host_with_several_engines_says_which_answers_each_question()
+    {
+        var judged = new List<(string Text, string? ReadAs, string? Sub)>();
+        await using var host = await ConversationTestHost.StartAsync(
+            o => o.OperatorPolicy = "operate",
+            engine: b => b.AddEngine<ScriptedEngine.Port>().AddEngine<ScriptedEngine.Other>().SelectEngine(question =>
+            {
+                lock (judged) judged.Add((question.Text, question.ReadAs, question.Caller.FindFirst("sub")?.Value));
+                return question.Text.StartsWith("how many", StringComparison.Ordinal) ? "scripted" : question.Text == "lost" ? "nobody" : "other";
+            }));
+        var conversation = Guid.NewGuid();
+        var (counted, talked, lost) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+
+        using (var first = await host.AskAsync(conversation, counted, "how many?")) Assert.Equal("re: how many?", (string?)(await Last(first))["text"]);
+        using (var second = await host.AskAsync(conversation, talked, "hello")) Assert.Equal("other: hello", (string?)(await Last(second))["text"]);
+        // A name that is no engine's ends the turn, and says nothing of the host's engines to the page.
+        using (var third = await host.AskAsync(conversation, lost, "lost"))
+        {
+            var end = await ConversationTestHost.EventsAsync(third);
+            Assert.Equal(("error", "failed", "error"), (end[^1].Name, (string?)end[^1].Data["state"], (string?)end[^1].Data["outcome"]));
+            Assert.DoesNotContain("scripted", end[^1].Data.ToJsonString());
+        }
+
+        Assert.Equal([("how many?", null, "ada"), ("hello", null, "ada"), ("lost", null, "ada")], judged);
+        Assert.Equal(["scripted", "other", null], await host.DbAsync(db => db.Turns.OrderBy(t => t.AskedAt).Select(t => t.Engine).ToListAsync()));
+        using var log = await host.SendAsync(HttpMethod.Get, "/operator/turns?engine=other", user: null, perm: "operate");
+        Assert.Equal([talked], JsonNode.Parse(await log.Content.ReadAsStringAsync())!["items"]!.AsArray().Select(i => (Guid)i!["id"]!));
+    }
+
+    [Fact]
+    public async Task A_host_with_one_engine_is_never_asked_which()
+    {
+        await using var host = await ConversationTestHost.StartAsync(
+            engine: b => b.AddEngine<ScriptedEngine.Port>().SelectEngine(_ => throw new InvalidOperationException("asked")));
+
+        using var response = await host.AskAsync(Guid.NewGuid(), Guid.NewGuid(), "q");
+
+        Assert.Equal("completed", (string?)(await Last(response))["state"]);
+    }
+
+    [Fact]
     public async Task The_host_does_not_start_without_one_engine_and_its_connection()
     {
         static async Task<string> Refusal(Action<IyuAIConversationsBuilder> engine)
@@ -788,7 +829,8 @@ public sealed class ConversationRoutesTests
         }
 
         Assert.Contains("an engine that answers", await Refusal(_ => { }));
-        Assert.Contains("one engine, not 2", await Refusal(b => b.AddEngine<ScriptedEngine.Port>().AddEngine<ScriptedEngine.Port>()));
+        Assert.Contains("a way to choose among its 2 engines", await Refusal(b => b.AddEngine<ScriptedEngine.Port>().AddEngine<ScriptedEngine.Other>()));
+        Assert.Contains("more than one is named \"scripted\"", await Refusal(b => b.AddEngine<ScriptedEngine.Port>().AddEngine<ScriptedEngine.Port>().SelectEngine(_ => "scripted")));
         Assert.Contains("a model connection for the chat engine", await Refusal(b => b.AddChatEngine()));
         Assert.Contains("\"small\"", await Refusal(b => b.AddChatEngine(o => o.Connection = "small")));
 

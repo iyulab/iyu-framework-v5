@@ -3046,7 +3046,7 @@ The two entities are the application's own and implement `IConversationRow` (`Id
 `Outcome`, `Diagnostics`, `EndedAt`, `Rating`, `RatingReason`); a generated entity with those fields does it in a partial class. `Text`, `Data` and
 `Diagnostics` need columns without a length limit. Index the conversations over (`OwnerId`, `LastAskedAt`) and the turns over
 (`ConversationId`, `AskedAt`) — and over `AskedAt` alone when the operator's routes are open. An owner kept as a `Guid`, `int` or `long` implements the string member explicitly, as the interface's
-documentation shows. The host does not start when the context does not map them, or when there is not exactly one engine.
+documentation shows. The host does not start when the context does not map them, when there is no engine, or when there are several and nothing chooses among them.
 
 **An engine of your own** answers a question and says how far it is:
 
@@ -3114,6 +3114,18 @@ Whatever engine answers:
 - **The engine is given the turns before** that completed, the last `HistoryTurns` (default 10).
 - **Deleting** takes a conversation out of its owner's sight at once and out of the tables after `KeepDeleted` (default 30 days; zero
   removes it at once).
+- **Several engines, and what chooses among them.** A host that answers from its data *and* just talks registers both engines, each
+  under its own `Name`, and says which answers a question: `SelectEngine(question => …)` for a rule, or `SelectEngine<T>()` for an
+  `IConversationEngineSelector` of your own — one that asks a model, say. It is given the question (as it was rewritten, where it
+  was) and who asks, and answers an engine's name; any other name fails the turn. The engine that answered is kept with the turn. A
+  host with one engine is never asked.
+  <!-- pinned-by: ConversationRoutesTests.A_host_with_several_engines_says_which_answers_each_question, ConversationRoutesTests.A_host_with_one_engine_is_never_asked_which -->
+  ```csharp
+  builder.Services.AddIyuAIConversations<AppDbContext, Conversation, ConversationTurn>()
+      .AddDataQueryEngine()                                                         // "data-query"
+      .AddChatEngine()                                                              // "chat"
+      .SelectEngine(question => LooksLikeFigures(question.ReadAs ?? question.Text) ? "data-query" : "chat");
+  ```
 - **The person who asked rates the answer**: `good` or `bad`, with a reason if they give one (at most `MaxRatingReasonLength`
   characters, default 1000). One rating a turn — a second replaces the first, and it can be taken back. A turn is rated once it has
   ended, however it ended: no answer is something to say `bad` about too.

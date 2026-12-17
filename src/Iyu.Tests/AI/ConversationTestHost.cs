@@ -86,6 +86,15 @@ public sealed class ScriptedEngine
 
     public List<ConversationQuestion> Asked { get; } = [];
 
+    /// <summary>A second engine, for a host that has two: it says who it is.</summary>
+    internal sealed class Other : IConversationEngine
+    {
+        public string Name => "other";
+
+        public Task<ConversationAnswer> AnswerAsync(ConversationQuestion question, IConversationProgress progress, CancellationToken cancellationToken) =>
+            Task.FromResult(new ConversationAnswer("other: " + question.Text));
+    }
+
     internal sealed class Port(ScriptedEngine script) : IConversationEngine
     {
         public string Name => "scripted";

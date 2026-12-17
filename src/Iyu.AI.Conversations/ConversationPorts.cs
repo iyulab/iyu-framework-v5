@@ -116,6 +116,20 @@ public sealed record ConversationAnswer(string Text)
     public JsonElement? Diagnostics { get; init; }
 }
 
+/// <summary>
+/// Says which engine answers a question, in a host that has more than one: a rule of the application's («a question about figures goes to
+/// the data»), or a call to a model. A host with one engine has no use for it and it is never asked. Resolved in the scope of the turn.
+/// </summary>
+public interface IConversationEngineSelector
+{
+    /// <summary>
+    /// Answers the name of the engine that is to answer <paramref name="question"/>: one of <paramref name="engines"/>. Any other name ends
+    /// the turn as failed with <see cref="ConversationFailure.Error"/>, as an exception does (an <see cref="AIAnswerException"/> with its
+    /// code). The question carries <see cref="ConversationQuestion.ReadAs"/> when it was rewritten: that is the one to judge.
+    /// </summary>
+    ValueTask<string> SelectAsync(ConversationQuestion question, IReadOnlyList<string> engines, CancellationToken cancellationToken);
+}
+
 /// <summary>How an engine shows its work while it answers.</summary>
 public interface IConversationProgress
 {
@@ -133,7 +147,8 @@ public interface IConversationProgress
 
 /// <summary>
 /// Answers questions. One engine answers from the application's data, another from its documents, a third just talks; the layer does
-/// not tell them apart. Resolved in a scope of the turn's own.
+/// not tell them apart. Resolved in a scope of the turn's own. A host may have several, each under a name of its own, and then says
+/// which answers a question (<see cref="IConversationEngineSelector"/>).
 /// </summary>
 public interface IConversationEngine
 {

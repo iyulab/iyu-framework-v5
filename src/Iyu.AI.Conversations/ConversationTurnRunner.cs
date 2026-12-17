@@ -118,16 +118,19 @@ internal sealed class ConversationTurnRunner(
         try
         {
             await using var scope = scopes.CreateAsyncScope();
-            var engine = scope.ServiceProvider.GetRequiredService<IConversationEngine>();
-            engineName = engine.Name;
+            var engines = scope.ServiceProvider.GetServices<IConversationEngine>().ToList();
+            if (engines.Count == 1) engineName = engines[0].Name;
             if (scope.ServiceProvider.GetService<FollowUpReader>() is { } reader
                 && await reader.ReadAsync(turn.Question, earlier, cancel.Token) is { } read)
             {
                 readAs = read;
                 ((IConversationProgress)live).Stage("question", read);
             }
+            var question = new ConversationQuestion(turn.ConversationId, turn.Id, turn.Question, caller, earlier) { ReadAs = readAs };
+            var engine = engines.Count == 1 ? engines[0] : await ChooseAsync(scope.ServiceProvider, engines, question, cancel.Token);
+            engineName = engine.Name;
             // Waited for with the token, so an engine that does not heed it cannot keep the turn from ending.
-            var answer = await engine.AnswerAsync(new(turn.ConversationId, turn.Id, turn.Question, caller, earlier) { ReadAs = readAs }, live, cancel.Token).WaitAsync(cancel.Token);
+            var answer = await engine.AnswerAsync(question, live, cancel.Token).WaitAsync(cancel.Token);
             return End(ConversationTurnState.Completed) with
             {
                 Text = answer.Text,
@@ -163,6 +166,28 @@ internal sealed class ConversationTurnRunner(
 
         ConversationTurn End(string state) => turn with { State = state, ReadAs = readAs, Engine = engineName, EndedAt = time.Now() };
         ConversationTurn Failed(string why) => End(ConversationTurnState.Failed) with { Outcome = why };
+    }
+
+    /// <summary>The engine the host's selector names for the question.</summary>
+    private static async Task<IConversationEngine> ChooseAsync(
+        IServiceProvider services, List<IConversationEngine> engines, ConversationQuestion question, CancellationToken cancellationToken)
+    {
+        string[] names = [.. engines.Select(e => e.Name)];
+        var chosen = await services.GetRequiredService<IConversationEngineSelector>().SelectAsync(question, names, cancellationToken).AsTask().WaitAsync(cancellationToken);
+        return engines.FirstOrDefault(e => e.Name == chosen)
+            ?? throw new InvalidOperationException($"The engine selector chose \"{chosen}\", which is none of the host's engines: {string.Join(", ", names)}.");
+    }
+
+    /// <summary>Two engines under one name cannot be chosen between: the host does not start.</summary>
+    public override async Task StartAsync(CancellationToken cancellationToken)
+    {
+        await using (var scope = scopes.CreateAsyncScope())
+        {
+            var twice = scope.ServiceProvider.GetServices<IConversationEngine>().GroupBy(e => e.Name).Where(same => same.Count() > 1).Select(same => same.Key).ToList();
+            if (twice.Count > 0)
+                throw new InvalidOperationException($"AddIyuAIConversations needs each engine under a name of its own; more than one is named {string.Join(", ", twice.Select(n => $"\"{n}\""))}.");
+        }
+        await base.StartAsync(cancellationToken);
     }
 
     /// <summary>Stores the end and answers what is stored: this end, or the one another process wrote first.</summary>

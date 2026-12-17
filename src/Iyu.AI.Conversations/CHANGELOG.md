@@ -16,6 +16,8 @@ other `Iyu.*` packages. Format: [Keep a Changelog](https://keepachangelog.com/en
 - An operator's view: `GET /operator/turns` (every owner's turns, by time, owner, engine, state, outcome and rating) and
   `GET /operator/turns/{turnId}` (one turn with its answer and its diagnostics). They are mapped only when
   `ConversationsOptions.OperatorPolicy` names the policy that opens them.
+- Several engines in one host: `SelectEngine(question => name)` or `SelectEngine<T>()` (`IConversationEngineSelector`) says which
+  answers each question. A host with more than one engine and no selector does not start, nor does one with two engines under one name.
 
 ### Changed
 
