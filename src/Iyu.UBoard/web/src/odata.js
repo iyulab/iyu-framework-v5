@@ -346,18 +346,33 @@ function longestRun(a, b) {
 
 // ---------------------------------------------------------------- what the model is told of the catalog
 
-/** The catalog as the model reads it: what can be used, and — when the host shows them — what is locked. */
+/** A label worth saying: one that only spells the name out ("Order date" for OrderDate) says nothing more. */
+const labelOf = (name, label) => (label && label.replace(/[\s_-]/g, '').toLowerCase() !== name.replace(/_/g, '').toLowerCase() ? label : undefined);
+const meaning = (name, { label, description }) => [labelOf(name, label), description].filter(Boolean).join(' — ');
+
+/** `Status:Sales.OrderStatus [Paid = 결제됨, Pending] (상태 — where the order stands)` */
+function fieldLine(property) {
+  const members = property.members?.map(member => {
+    const label = labelOf(member, property.memberLabels?.[member]);
+    return label ? `${member} = ${label}` : member;
+  });
+  const means = meaning(property.name, property);
+  return `${property.name}:${property.type}${property.nullable ? '?' : ''}${members?.length ? ` [${members.join(', ')}]` : ''}${means ? ` (${means})` : ''}`;
+}
+
+/** The catalog as the model reads it: what can be used, what people call it, and — when the host shows them — what is locked. */
 export function catalogForModel(catalog) {
   return {
     entities: catalog.entities.filter(entity => entity.readable !== false).map(entity => ({
       name: entity.name,
-      fields: entity.properties.filter(property => property.readable !== false).map(property => `${property.name}:${property.type}${property.nullable ? '?' : ''}`),
+      ...(meaning(entity.name, entity) && { means: meaning(entity.name, entity) }),
+      fields: entity.properties.filter(property => property.readable !== false).map(fieldLine),
       ...(entity.properties.some(property => property.readable === false) && {
         locked: entity.properties.filter(property => property.readable === false).map(property => property.name),
       }),
       links: (entity.links ?? []).map(link => `${link.name} -> ${link.target}${link.collection ? ' (many)' : ''}`),
     })),
-    note: 'Use only these names. A field under "locked" is hidden from this person: never read it or put it on a board.',
+    note: 'Use only these names. A field reads name:type [its values] (what people call it); a query uses the name and the value, never the words after "=" or in parentheses. A value is written in quotes and alone, without its type: Status eq \'paid\'. A link leads to the fields of its target, in filter and groupby alike: Link/Field. A field under "locked" is hidden from this person: never read it or put it on a board.',
   };
 }
 

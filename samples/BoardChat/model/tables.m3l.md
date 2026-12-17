@@ -8,7 +8,7 @@
 ## CustomerSegment ::enum
 - consumer: "Consumer"
 - business: "Business"
-- enterprise: "Enterprise"
+- enterprise: "Key account"
 
 ## Timestampable ::interface
 - created_at: timestamp = now()
@@ -33,7 +33,7 @@
 - id: identifier @pk @generated
 - name: string(80) @not_null "Customer name"
 - signup_date: date @not_null "Signup date"
-- segment: CustomerSegment = consumer @not_null "Segment"
+- segment: CustomerSegment = consumer @not_null "Account tier"
 - email: string(120) @not_null "Email"
 
 ## Order : Timestampable

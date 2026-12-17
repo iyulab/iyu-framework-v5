@@ -31,6 +31,14 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.UBoard.MainServer`.
+
+### Added
+
+- `Iyu.UBoard.MainServer`: the source catalog carries what the read type's `[Display]` says — the label and description of an entity
+  (on the class) and of a property, and the labels of an enum's values — so the board's assistant finds a field by what people call it.
+  What a caller may not read carries none. The OData surface and `$metadata` are unchanged. It needs `Iyu.UBoard` 0.3.0.
+
 ## [0.62.0] - 2026-12-17
 
 **Packages affected:** `Iyu.VaultAI` (the report viewer is built from source; generation starts with a POST; cross-site report changes are refused; the chart and diagram blocks a generated report is asked for and checked against) · `Iyu.UBoard.IronHive` (IronHive.Agent 0.95.0: a tool call whose arguments do not convert is refused before it runs) · `Iyu.Server.OData` (the version check for entities OData does not serve; a malformed `If-Match` is a `412`) · `Iyu.MainServer` (a lost race outside a save is `TransientConflict`) · `Iyu.Data` (documentation of an exception only).

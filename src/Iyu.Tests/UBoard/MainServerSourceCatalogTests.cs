@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Net;
 using System.Text.Json.Nodes;
 using Iyu.Core.Entities;
@@ -19,8 +20,10 @@ namespace Iyu.Tests.UBoard;
 
 public enum CatalogStatus
 {
+    [Display(Name = "결제됨")]
     Paid,
     Pending,
+    [Display(Name = "환불됨")]
     Refunded,
 }
 
@@ -45,10 +48,13 @@ public sealed class CatalogOrder : IyuEntity
     public Guid? CustomerId { get; set; }
 }
 
+[Display(Name = "주문", Description = "One line a sale.")]
 public sealed class CatalogOrderExt : IyuEntity
 {
+    [Display(Name = "주문 합계", Description = "With tax.")]
     public decimal Total { get; set; }
 
+    [Display(Name = "이익", Description = "Finance only.")]
     public decimal Margin { get; set; }
 
     public int? Quantity { get; set; }
@@ -182,6 +188,22 @@ public sealed class MainServerSourceCatalogTests
     }
 
     [Fact]
+    public async Task An_entity_a_property_and_an_enum_s_values_carry_what_the_read_type_calls_them()
+    {
+        await using var app = await StartAsync();
+
+        var orders = Entity(await Read(app), "Orders");
+
+        Assert.Equal(("주문", "One line a sale."), ((string?)orders["label"], (string?)orders["description"]));
+        var total = Property(orders, "Total")!;
+        Assert.Equal(("주문 합계", "With tax."), ((string?)total["label"], (string?)total["description"]));
+        Assert.Null(Property(orders, "Quantity")!["label"]);
+        var labels = Property(orders, "Status")!["memberLabels"]!.AsObject();
+        Assert.Equal([("Paid", "결제됨"), ("Refunded", "환불됨")], labels.Select(l => (l.Key, (string)l.Value!))); // Pending has none
+        Assert.Null(total["memberLabels"]);
+    }
+
+    [Fact]
     public async Task An_enum_property_names_its_type_and_lists_the_values_a_query_may_use()
     {
         await using var app = await StartAsync();
@@ -267,6 +289,8 @@ public sealed class MainServerSourceCatalogTests
         var catalog = (JsonObject)JsonNode.Parse(text)!;
 
         Assert.False((bool)Property(Entity(catalog, "Orders"), "Margin")!["readable"]!);
+        Assert.Null(Property(Entity(catalog, "Orders"), "Margin")!["label"]); // what it means is not said either
+        Assert.Null(Property(Entity(catalog, "Orders"), "Margin")!["description"]);
         Assert.True((bool)Property(Entity(catalog, "Orders"), "Total")!["readable"]!);
         var audits = Entity(catalog, "Audits");
         Assert.False((bool)audits["readable"]!);

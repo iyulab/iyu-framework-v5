@@ -28,6 +28,12 @@ All notable changes to this package are documented here. The format follows
   drew, with the board's variables as the person set them (capped per tile and per board, and saying what was left out). The instructions tell the
   model to answer from those values when they hold the answer, to keep the board's conditions when it reads data, and to answer in the language it
   is asked in.
+- **The assistant knows what people call things.** `SourceEntity` and `SourceProperty` carry a `Label` and a `Description`, and an enum property
+  the labels of its values (`MemberLabels`); the assistant is told them, finds a field or a value by them, and uses them in titles and answers.
+  It is now also told the values of an enum, which it had to guess. With `Iyu.UBoard.MainServer` they are the read type's `[Display]`, from
+  its next version on; a catalog of your own fills them in where it can. What a caller may not read carries none.
+- The assistant is told how a query writes an enum value and follows a link, and, when the host refuses a read of whole rows, to name the
+  fields it needs — it used to take that refusal for the whole data set.
 - **The screen speaks Korean.** The board list, a board's editor, its history, the steps and messages of a turn and the tiles follow the
   browser's language — Korean or English, English for any other — as the reader's page does. A board's own titles and data are shown as
   they are, and messages of the board check are quoted as the check writes them (English).

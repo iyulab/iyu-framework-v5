@@ -95,10 +95,14 @@ async function truth(base, user) {
   const top = (rows, field) => rows.reduce((best, row) => (row[field] > best[field] ? row : best));
   const all = statuses.reduce((sum, row) => sum + row.Orders, 0);
   const refunded = statuses.find(row => row.Status === 'refunded')?.Orders ?? 0;
+  // What people call the segment `enterprise` is "Key account" — only the catalog's label says so.
+  const segments = await read('groupby((Customer/Segment),aggregate(Total with sum as Revenue))');
+  const keyAccounts = segments.find(row => row.Customer.Segment === 'enterprise')?.Revenue ?? 0;
   const region = top(regions, 'Revenue');
   const month = top(months, 'Revenue');
   return {
     region: { names: [region.RegionName], numbers: [region.Revenue] },
+    keyAccounts: { names: [], numbers: [keyAccounts] },
     refunded: { names: [], numbers: [refunded, Math.round((refunded / all) * 1000) / 10] },
     month: { names: [`${month.M}월`, `${month.Y}${String(month.M).padStart(2, '0')}`], numbers: [month.Revenue] },
   };
@@ -224,6 +228,7 @@ async function once(run) {
   await record(editor, run, 'draft-after-publish', await turn(editor, '지역별 막대 그래프 제목을 "지역별 매출"로 바꿔줘'));
   await record(editor, run, 'ask-region', grade(await turn(editor, '지금 보드에서 주문 합계가 가장 큰 지역은 어디고 얼마야?'), asEditor.region));
   await record(editor, run, 'ask-refunded', grade(await turn(editor, '환불된 주문은 몇 건이고 전체의 몇 퍼센트야?'), asEditor.refunded));
+  await record(editor, run, 'ask-label', grade(await turn(editor, 'Key account 고객의 주문 합계는 모두 얼마야?'), asEditor.keyAccounts));
   await context.close();
 
   const readerContext = await browser.newContext({ viewport: { width: 1400, height: 900 }, extraHTTPHeaders: { 'X-Sample-User': 'viewer' } });

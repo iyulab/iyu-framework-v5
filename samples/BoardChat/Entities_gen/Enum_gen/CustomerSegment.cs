@@ -21,9 +21,9 @@ public enum CustomerSegment
     [EnumMember(Value = "business")]
     Business,
     /// <summary>
-    /// Enterprise
+    /// Key account
     /// </summary>
-    [Display(Name = "Enterprise")]
+    [Display(Name = "Key account")]
     [EnumMember(Value = "enterprise")]
     Enterprise
 }

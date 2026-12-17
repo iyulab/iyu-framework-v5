@@ -185,6 +185,12 @@ export function preparePatch(patch, document) {
   return { patch: prepared };
 }
 
+/** A read of whole rows is refused for one field of them the person may not read: say so, or the model gives up on fields it may read. */
+const notAllowed = ({ apply, select, expand }) =>
+  !apply && (!select?.length || expand?.some(link => !link.select?.length))
+    ? 'the server says this person may not read all of these fields. Whole rows were asked for: name the fields you need in select, and in select of each expand, and try once more'
+    : 'the server says you may not read this';
+
 /** What a refusal is about: the head of the check's message (what follows « — » is advice), without the names, paths and numbers
  *  in it. A second refusal for the same reason ends the turn. */
 const reasonOf = issue => `${issue?.message ?? ''}`.split(' — ')[0].replace(/"[^"]*"/g, '""').replace(/\/[^\s"',;:]*/g, '/').replace(/\d+/g, '#');
@@ -377,7 +383,7 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
       }
       const response = await host(step.call.url);
       if (!response.ok) {
-        const reason = response.status === 401 || response.status === 403 ? 'the server says you may not read this' : (await response.text?.().catch(() => ''))?.slice(0, 400);
+        const reason = response.status === 401 || response.status === 403 ? notAllowed(query) : (await response.text?.().catch(() => ''))?.slice(0, 400);
         step.detail = words.serverAnswered(response.status);
         return result({ status: response.status, error: reason || 'the read failed' }, true);
       }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAssistant } from '../src/agent-loop.js';
-import { buildODataUrl, bulkProblem, closest, fieldPaths, parseODataUrl, permissionProblem } from '../src/odata.js';
+import { buildODataUrl, bulkProblem, catalogForModel, closest, fieldPaths, parseODataUrl, permissionProblem } from '../src/odata.js';
 import { CATALOG, CATALOG_PLAIN, FIRST_PATCH, calls, json, makeWorld, recorder, say } from '../testkit/world.js';
 
 const ask = async (world, text = 'Do it.') => createAssistant(world.assistantDeps()).send(text);
@@ -46,6 +46,43 @@ test('a name the catalog does not list is told to the model with the names near 
   const told = toolAnswers(world).find(answer => answer.refused === 'unknown-name');
   assert.equal(told.field, 'Orders.TotalAmount');
   assert.ok(told.alternatives.includes('Orders.Total'));
+});
+
+test('the model is told what people call a field and its values, and the values themselves', () => {
+  const property = (name, type, more) => ({ name, type, nullable: false, readable: true, ...more });
+  const { entities: [orders, plain] } = catalogForModel({
+    entities: [
+      {
+        name: 'Orders', readable: true, label: '주문', description: 'One line a sale.', links: [],
+        properties: [
+          property('Total', 'Edm.Decimal', { label: '주문 합계', description: 'With tax.' }),
+          property('OrderDate', 'Edm.DateOnly', { label: 'Order date' }),
+          property('Status', 'Sales.OrderStatus', { members: ['paid', 'pending'], memberLabels: { paid: '결제됨', pending: 'Pending' } }),
+          { ...property('Margin', 'Edm.Decimal'), readable: false },
+        ],
+      },
+      { name: 'Regions', readable: true, label: null, description: null, links: [], properties: [property('Name', 'Edm.String', { label: null, description: null, members: null, memberLabels: null })] },
+    ],
+  });
+  assert.equal(orders.means, '주문 — One line a sale.');
+  assert.deepEqual(orders.fields, [
+    'Total:Edm.Decimal (주문 합계 — With tax.)',
+    'OrderDate:Edm.DateOnly', // a label that only spells the name out adds nothing
+    'Status:Sales.OrderStatus [paid = 결제됨, pending]',
+  ]);
+  assert.deepEqual(orders.locked, ['Margin']);
+  assert.deepEqual(plain, { name: 'Regions', fields: ['Name:Edm.String'], links: [] }); // a host that labels nothing
+});
+
+test('a refused read of whole rows is told to name its fields; one that named them is only told it may not', async () => {
+  const told = async query => {
+    const world = makeWorld({ model: [calls(['read_catalog', {}], ['query_data', { entity: 'Orders', top: 10, ...query }]), say('Sorry.')], odata: () => json(403, {}) });
+    await ask(world);
+    return toolAnswers(world).find(answer => answer.status === 403).error;
+  };
+  assert.match(await told({}), /name the fields you need in select/);
+  assert.match(await told({ select: ['Total'], expand: [{ link: 'Region' }] }), /name the fields you need in select/);
+  assert.doesNotMatch(await told({ select: ['Total'] }), /select/);
 });
 
 test('the same unknown name again, or a third one, ends the turn', async () => {

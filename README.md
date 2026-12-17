@@ -254,7 +254,7 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.UBoard` | `AddIyuUBoard(o => o.Boards().Screen())` — host-neutral board storage and the screen that manages boards: boards as opaque JSON documents, an append-only revision history, saves that name the revision they worked from, a publication pointer with a history to fall back through, access rules the application owns, a port for an assistant's chat, and a list-and-editor screen the package carries; assumes no storage technology (see «Keeping boards and their history») |
 | `Iyu.UBoard.EntityFrameworkCore` | `AddIyuUBoard<TContext, TBoard, TRevision, TPublication>` — the boards, their revisions and their publication history over the application's own `DbContext` tables |
 | `Iyu.UBoard.IronHive` | `AddIyuUBoardIronHive` — fills the board assistant's port with `IronHive.Agent` over the host's `Iyu.AI` model connection |
-| `Iyu.UBoard.MainServer` | `AddIyuUBoardMainServerCatalog` — what a board can be built from is the host's OData model, listed as the caller's read policies allow |
+| `Iyu.UBoard.MainServer` | `AddIyuUBoardMainServerCatalog` — what a board can be built from is the host's OData model, listed as the caller's read policies allow, with the labels and descriptions its `[Display]` attributes give |
 | `Iyu.DocConvert` | `AddIyuDocConvert` — `IDocumentConverter.ConvertToPdfAsync`, backed by a self-hosted [Gotenberg](https://gotenberg.dev) instance |
 
 ## Namespaces a consumer needs

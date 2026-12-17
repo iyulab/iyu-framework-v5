@@ -16,7 +16,7 @@ public partial class Customer : IyuEntity, ICustomer
     public string Name { get; set; } = string.Empty;
     [Display(Name = "Signup date")]
     public DateOnly SignupDate { get; set; }
-    [Display(Name = "Segment")]
+    [Display(Name = "Account tier")]
     public CustomerSegment Segment { get; set; } = CustomerSegment.Consumer;
     [Required]
     [StringLength(120)]

@@ -28,7 +28,14 @@ public sealed record BoardSourceCatalog(IReadOnlyList<SourceEntity> Entities);
 /// <param name="Readable">Whether the caller may read it. False only when the catalog was asked to list what is not readable.</param>
 /// <param name="Properties">Its properties.</param>
 /// <param name="Links">What it links to.</param>
-public sealed record SourceEntity(string Name, bool Readable, IReadOnlyList<SourceProperty> Properties, IReadOnlyList<SourceLink> Links);
+public sealed record SourceEntity(string Name, bool Readable, IReadOnlyList<SourceProperty> Properties, IReadOnlyList<SourceLink> Links)
+{
+    /// <summary>What people call it, when the host's model says so; null otherwise, and when the caller may not read it.</summary>
+    public string? Label { get; init; }
+
+    /// <summary>What it holds, in a sentence, when the host's model says so; null otherwise, and when the caller may not read it.</summary>
+    public string? Description { get; init; }
+}
 
 /// <summary>A property of an entity.</summary>
 /// <param name="Name">Its name.</param>
@@ -36,7 +43,17 @@ public sealed record SourceEntity(string Name, bool Readable, IReadOnlyList<Sour
 /// <param name="Nullable">Whether a row may have no value for it.</param>
 /// <param name="Readable">Whether the caller may read it. False only when the catalog was asked to list what is not readable.</param>
 /// <param name="Members">The values of an enum type, in the spelling a query uses; null for any other type.</param>
-public sealed record SourceProperty(string Name, string Type, bool Nullable, bool Readable, IReadOnlyList<string>? Members = null);
+public sealed record SourceProperty(string Name, string Type, bool Nullable, bool Readable, IReadOnlyList<string>? Members = null)
+{
+    /// <summary>What people call it, when the host's model says so; null otherwise, and when the caller may not read it.</summary>
+    public string? Label { get; init; }
+
+    /// <summary>What it holds, in a sentence, when the host's model says so; null otherwise, and when the caller may not read it.</summary>
+    public string? Description { get; init; }
+
+    /// <summary>What people call the values of <see cref="Members"/>, by value; only the values the host's model labels, null when none.</summary>
+    public IReadOnlyDictionary<string, string>? MemberLabels { get; init; }
+}
 
 /// <summary>A link from one entity to another.</summary>
 /// <param name="Name">The link's name, as a query follows it.</param>
