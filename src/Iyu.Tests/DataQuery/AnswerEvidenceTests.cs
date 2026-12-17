@@ -62,6 +62,65 @@ public sealed class AnswerEvidenceTests
     }
 
     [Fact]
+    public void A_total_given_to_one_row_is_named_though_every_number_is_the_results()
+    {
+        var rows = Rows([("category", "비품"), ("total", 120_000m)], [("category", "출장"), ("total", 420_000m)], [("category", "회의"), ("total", 65_000m)]);
+        const string wrong = "지난달 회의비 지출은 총 605,000원이며, 분류별로는 비품 120,000원, 출장 420,000원, 회의 65,000원입니다.";
+
+        // The numbers are all in the evidence, which is all the check of numbers asks.
+        Assert.True(AnswerEvidence.Check(wrong, new { rows, count = rows.Count, totals = AnswerEvidence.TotalsOf(rows), counted = AnswerEvidence.CountsOf(rows) }, Ko).Ok);
+        Assert.Equal(["605,000"], AnswerEvidence.TotalsGivenToOneRow(wrong, rows, Ko));
+        Assert.Equal(["61만"], AnswerEvidence.TotalsGivenToOneRow("회의비는 약 61만원입니다.", rows, Ko));
+        // Without the Korean forms the amount in units is not read; the plain number is.
+        Assert.Equal(["605000"], AnswerEvidence.TotalsGivenToOneRow("회의: 605000", rows));
+
+        var english = Rows([("category", "supplies"), ("total", 120_000m)], [("category", "travel"), ("total", 420_000m)], [("category", "meeting"), ("total", 65_000m)]);
+        Assert.Equal(["605,000"], AnswerEvidence.TotalsGivenToOneRow("Meetings came to 605,000 last month.", english));
+    }
+
+    [Theory]
+    [InlineData("지난달 지출은 총 605,000원입니다. 회의 65,000원, 출장 420,000원, 비품 120,000원입니다.")]
+    [InlineData("비품, 출장, 회의를 합쳐 605,000원입니다.")]
+    [InlineData("회의 65,000원을 포함해 모두 605,000원입니다.")]
+    [InlineData("출장이 420,000원으로 가장 많고 전체는 605,000원입니다.")]
+    [InlineData("회의는 65,000원입니다.\n합계: 605,000원")]
+    [InlineData("회의비는 6.5만원, 전체는 60.5만원입니다.")]
+    [InlineData("영업 부서의 지난달 지출은 총 605,000원입니다.")]
+    public void A_total_said_of_all_the_rows_passes(string answer)
+    {
+        var rows = Rows(
+            [("dept", "영업"), ("category", "비품"), ("total", 120_000m)], [("dept", "영업"), ("category", "출장"), ("total", 420_000m)],
+            [("dept", "영업"), ("category", "회의"), ("total", 65_000m)]);
+
+        Assert.Empty(AnswerEvidence.TotalsGivenToOneRow(answer, rows, Ko));
+    }
+
+    [Fact]
+    public void A_total_is_not_looked_for_where_there_is_none_or_where_the_number_may_be_something_else()
+    {
+        // One row: its value is the total.
+        Assert.Empty(AnswerEvidence.TotalsGivenToOneRow("Meetings came to 65,000.", Rows([("category", "meeting"), ("total", 65_000m)])));
+        // No text that tells the rows apart.
+        Assert.Empty(AnswerEvidence.TotalsGivenToOneRow("Day 2 came to 30.", Rows([("day", 1), ("total", 10m)], [("day", 2), ("total", 20m)])));
+        // The total is also one row's value, and the number of rows.
+        var same = Rows([("kind", "open"), ("n", 0m)], [("kind", "done"), ("n", 3m)], [("kind", "late"), ("n", 0m)]);
+        Assert.Empty(AnswerEvidence.TotalsGivenToOneRow("Done: 3.", same));
+        // A word that only holds the label («tee» in «committee») does not name it; a short code is not a label.
+        var codes = Rows([("team", "tee"), ("unit", "IT"), ("n", 4m)], [("team", "fairway"), ("unit", "HR"), ("n", 5m)]);
+        Assert.Empty(AnswerEvidence.TotalsGivenToOneRow("The committee counted 9; it is 9.", codes));
+        Assert.Equal(["9"], AnswerEvidence.TotalsGivenToOneRow("Tee has 9.", codes));
+    }
+
+    [Fact]
+    public void A_sentence_that_names_one_row_on_the_way_to_the_total_is_taken_for_a_total_given_to_it()
+    {
+        var rows = Rows([("category", "비품"), ("total", 120_000m)], [("category", "출장"), ("total", 420_000m)], [("category", "회의"), ("total", 65_000m)]);
+
+        // The price of the rule: the rows are shown instead of a sentence that was right.
+        Assert.Equal(["605,000"], AnswerEvidence.TotalsGivenToOneRow("회의를 포함한 총 지출은 605,000원입니다.", rows, Ko));
+    }
+
+    [Fact]
     public void Counts_of_a_yes_no_column_count()
     {
         var rows = Enumerable.Range(0, 5).Select(i => new Dictionary<string, object?> { ["kind"] = i < 4 ? "follow-up" : "trip", ["overdue"] = i < 3 }).ToList();

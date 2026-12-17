@@ -117,6 +117,22 @@ public sealed class DataQueryServiceTests
     }
 
     [Fact]
+    public async Task An_answer_that_gives_the_total_of_all_rows_to_one_of_them_is_withheld_with_the_rows()
+    {
+        var h = new Harness { AnswerReply = "OPS spent 2,550,000." };
+        h.SqlReplies.Enqueue("SELECT category, sum(amount) AS total FROM q_invoice GROUP BY category");
+        h.Results.Enqueue(Rows(TwoCategories));
+        var stages = new List<DataQueryStage>();
+
+        var answer = await h.Build().AskAsync("Spending by category?", Caller, new SyncProgress(stages));
+
+        Assert.Equal(DataQueryOutcome.Unverified, answer.Outcome);
+        Assert.Null(answer.Text);
+        Assert.Equal(["2,550,000"], answer.Unknown);
+        Assert.Equal("unverified", stages[^1].Detail);
+    }
+
+    [Fact]
     public async Task An_answer_that_states_what_the_result_does_not_hold_is_withheld_with_the_rows()
     {
         var h = new Harness { AnswerReply = "Travel was 1,400,000." };

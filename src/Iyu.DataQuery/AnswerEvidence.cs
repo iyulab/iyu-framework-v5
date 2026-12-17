@@ -100,6 +100,10 @@ public static partial class AnswerEvidence
     [GeneratedRegex(@"(?<![A-Za-z0-9_.])[-+]?\d[\d,]*(?:\.\d+)?")]
     private static partial Regex Numbers();
 
+    // Where a sentence ends. A dot inside a number («1,200.50») is followed by a digit, not by a space.
+    [GeneratedRegex(@"[.!?。](?=\s|$)|[\n;]")]
+    private static partial Regex SentenceEnds();
+
     private const int MaxDepth = 12;
 
     /// <summary>Checks <paramref name="answer"/> against <paramref name="evidence"/>.</summary>
@@ -117,9 +121,80 @@ public static partial class AnswerEvidence
         unknown.AddRange(t.Dates.Where(d => !pool.Dates.Contains(d.Key)).Select(d => d.Text));
         unknown.AddRange(t.Ranks.Where(r => r < 1 || r > pool.MaxList).Select(r => r.ToString(CultureInfo.InvariantCulture)));
         unknown.AddRange(t.Numbers.Where(n => !pool.Numbers.Contains(n)));
-        unknown.AddRange(t.Units.Where(u => !pool.Values.Any(v => Math.Round(v / u.Step, MidpointRounding.AwayFromZero) * u.Step == u.Value)).Select(u => u.Text));
+        unknown.AddRange(t.Units.Where(u => !pool.Values.Any(v => Rounded(v, u.Step) == u.Value)).Select(u => u.Text));
         var distinct = unknown.Distinct().ToList();
         return new AnswerEvidenceResult(distinct.Count == 0, distinct);
+    }
+
+    /// <summary>
+    /// The totals <paramref name="answer"/> gives to one row: a number that is a column's total and no row's value, written right after the
+    /// one label it follows («Meetings came to 605,000», where 605,000 is what every category spent together). <see cref="Check"/> lets
+    /// such a sentence through, since the number is in the evidence; this reads what the number is said of.
+    /// </summary>
+    /// <remarks>
+    /// A label is a text value that tells rows apart: at least two characters (three, for one in Latin letters), and not in every row.
+    /// Only the words between the number and the number before it in the same sentence are read. A total after two labels or more
+    /// («travel, supplies and meetings: 605,000») is the total of a list and passes; so does one with a number between it and the label
+    /// («meetings 65,000 of 605,000»), and one that may be a count. A sentence that names one row on the way to the total («with
+    /// meetings, 605,000 in all») is taken for a total given to that row — the price of not letting the other kind through.
+    /// </remarks>
+    /// <param name="answer">The answer the model wrote.</param>
+    /// <param name="rows">The whole result; of a result that was cut off, nothing is a total.</param>
+    /// <param name="language">The written forms to read besides the shared ones.</param>
+    /// <returns>The numbers, as the answer wrote them; empty when there is none.</returns>
+    public static IReadOnlyList<string> TotalsGivenToOneRow(string answer, IEnumerable<IReadOnlyDictionary<string, object?>> rows, EvidenceLanguage? language = null)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        language ??= EvidenceLanguage.None;
+        var list = rows.ToList();
+        if (string.IsNullOrEmpty(answer) || list.Count < 2) return [];
+
+        // What a number may be besides a total: a row's value, the number of rows, a count.
+        var held = new Pool();
+        foreach (var value in list.SelectMany(r => r.Values)) Add(value, held, MaxDepth, language);
+        held.AddList(list.Count);
+        Add(CountsOf(list), held, 0, language);
+        var totals = new Pool();
+        foreach (var total in TotalsOf(list).Values) AddNumber(total, totals);
+        totals.Numbers.ExceptWith(held.Numbers);
+
+        var labels = list.SelectMany(r => r).Where(c => c.Value is string).GroupBy(c => c.Key, StringComparer.Ordinal)
+            .SelectMany(column => column.Select(c => ((string)c.Value!).Trim()).GroupBy(v => v, StringComparer.OrdinalIgnoreCase)
+                .Where(same => same.Count() < list.Count).Select(same => same.Key))
+            .Where(IsLabel).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (labels.Count == 0) return [];
+
+        var places = Tokenize(answer, language).Places.OrderBy(p => p.Index).ToList();
+        var ends = SentenceEnds().Matches(answer).Select(m => m.Index + m.Length).ToList();
+        var given = new List<string>();
+        for (var i = 0; i < places.Count; i++)
+        {
+            var place = places[i];
+            var isTotal = place.Unit is { } unit
+                ? totals.Values.Any(v => Rounded(v, unit.Step) == unit.Value) && !held.Values.Any(v => Rounded(v, unit.Step) == unit.Value)
+                : totals.Numbers.Contains(place.Number!);
+            if (!isTotal) continue;
+            var from = Math.Max(i > 0 ? places[i - 1].End : 0, ends.LastOrDefault(e => e <= place.Index));
+            var before = answer[from..place.Index];
+            var named = labels.Where(l => Names(before, l)).ToList();
+            // «meeting» inside «meeting room» is one mention, not two.
+            if (named.Count(l => !named.Any(other => other.Length > l.Length && other.Contains(l, StringComparison.OrdinalIgnoreCase))) == 1)
+                given.Add(place.Text);
+        }
+        return [.. given.Distinct()];
+    }
+
+    private static decimal Rounded(decimal value, decimal step) => Math.Round(value / step, MidpointRounding.AwayFromZero) * step;
+
+    private static bool IsLabel(string value) =>
+        value.Length >= (value.All(char.IsAscii) ? 3 : 2) && value.Any(char.IsLetter) && !value.Any(char.IsAsciiDigit);
+
+    // A label in Latin letters is named where a word begins with it («Meetings» names «meeting», «committee» does not name «tee»).
+    private static bool Names(string text, string label)
+    {
+        for (var at = text.IndexOf(label, StringComparison.OrdinalIgnoreCase); at >= 0; at = text.IndexOf(label, at + 1, StringComparison.OrdinalIgnoreCase))
+            if (!char.IsAsciiLetter(label[0]) || at == 0 || !char.IsAsciiLetterOrDigit(text[at - 1])) return true;
+        return false;
     }
 
     /// <summary>
@@ -190,7 +265,10 @@ public static partial class AnswerEvidence
     // An amount in 만 or 억, with the step it was rounded to («1.2억» is to ten million, «980만» to ten thousand).
     private sealed record UnitToken(string Text, decimal Value, decimal Step);
 
-    private sealed record Tokens(List<string> Codes, List<DateToken> Dates, List<int> Ranks, List<string> Numbers, List<UnitToken> Units);
+    // Where the answer wrote a number or an amount in units.
+    private sealed record Place(int Index, int End, string Text, string? Number, UnitToken? Unit);
+
+    private sealed record Tokens(List<string> Codes, List<DateToken> Dates, List<int> Ranks, List<string> Numbers, List<UnitToken> Units, List<Place> Places);
 
     private static string Norm(string s)
     {
@@ -225,12 +303,18 @@ public static partial class AnswerEvidence
         }
         var ranks = new List<int>();
         var units = new List<UnitToken>();
-        if (language.ReadsKorean) ReadKorean(Current, Blank, dates, months, ranks, units);
-        var numbers = Numbers().Matches(Current()).Select(m => Norm(m.Value)).ToList();
-        return new Tokens(codes, dates, ranks, numbers, units);
+        var places = new List<Place>();
+        if (language.ReadsKorean) ReadKorean(Current, Blank, dates, months, ranks, units, places);
+        var numbers = new List<string>();
+        foreach (Match m in Numbers().Matches(Current()))
+        {
+            numbers.Add(Norm(m.Value));
+            places.Add(new Place(m.Index, m.Index + m.Length, m.Value, numbers[^1], null));
+        }
+        return new Tokens(codes, dates, ranks, numbers, units, places);
     }
 
-    private static void ReadKorean(Func<string> current, Action<Match> blank, List<DateToken> dates, List<(int Index, int? Y, int M)> months, List<int> ranks, List<UnitToken> units)
+    private static void ReadKorean(Func<string> current, Action<Match> blank, List<DateToken> dates, List<(int Index, int? Y, int M)> months, List<int> ranks, List<UnitToken> units, List<Place> places)
     {
         DateToken Day(int? y, int mo, int d) => y is { } yy ? new($"YMD:{yy}-{mo}-{d}", $"{yy:0000}-{mo:00}-{d:00}", yy, mo, d) : new($"MD:{mo}-{d}", $"{mo}월 {d}일", 0, mo, d);
         foreach (Match m in KoDayRanges().Matches(current()))
@@ -289,6 +373,7 @@ public static partial class AnswerEvidence
             var step = Step(m.Groups[1].Value, unit);
             if (m.Groups[3].Success) { value += Num(m.Groups[3].Value) * 10_000m; step = 10_000m; }
             units.Add(new UnitToken(m.Value, value, step));
+            places.Add(new Place(m.Index, m.Index + m.Length, m.Value, null, units[^1]));
             blank(m);
         }
     }

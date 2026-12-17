@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- An answer that gives the total of all rows to one of them is withheld as `Unverified`, with the number in `Unknown`. It used to pass,
+  since the number is in the result: «meetings came to 605,000», where 605,000 is what every category spent together. An answer that
+  names one row on the way to the total, with no number between them, is withheld too.
+
+### Added
+
+- `AnswerEvidence.TotalsGivenToOneRow(answer, rows, language)`: the totals an answer wrote right after the label of one row.
+
 ## [0.3.0] - 2026-12-18
 
 ### Breaking
