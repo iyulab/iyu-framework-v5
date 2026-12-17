@@ -8,8 +8,9 @@ import { emptyBoard } from '@iyulab/u-board/check';
 
 test('the page learns where the routes are, and which board it is for, from what the server wrote into it', () => {
   const written = { 'uboard-prefix': '/app/uboard/', 'uboard-board': 'q4 plan' };
-  assert.deepEqual(pageConfig(name => written[name]), { prefix: '/app/uboard', board: 'q4 plan' });
-  assert.deepEqual(pageConfig(() => undefined), { prefix: '/uboard', board: undefined }, 'the default prefix, and no board on the list');
+  assert.deepEqual(pageConfig(name => written[name]), { prefix: '/app/uboard', board: 'q4 plan', view: false });
+  assert.deepEqual(pageConfig(() => undefined), { prefix: '/uboard', board: undefined, view: false }, 'the default prefix, and no board on the list');
+  assert.equal(pageConfig(name => ({ 'uboard-board': 'plan', 'uboard-view': 'published' })[name]).view, true, "a reader's page says it shows the publication");
   assert.equal(pageConfig(name => (name === 'uboard-board' ? '' : undefined)).board, undefined);
 });
 

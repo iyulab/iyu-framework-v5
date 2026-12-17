@@ -108,8 +108,9 @@ A board is `{ id, name, revision, publishedRevision, document, can: { edit, publ
 | 〃 | `GET` | `boards/{id}/published` | `200` `{ revision, document }`; `204` when none |
 | 〃 | `GET` | `boards/{id}/fallback` | `200` `[{ revision, document }]` |
 | an `IBoardAssistant` | `POST` | `boards/{id}/turn` — `{ history, message` or `results, final, tools }` (≤ 1 MiB, ≤ 32 tools) | `200` `{ stop, text, toolCalls, history, usage, answerOnly }` |
+| 〃 | `POST` | `boards/{id}/published/turn?revision=` — the same body; about the publication in force, or the earlier one `revision` names | `200` as above, always `answerOnly`; `404` when nothing is published |
 | `Catalog()` | `GET` | `catalog` | `200` `{ entities }` |
-| `Screen()` | `GET` | `ui`, `ui/boards/{id}`, `ui/assets/{path}`, `ui/third-party-notices.txt` | `200`; `503` in a build without the screen |
+| `Screen()` | `GET` | `ui`, `ui/boards/{id}`, `ui/view/{id}`, `ui/assets/{path}`, `ui/third-party-notices.txt` | `200`; `503` in a build without the screen |
 
 See [Keeping boards](../README.md#keeping-boards-and-their-history-iyuuboard).
 

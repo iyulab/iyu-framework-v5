@@ -6,6 +6,20 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A reader's page with an assistant that only answers.** `{prefix}/ui/view/{id}` shows the board as its readers see it — the publication, or the
+  earlier one the viewer falls back to — and, when an assistant is registered, a panel that answers questions about it and changes nothing. The page
+  offers questions made from the board's tiles, marks the tiles an answer quotes, and labels an answer given before the board's variables changed.
+  Its words follow the browser's language (Korean or English). A page of the same origin may frame it (`frame-ancestors 'self'`,
+  `X-Frame-Options: SAMEORIGIN`), so an application embeds a published board with one `<iframe>`; the other pages are still framed by nobody.
+- **`POST {prefix}/boards/{id}/published/turn`**: a turn about the publication in force, or (`?revision=`) an earlier publication. The route reads that
+  revision from the store as the board's context, and the turn only answers, whoever asks; nothing published is 404. The request body is a turn's.
+- **The assistant can read what the screen shows.** A page that draws a board offers the tool `read_view`: each tile's title and the values the viewer
+  drew, with the board's variables as the person set them (capped per tile and per board, and saying what was left out). The instructions tell the
+  model to answer from those values when they hold the answer, to keep the board's conditions when it reads data, and to answer in the language it
+  is asked in.
+
 ## [0.2.1] - 2026-12-17
 
 ### Fixed

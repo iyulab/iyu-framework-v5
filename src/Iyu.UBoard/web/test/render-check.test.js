@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAssistant } from '../src/agent-loop.js';
-import { MAX_RENDER_FIXES, inspectRendering, renderedForModel } from '../src/render-check.js';
+import { MAX_RENDER_FIXES, VIEW_ROWS, inspectRendering, readDrawn, renderedForModel } from '../src/render-check.js';
 import { workflowRules } from '../src/prompt.js';
 import { FIRST_PATCH, calls, json, makeWorld, recorder, say } from '../testkit/world.js';
 
@@ -244,4 +244,43 @@ test('a board that draws as read is listed, in a line a part, and nothing is ask
 test('the rules tell a model that may edit what `rendered` is; one that may only answer is told nothing of it', () => {
   assert.match(workflowRules({ canEdit: true }), /starts with `rendered`.*never state a number a tile does not show/s);
   assert.equal(workflowRules({ canEdit: false }).includes('rendered'), false);
+});
+
+// ---- what the board shows the person (the read_view tool)
+
+test('what the board shows is each tile with its title and the values the viewer drew, with the variables as chosen', async () => {
+  const many = { value: Array.from({ length: VIEW_ROWS + 6 }, (_, i) => ({ Id: i + 1, Name: `n${i}` })), '@odata.count': 640 };
+  const asked = [];
+  const reader = async url => {
+    asked.push(url);
+    return url.endsWith('/many') ? json(200, many) : fetcher(url.replace(/\?.*$/, ''));
+  };
+  const document = {
+    ...board(
+      {
+        note: { as: 'label', text: 'Sales overview' },
+        total: { as: 'stat', of: 'total', show: 'Total', title: 'Total' },
+        line: { as: 'chart.line', of: 'months', title: 'By month', x: 'Month', y: 'Revenue' },
+        long: { as: 'table', of: 'many', title: 'Orders' },
+        broken: { as: 'chart.bar', of: 'object', title: 'Broken', x: 'Month', y: 'Revenue' },
+      },
+      { total: read('total', { path: '/$data/total?r={{$region}}', fields: { Total: { at: '/value/0/Total' } } }), months: read('months', { list: '/value', key: 'Month' }), many: read('many', { list: '/value', key: 'Id' }), object: read('object', { list: '/value' }) },
+    ),
+    variables: { region: { default: 'All', options: ['All', 'East'] } },
+  };
+
+  const view = await readDrawn({ document, revision: 4, fetcher: reader, variables: { region: 'East' } });
+  const byId = Object.fromEntries(view.tiles.map(tile => [tile.id, tile]));
+
+  assert.equal(view.revision, 4);
+  assert.equal(view.variables.region, 'East');
+  assert.ok(asked.some(url => url.includes('r=East')), 'drawn with the variable the person chose, not its default');
+  assert.deepEqual(byId.note, { id: 'note', kind: 'label', text: 'Sales overview' });
+  assert.deepEqual({ title: byId.total.title, value: byId.total.value }, { title: 'Total', value: 1234.5 });
+  assert.deepEqual(byId.line.rows, [{ Month: '2026-01', Revenue: 10, Orders: 3 }, { Month: '2026-02', Revenue: 20, Orders: 4 }, { Month: '2026-03', Revenue: 40, Orders: 5 }], 'the rows as drawn, without annotations');
+  assert.equal(byId.long.rows.length, VIEW_ROWS);
+  assert.equal(byId.long.more, '6 more rows not listed');
+  assert.equal(byId.long.total, 640);
+  assert.match(byId.broken.problem, /list/);
+  assert.equal(byId.broken.rows, undefined, 'a tile that drew nothing has no values to guess from');
 });

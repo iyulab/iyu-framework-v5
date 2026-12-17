@@ -254,3 +254,33 @@ test('a board id with characters a path does not allow is one segment of every a
 
   assert.ok(seen.every(url => url.startsWith('/uboard/boards/a%20b%2Fc%3Fd')), seen.join(', '));
 });
+
+test("a reader's page sends the turn to the publication's route and offers what it shows as a tool that only reads", async () => {
+  const shown = { revision: 3, variables: { region: 'All' }, tiles: [{ id: 'month', title: 'Revenue by month', values: [{ M: 9, Revenue: 35360 }] }] };
+  const world = makeWorld({ model: [calls(['read_view', {}]), say('September, 35,360 — from "Revenue by month".')] });
+  const assistant = createAssistant(world.assistantDeps({ canEdit: false, turnUrl: '/uboard/boards/revenue/published/turn?revision=3', readView: async () => shown }));
+
+  const result = await assistant.send('Which month sold the most?');
+
+  assert.equal(result.reply, 'September, 35,360 — from "Revenue by month".');
+  const turns = world.requests.filter(r => r.url.includes('/turn'));
+  assert.ok(turns.length > 0 && turns.every(r => r.url === '/uboard/boards/revenue/published/turn?revision=3'), 'every round goes to the route the page named');
+  const [first, second] = world.modelRequests();
+  const offered = first.body.tools.map(t => t.function.name);
+  assert.equal(offered[0], 'read_view');
+  assert.ok(!offered.includes('patch_board'), 'nothing that edits');
+  assert.equal(/Call read_view before\s+anything else/.test(first.body.messages[0].content), true, 'the rules say when to use it');
+  assert.deepEqual(JSON.parse(second.body.messages.at(-1).content), shown, 'the tool answers with what the page shows');
+  assert.equal(world.boardWrites().length, 0);
+});
+
+test('a page that draws no board offers no read_view, and a model that asks for it is told there is no such tool', async () => {
+  const world = makeWorld({ model: [calls(['read_view', {}]), say('I cannot see the screen.')] });
+  const assistant = createAssistant(world.assistantDeps());
+
+  await assistant.send('What does the board show?');
+
+  const [first, second] = world.modelRequests();
+  assert.ok(!first.body.tools.some(t => t.function.name === 'read_view'));
+  assert.match(second.body.messages.at(-1).content, /no tool called read_view/);
+});

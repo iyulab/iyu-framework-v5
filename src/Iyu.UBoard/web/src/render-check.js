@@ -187,3 +187,57 @@ export function renderedDetail(inspection) {
   if (inspection.tiles.length === 0) return undefined;
   return wrong === 0 ? `drew as read: ${plural(inspection.tiles.length, 'tile', 'tiles')} checked` : `${plural(wrong, 'tile', 'tiles')} did not draw as intended`;
 }
+
+/** The most rows a tile's drawn values carry to the model, and the most tiles; past either, what is left out is said, not dropped silently. */
+export const VIEW_ROWS = 24;
+export const VIEW_TILES = 24;
+
+// A row as the person sees it: its fields without the service's annotations.
+const plainRow = row => (row && typeof row === 'object' ? Object.fromEntries(Object.entries(row).filter(([key]) => !key.startsWith('@'))) : row);
+
+/**
+ * What the board shows now, drawn as the viewer draws it with the variables the person has chosen: for each tile, its title and the
+ * values it drew (a stat's value, a chart's or table's rows), or why it drew none. This is what the read_view tool answers with — the
+ * numbers the person sees, so an answer can name them. Each distinct read is made once; a read that fails is that tile's problem.
+ */
+export async function readDrawn({ document, revision, fetcher, variables, now = () => Date.now() }) {
+  const read = cachedFetch(fetcher);
+  const given = { ...variableDefaults(document?.variables), ...variables };
+  const ids = Object.keys(document?.parts ?? {});
+  const tiles = [];
+  for (const id of ids.slice(0, VIEW_TILES)) {
+    const part = document.parts[id];
+    const tile = { id, kind: part.as, ...(part.title && { title: part.title }) };
+    if (readsOfPart(part).length === 0) {
+      if (part.text ?? part.title) tiles.push(part.text ? { ...tile, text: part.text } : tile);
+      continue;
+    }
+    const reads = [];
+    const adapters = [makeODataAdapter((path, rows, count, body) => reads.push({ path, rows, count, body }), read)];
+    const { _title, ...board } = tileBoard(document, id);
+    try {
+      const { picture } = await drawBoard(board, readerOf(adapters), { variables: given });
+      const resolved = await resolveDocument(picture, adapters, now());
+      for (const placed of placedIn(resolved)) {
+        const verdict = judge(part, placed.widget, reads, document);
+        if (verdict?.state === 'problem') { tile.problem = verdict.problem; break; }
+        const data = placed.widget.props?.data;
+        if (placed.widget.type === 'metric') tile.value = data?.value;
+        else if (Array.isArray(data)) {
+          tile.rows = data.slice(0, VIEW_ROWS).map(plainRow);
+          if (data.length > VIEW_ROWS) tile.more = `${data.length - VIEW_ROWS} more rows not listed`;
+          if (reads[0]?.count !== undefined && reads[0].count !== data.length) tile.total = reads[0].count;
+        }
+      }
+    } catch (error) {
+      tile.problem = `it could not be drawn: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    tiles.push(tile);
+  }
+  return {
+    revision,
+    variables: Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined)),
+    tiles,
+    ...(ids.length > VIEW_TILES && { more: `${ids.length - VIEW_TILES} more tiles not listed` }),
+  };
+}

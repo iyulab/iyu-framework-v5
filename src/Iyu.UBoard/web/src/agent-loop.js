@@ -83,11 +83,23 @@ const READ_CATALOG = {
   },
 };
 
+// What the person sees now, read from the page: offered only by a page that has drawn a board (deps.readView).
+const READ_VIEW = {
+  type: 'function',
+  function: {
+    name: 'read_view',
+    description:
+      'What the person sees on the screen right now: the revision shown, the values chosen for the board variables, and for each tile its title and the values the viewer drew (or that it could not draw). Call it first for a question about what the board shows.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
+};
+
 /**
  * The tool definitions a request carries: the board tools of the session plus the two that read data. A person who may not edit the board is
  * offered none that edits it; a host with no source catalog is offered no data tools (nothing could say what may be read).
  */
-export const toolDefinitions = (session, { canEdit = true, catalog = true } = {}) => [
+export const toolDefinitions = (session, { canEdit = true, catalog = true, view = false } = {}) => [
+  ...(view ? [READ_VIEW] : []),
   ...(catalog ? [READ_CATALOG, QUERY_DATA] : []),
   ...session.functionTools.filter(tool => canEdit || !MUTATING.has(tool.function.name)),
 ];
@@ -235,6 +247,8 @@ export function boardReadProblem(document, catalog) {
  *   maxRounds  most model calls in one turn (default 10)
  *   inspect    (args) => Promise<{ tiles }> — reads back what a saved edit drew (default: render-check.js); false: the edit's result carries no `rendered`
  *   inspectTimeoutMs  how long that look may take before the edit's result is given without it (default 10000)
+ *   turnUrl    where the turn goes (default: the board's turn route; a reader's page gives the publication's)
+ *   readView   () => Promise<object> | object — what the page shows now (the read_view tool); none: the tool is not offered
  *   signal     an AbortSignal for the requests (a turn may bring its own: `send(text, { signal })` — the person pressed stop)
  */
 export function createAssistant(deps) {
@@ -514,6 +528,7 @@ ${text}`);
     }
 
     async function runTool(step, name, args) {
+      if (name === 'read_view') return result(JSON.stringify(await deps.readView()));
       if (name === 'read_catalog') return runCatalog(step);
       if (name === 'query_data') return runQuery(step, step.query);
       return runBoardTool(step, name, args);
@@ -590,7 +605,7 @@ ${text}`);
         try {
           if (item.parseError) outcome = result({ error: 'the arguments were not valid JSON' }, true);
           else if (item.name === 'query_data' && !step.query) outcome = result({ error: queryFromArguments(item.args).error }, true);
-          else if (!['read_catalog', 'query_data'].includes(item.name) && !session.tools[item.name]) outcome = result({ error: `no tool called ${item.name}` }, true);
+          else if (!['read_catalog', 'query_data', ...(deps.readView ? ['read_view'] : [])].includes(item.name) && !session.tools[item.name]) outcome = result({ error: `no tool called ${item.name}` }, true);
           else outcome = await runTool(step, item.name, item.args ?? {});
         } catch (error) {
           outcome = result({ error: error instanceof Error ? error.message : String(error) }, true);
@@ -641,11 +656,11 @@ ${text}`);
   }
 
   // ---- the host's turn route
-  const declared = () => toolDefinitions(session, { canEdit, catalog: hasCatalog }).map(tool => ({ name: tool.function.name, description: tool.function.description, schema: tool.function.parameters, edits: MUTATING.has(tool.function.name) })); // the host offers a person who may only view just the ones that do not edit
+  const declared = () => toolDefinitions(session, { canEdit, catalog: hasCatalog, view: Boolean(deps.readView) }).map(tool => ({ name: tool.function.name, description: tool.function.description, schema: tool.function.parameters, edits: MUTATING.has(tool.function.name) })); // the host offers a person who may only view just the ones that do not edit
   // The page sends the conversation and its tools, never the instructions: the host writes those from the board as it keeps it (every
   // change is saved before the next round, so the host's board is the one the model works on).
   const turnRequest = body =>
-    host(`${endpoints.boards}/${encodeURIComponent(deps.board.id)}/turn`, {
+    host(deps.turnUrl ?? `${endpoints.boards}/${encodeURIComponent(deps.board.id)}/turn`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ history: messages, tools: declared(), ...body }),
@@ -706,6 +721,7 @@ const MODEL_FAILURES = {
 };
 
 function kindFor(name) {
+  if (name === 'read_view') return 'read';
   if (name === 'read_catalog') return 'catalog';
   if (name === 'query_data') return 'query';
   if (MUTATING.has(name)) return 'board';
@@ -713,6 +729,7 @@ function kindFor(name) {
 }
 
 function labelFor(name, args, rejections) {
+  if (name === 'read_view') return 'Read what the board shows';
   if (name === 'read_catalog') return 'Read the catalog';
   if (name === 'query_data') return `Queried ${typeof args?.entity === 'string' ? args.entity : 'the data'}`;
   if (MUTATING.has(name)) return rejections > 1 ? 'Retried twice' : rejections > 0 ? 'Retried once' : 'Edited the board';

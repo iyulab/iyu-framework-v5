@@ -3281,6 +3281,9 @@ its editors wrote, so an implementation gives it to the model as a message, wher
 it refuses a history that carries instructions of its own or a tool call answered other than once. Each turn is asked of `IBoardAccess` first: a board the caller may not view is 404, and a caller who may view but not edit gets an
 answer-only turn — the assistant is offered only the tools declared `"edits": false`, and the answer carries `"answerOnly": true`. That is
 the screen's own declaration, so it keeps an edit from being offered rather than preventing one; the save is what is refused (403).
+`POST {prefix}/boards/{id}/published/turn` is the same turn about the board as its readers see it: the context is the publication in force — or, with
+`?revision=`, an earlier publication a page fell back to because it could not draw the newest — read from the store by the route, never named by the
+request, and the turn only answers, whoever asks. Nothing published, or a revision that never was, is 404.
 `Iyu.UBoard.IronHive` is an implementation over `IronHive.Agent` and the host's model connection: `services.AddIyuUBoardIronHive()` beside
 `services.AddIyuAI(…).UseIronHive(…)` (see «Connecting a model») — the address, key, model, reply limit and guard are the connection's, the same for
 every AI feature of the host, and the host does not start without one. Each call is marked with the purpose `board-assistant`.
@@ -3295,7 +3298,12 @@ Delete for the people `IBoardAccess` lets do them (a delete asks first and takes
 assistant saves an edit the screen draws the parts it touched the way the viewer does and hands the assistant what each one drew, so a total that comes out empty or a
 chart over a field its rows do not have is corrected in the same turn instead of being left for the person to find. A page is 404 for a person who may not
 view the board, the same as for a board that is not there, and carries a restrictive `Content-Security-Policy` (its own host only, no inline script, no
-framing). `Screen("/odata")` names where the host serves its OData if it is not `/$data`. The screen is built from web sources when the package is built, with Node.js
+framing). `{prefix}/ui/view/{id}` is the reader's page: the publication (or the earlier one the viewer falls back to), and — when an assistant
+is registered — a panel that only answers, about that publication, through the published turn. It hands the assistant a tool that reads what the screen
+shows (each tile's drawn values, with the board's variables as the person set them), so an answer can quote the numbers on screen and the tiles it came
+from are marked. Its words follow the browser's language (Korean or English); the assistant answers in the language it is asked in. It is the one page a
+page of the same origin may frame (`frame-ancestors 'self'`, `X-Frame-Options: SAMEORIGIN`), so an application shows a published board inside its own
+page with one `<iframe>`; another site may not. `Screen("/odata")` names where the host serves its OData if it is not `/$data`. The screen is built from web sources when the package is built, with Node.js
 22.12 or later, and embedded; a build without Node.js still builds and runs, but has no screen — its routes answer 503 and the host logs it at start — and
 `dotnet pack` refuses to make the package without one. The notices of the packages the screen is made of are at `{prefix}/ui/third-party-notices.txt` and in
 the package as `THIRD-PARTY-NOTICES.txt`.

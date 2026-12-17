@@ -4,11 +4,12 @@
 
 const meta = name => document.querySelector(`meta[name="${name}"]`)?.getAttribute('content') ?? undefined;
 
-/** What the server wrote into the page: the routes' prefix, and the board this page is for (none on the list). */
+/** What the server wrote into the page: the routes' prefix, the board this page is for (none on the list), and whether it is the reader's page. */
 export function pageConfig(read = meta) {
   return {
     prefix: (read('uboard-prefix') ?? '/uboard').replace(/\/+$/, ''),
     board: read('uboard-board') || undefined,
+    view: read('uboard-view') === 'published',
   };
 }
 
@@ -17,6 +18,13 @@ export const endpointsFor = prefix => ({ catalog: `${prefix}/catalog`, boards: `
 
 /** The address of a board's page. An id is one path segment, whatever characters it holds. */
 export const boardPage = (endpoints, id) => `${endpoints.screen}/boards/${encodeURIComponent(id)}`;
+
+/** The address of a board's reader page: the publication, and the assistant only to answer. */
+export const viewPage = (endpoints, id) => `${endpoints.screen}/view/${encodeURIComponent(id)}`;
+
+/** Where the turn on a board's publication goes; `revision` names an earlier publication the page fell back to. */
+export const publishedTurnUrl = (endpoints, id, revision) =>
+  `${endpoints.boards}/${encodeURIComponent(id)}/published/turn${revision === undefined ? '' : `?revision=${revision}`}`;
 
 /** A new board's id from the name the person typed: words and digits joined by dashes, with a short random tail so two boards of one name do not meet. */
 export function newBoardId(name, random = Math.random) {

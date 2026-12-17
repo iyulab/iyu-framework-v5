@@ -92,7 +92,7 @@ function build() {
 async function startHost(port, work, modelUrl) {
   const app = join(work, 'app');
   cpSync(join(sample, 'bin/Debug/net10.0'), app, { recursive: true });
-  const child = spawn('dotnet', [join(app, 'BoardChat.dll'), '--urls', `http://127.0.0.1:${port}`, '--Database', join(work, 'boardchat.db')], {
+  const child = spawn('dotnet', [join(app, 'BoardChat.dll'), '--urls', `http://127.0.0.1:${port}`, '--Database', join(work, 'boardchat.db'), '--SampleBoard', 'false'], {
     cwd: app,
     env: { ...process.env, Model__BaseUrl: modelUrl, Model__ApiKey: HOST_KEY, Model__Name: MODEL_NAME, ASPNETCORE_ENVIRONMENT: 'Production' },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -827,6 +827,43 @@ async function main() {
       check(await page.locator('[data-testid=grid] .tile').count() > 0, 'an earlier publication is shown');
       await page.waitForTimeout(500);
       await shot(page, 'fallback');
+    });
+
+    await step("the reader's page: the publication this viewer can draw, a panel that only answers about it, the turn on the publication's route, and what the screen shows read by a tool", async () => {
+      const readOnly = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-US', extraHTTPHeaders: { 'X-Sample-User': 'viewer' } });
+      await watch(readOnly);
+      const reader = await readOnly.newPage();
+      watchConsole(reader);
+      const turns = [];
+      reader.on('request', request => request.url().includes('/turn') && turns.push(request.url()));
+      const opened = await reader.goto(`${origin}${SCREEN}/view/${boardId}`);
+      equal(opened.headers()['x-frame-options'], 'SAMEORIGIN', 'a page of the same origin may frame it');
+      check(opened.headers()['content-security-policy'].includes("frame-ancestors 'self'"), 'and only one of the same origin');
+      await reader.waitForSelector('[data-testid=view][data-view-state=fell-back]');
+      check((await reader.textContent('[data-testid=fallback-banner]')).includes('cannot be drawn here'), 'the reader is told an earlier publication is shown');
+      const shown = Number((await reader.textContent('[data-testid=pill-published]')).replace(/\D/g, ''));
+      check(await reader.locator('[data-testid=grid] .tile').count() > 0, 'the publication is drawn');
+      equal(await reader.locator('header [data-act=publish], header [data-act=history]').count(), 0, 'nothing to manage on a reader\'s page');
+      check(await reader.locator('.chips .chip').count() >= 2, 'the opening offers questions made from the tiles');
+      for (let i = 0; i < 40 && !(await reader.textContent('[data-testid=grid]')).includes('Delta Max'); i++) await sleep(250);
+      model.load([calls(['read_view', {}]), say('Delta Max sold the most.')]);
+      const before = model.requests.length;
+      await reader.locator('u-prompt textarea').fill('Which product sold the most?');
+      await reader.locator('u-prompt textarea').press('Enter');
+      await reader.waitForFunction(() => document.querySelectorAll('[data-testid=reply]').length > 1 && !document.querySelector('u-prompt').loading, null, { timeout: 30000 });
+      check(turns.length >= 2 && turns.every(url => url.endsWith(`/boards/${boardId}/published/turn?revision=${shown}`)), `every round names the publication shown: ${turns.join(' ')}`);
+      const sent = model.requests.slice(before);
+      equal(sent.length, 2, 'the model was asked twice: the question, then with what the screen shows');
+      const offered = sent[0].body.tools.map(tool => tool.function.name);
+      check(offered.includes('read_view') && !offered.includes('patch_board'), `read_view is offered and nothing that edits: ${offered.join(', ')}`);
+      const view = JSON.parse(sent[1].body.messages.at(-1).content);
+      equal(view.revision, shown, 'what the screen shows is the revision drawn');
+      check(view.tiles.some(tile => JSON.stringify(tile.rows ?? []).includes('Delta Max')), 'with the values the viewer drew');
+      check(!JSON.stringify(sent[0].body.messages).includes('"colour"'), 'the model was given the publication shown, not the newest one');
+      equal(await reader.locator('[data-testid=answer-only]').count(), 1, 'the answer is labelled');
+      await reader.waitForTimeout(300);
+      await stateShot(reader, 'view-answer');
+      await readOnly.close();
     });
 
     await step('the route turns away what a page may not send, and the model is not asked', async () => {

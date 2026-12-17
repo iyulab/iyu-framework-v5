@@ -36,7 +36,11 @@ export function History({ revisions, current, published, can, onClose, onPublish
 }
 
 /** What readers see: the published revision, or the newest earlier publication this viewer accepts, with a word that it is not the latest. */
-export function Reader({ id, api, tick, adapters, answers }) {
+/**
+ * The publication a reader sees: the one in force, or — when this viewer refuses it — the newest earlier one it accepts. `{ state }` is
+ * loading, unpublished, published, fell-back (with `refused`) or nothing-usable; the ones that draw carry `revision` and `document`.
+ */
+export function usePublication(api, id, tick) {
   const [shown, setShown] = useState({ state: 'loading' });
   useEffect(() => {
     let live = true;
@@ -52,6 +56,11 @@ export function Reader({ id, api, tick, adapters, answers }) {
     })();
     return () => { live = false; };
   }, [api, id, tick]);
+  return shown;
+}
+
+export function Reader({ id, api, tick, adapters, answers }) {
+  const shown = usePublication(api, id, tick);
   return (
     <div className="cbody" data-testid="reader" data-reader-state={shown.state}>
       {shown.state === 'fell-back' ? (

@@ -1,19 +1,29 @@
 // The canvas: the board drawn as tiles. Each part of the board is drawn by U-Board's own viewer (one small board per tile, so a
 // tile can wear its «edited in r3» mark, its loading skeleton and its empty-result explanation); the tile's place and width
 // are the board layout's own.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { BoardView } from '@iyulab/u-board/viewer';
 import { gridItems, readsOfPart, tileBoard } from './tile-board.js';
 import { choosable, fillVariables, pageNote, variableDefaults } from './variables.js';
 
-function Tile({ id, span, part, board, mark, revision, loading, emptyNote, count, rows, askedPath, adapters, variables, flat, selected, onSelect }) {
+/** The words a tile says on its own; a page in another language hands in its own. */
+export const TILE_WORDS = {
+  updating: 'updating…',
+  edited: (mark, revision) => `${mark} in r${revision}`,
+  noData: title => `No data for “${title}”`,
+  noDataHint: 'Nothing matches yet. The tile fills in when data appears.',
+  pageChosen: 'One server page · the page is chosen above the board',
+  pageFixed: 'One server page · rows are not paged further',
+};
+
+function Tile({ id, span, part, board, mark, revision, loading, emptyNote, count, rows, askedPath, adapters, variables, flat, selected, onSelect, words = TILE_WORDS }) {
   const hasSkip = /[?&]\$skip=/.test(askedPath ?? '');
   const stable = useMemo(() => {
     const { _title, ...clean } = board;
     return clean;
   }, [JSON.stringify(board)]); // eslint-disable-line react-hooks/exhaustive-deps
   const edited = Boolean(mark) && !loading;
-  const badge = loading ? <span className="pill new">updating…</span> : edited ? <span className="pill new">{mark} in r{revision}</span> : null;
+  const badge = loading ? <span className="pill new">{words.updating}</span> : edited ? <span className="pill new">{words.edited(mark, revision)}</span> : null;
   const isLabel = part.as === 'label';
   const isStat = part.as === 'stat';
   return (
@@ -31,14 +41,14 @@ function Tile({ id, span, part, board, mark, revision, loading, emptyNote, count
       ) : emptyNote ? (
         <div className="overlay-empty" data-empty="true">
           <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--faint)" strokeWidth="1.6"><circle cx="12" cy="12" r="9" /><path d="M8 12h8" /></svg>
-          <h2>No data for “{part.title ?? id}”</h2>
-          <p>Nothing matches yet. The tile fills in when data appears.</p>
+          <h2>{words.noData(part.title ?? id)}</h2>
+          <p>{words.noDataHint}</p>
         </div>
       ) : (
         <div className="tbody"><BoardView board={stable} adapters={adapters} variables={variables} /></div>
       )}
       {!loading && !emptyNote && part.as === 'table' && count !== undefined && (
-        <div className="foot" data-testid="page-note"><span>{pageNote(askedPath, rows, count) ?? `${rows ?? '?'} of ${Number(count).toLocaleString('en-US')}`}</span><span>{hasSkip ? 'One server page · the page is chosen above the board' : 'One server page · rows are not paged further'}</span></div>
+        <div className="foot" data-testid="page-note"><span>{pageNote(askedPath, rows, count) ?? `${rows ?? '?'} of ${Number(count).toLocaleString('en-US')}`}</span><span>{hasSkip ? words.pageChosen : words.pageFixed}</span></div>
       )}
     </section>
   );
@@ -62,7 +72,8 @@ function VariableBar({ variables, values, onChoose }) {
   );
 }
 
-export function Tiles({ document, adapters, changed = {}, revision, loadIds = [], answers = {}, variables, flat, selected = [], onSelect }) {
+/** `onVariables(values)` hears the values the board's variables take now — the person's choices over the defaults — whenever they change. */
+export function Tiles({ document, adapters, changed = {}, revision, loadIds = [], answers = {}, variables, flat, selected = [], onSelect, onVariables, words }) {
   const [chosen, setChosen] = useState({});
   const defaults = useMemo(() => variableDefaults(document?.variables), [JSON.stringify(document?.variables)]); // eslint-disable-line react-hooks/exhaustive-deps
   // A choice the board no longer offers (its options changed) falls back to the default.
@@ -71,6 +82,8 @@ export function Tiles({ document, adapters, changed = {}, revision, loadIds = []
     for (const { name, options } of choosable(document?.variables)) if (options.includes(chosen[name])) kept[name] = chosen[name];
     return { ...defaults, ...kept, ...variables };
   }, [defaults, chosen, variables, JSON.stringify(document?.variables)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const told = JSON.stringify(values);
+  useEffect(() => { onVariables?.(values); }, [told, onVariables]); // eslint-disable-line react-hooks/exhaustive-deps
   const items = gridItems(document);
   if (!document || !items) return document ? <BoardView board={document} adapters={adapters} variables={values} /> : null;
   return (
@@ -101,6 +114,7 @@ export function Tiles({ document, adapters, changed = {}, revision, loadIds = []
               flat={flat}
               selected={selected.includes(id)}
               onSelect={onSelect}
+              words={words}
             />
           );
         })}
