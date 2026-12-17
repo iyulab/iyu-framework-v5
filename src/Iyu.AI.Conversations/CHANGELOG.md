@@ -5,6 +5,8 @@ other `Iyu.*` packages. Format: [Keep a Changelog](https://keepachangelog.com/en
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-18
+
 ### Added
 
 - `Iyu.AI.Conversations`: a person's conversations with an AI. `AddIyuAIConversations()` registers the layer and

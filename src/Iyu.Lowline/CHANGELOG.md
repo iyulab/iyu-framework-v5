@@ -15,6 +15,8 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-18
+
 ### Added
 
 - **A refusal about one field names the field and why.** `LowlineRouteRefusal` carries `Field` (the field, by its name in

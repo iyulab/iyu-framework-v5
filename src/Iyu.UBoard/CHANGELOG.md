@@ -6,6 +6,8 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-18
+
 ### Breaking
 
 - **`BoardAction.View` no longer shows the draft; `BoardAction.ViewDraft` does** (🔇 no build-time signal). A person who may `View` a board
