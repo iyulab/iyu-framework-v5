@@ -31,6 +31,8 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+## [0.63.0] - 2026-12-18
+
 **Packages affected:** `Iyu.UBoard.MainServer` · `Iyu.Notifications.EntityFrameworkCore` (a source file moved; nothing it does changed) · `Iyu.Lowline.EntityFrameworkCore` (the version of `Iyu.Lowline` it needs).
 
 ### Added
