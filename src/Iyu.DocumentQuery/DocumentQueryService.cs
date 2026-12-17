@@ -13,7 +13,10 @@ public sealed record DocumentCitation(string DocumentId, string Title, string Sc
 /// <param name="Failed">Documents that could not be repaired; the next pass tries again.</param>
 /// <param name="Skipped">True when the pass did not run: another process held the lock, or the index is closed.</param>
 /// <param name="Reason">Why the pass did not run.</param>
-public sealed record DocumentReconcileResult(int Checked, int Repaired, int Failed, bool Skipped = false, string? Reason = null);
+/// <param name="Reembedded">
+/// Passages embedded again because the configured embedding model changed (see <see cref="IDocumentIndex.SwitchModelAsync"/>); 0 otherwise.
+/// </param>
+public sealed record DocumentReconcileResult(int Checked, int Repaired, int Failed, bool Skipped = false, string? Reason = null, int Reembedded = 0);
 
 /// <summary>Options of <see cref="DocumentQueryService"/>.</summary>
 public sealed class DocumentQueryOptions
@@ -108,14 +111,33 @@ public sealed class DocumentQueryService(
 
     /// <summary>
     /// Compares every document in use with the index and writes again the ones that differ. One process at a time runs it (the index's
-    /// lock); a failing document does not stop the others.
+    /// lock); a failing document does not stop the others. When the configured embedding model has changed it first moves the index to
+    /// it (<see cref="IDocumentIndex.SwitchModelAsync"/>) — search stays closed until that is done, and an unfinished move is continued by
+    /// the next pass.
     /// </summary>
     public async Task<DocumentReconcileResult> ReconcileAsync(CancellationToken cancellationToken = default)
     {
         var state = await index.CheckAsync(cancellationToken);
-        if (!state.Open) return new DocumentReconcileResult(0, 0, 0, Skipped: true, state.Reason);
+        if (!state.Open && !state.ModelChanged) return new DocumentReconcileResult(0, 0, 0, Skipped: true, state.Reason);
         await using var held = await index.TryLockReconcileAsync(cancellationToken);
         if (held is null) return new DocumentReconcileResult(0, 0, 0, Skipped: true, "another process is reconciling");
+
+        var reembedded = 0;
+        if (!state.Open)
+        {
+            try
+            {
+                reembedded = await index.SwitchModelAsync(cancellationToken);
+                _log.LogInformation("The document index moved to the configured embedding model: {Passages} passage(s) embedded again", reembedded);
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                _log.LogWarning(e, "The document index could not be moved to the configured embedding model; the next reconcile continues");
+                return new DocumentReconcileResult(0, 0, 0, Skipped: true, $"the move to the configured embedding model did not finish: {e.GetType().Name}");
+            }
+            state = await index.CheckAsync(cancellationToken);
+            if (!state.Open) return new DocumentReconcileResult(0, 0, 0, Skipped: true, state.Reason, reembedded);
+        }
 
         int @checked = 0, repaired = 0, failed = 0;
         string? after = null;
@@ -139,7 +161,7 @@ public sealed class DocumentQueryService(
                 }
             }
         }
-        return new DocumentReconcileResult(@checked, repaired, failed);
+        return new DocumentReconcileResult(@checked, repaired, failed, Reembedded: reembedded);
     }
 
     /// <summary>

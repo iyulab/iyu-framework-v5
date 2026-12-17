@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking** (index adapters): `IDocumentIndex` has `SwitchModelAsync`, and `IndexState` has `ModelChanged` (made by
+  `IndexState.OtherModel(reason)`). An adapter of your own adds the method; one whose store cannot move to another embedding model
+  throws from it and keeps reporting `IndexState.Closed`.
+- Changing the embedding model no longer leaves search closed until someone rebuilds the index by hand. The next reconcile pass moves
+  the index to the configured model: every stored passage is embedded again beside the old vectors, the new ones become the searched set
+  in one step, and the old ones are removed. Search stays closed and the index refuses saves until then; a move that does not finish
+  keeps the old vectors and is continued by the next pass. `DocumentReconcileResult.Reembedded` counts the passages embedded again.
+- `Iyu.DocumentQuery.FluxIndex` depends on FluxIndex 0.112.0 (was 0.111.0), which keeps one embedding space per model.
+
 ## [0.1.0] - 2026-12-15
 
 ### Added

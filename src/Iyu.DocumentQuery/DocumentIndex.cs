@@ -9,11 +9,18 @@ public sealed record IndexHit(string Id, string DocumentId, int Seq, string? Hea
 /// <summary>Whether the index can be searched now.</summary>
 /// <param name="Open">False closes search: it returns no evidence instead of evidence that may be wrong.</param>
 /// <param name="Reason">Why it is closed — for logs, never shown to a caller.</param>
-public sealed record IndexState(bool Open, string? Reason = null)
+/// <param name="ModelChanged">
+/// True when it is closed only because the stored vectors were made by another embedding model than the configured one, and
+/// <see cref="IDocumentIndex.SwitchModelAsync"/> can move them to the configured one.
+/// </param>
+public sealed record IndexState(bool Open, string? Reason = null, bool ModelChanged = false)
 {
     public static readonly IndexState Ready = new(true);
 
     public static IndexState Closed(string reason) => new(false, reason);
+
+    /// <summary>Closed until the index is moved to the configured embedding model (<see cref="IDocumentIndex.SwitchModelAsync"/>).</summary>
+    public static IndexState OtherModel(string reason) => new(false, reason, ModelChanged: true);
 }
 
 /// <summary>
@@ -42,6 +49,15 @@ public interface IDocumentIndex
 
     /// <summary>Whether search is open now (the store is reachable, the stored vectors were made by the current embedding model, …).</summary>
     Task<IndexState> CheckAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Moves the index to the configured embedding model after <see cref="CheckAsync"/> reported <see cref="IndexState.ModelChanged"/>:
+    /// every stored passage is embedded again with it, the new vectors become the ones searched, and the old ones are removed. Search stays
+    /// closed until it returns. A failure leaves the old vectors in use and what was embedded so far kept, so calling it again continues.
+    /// The reconcile pass calls it while holding the reconcile lock.
+    /// </summary>
+    /// <returns>The passages embedded by this call (0 when the index was already on the configured model).</returns>
+    Task<int> SwitchModelAsync(CancellationToken cancellationToken);
 
     /// <summary>
     /// Takes the lock that lets one process reconcile at a time, or returns null when another holds it. Disposing the result releases it.

@@ -137,14 +137,37 @@ public sealed class FluxIndexDocumentIndexTests(VectorDatabase db) : IClassFixtu
     }
 
     [PostgreSqlFact]
-    public async Task Search_closes_when_the_index_was_built_with_another_embedding_model()
+    public async Task A_changed_embedding_model_closes_search_until_reconcile_moves_the_index_to_it()
     {
         // A database of its own: the recorded model is the store's, and the other tests use the shared one's.
         var own = new VectorDatabase();
         await own.InitializeAsync();
         try
         {
-            await ModelSwitchAsync(own);
+            var source = new MemoryDocumentSource();
+            source.Put(new SourceDocument("rules", "Rules", "hr", "Overtime is paid at 150 percent."));
+            source.Put(new SourceDocument("leave", "Leave", "hr", "# Annual\nAnnual leave is 15 days.\n# Sick\nSick leave needs a note."));
+            await using (var first = own.Index("model-a"))
+                Assert.Equal(new DocumentReconcileResult(2, 2, 0), await Service(source, first).ReconcileAsync());
+
+            await using var second = own.Index("model-b");
+            var state = await second.CheckAsync(default);
+            Assert.False(state.Open);
+            Assert.True(state.ModelChanged);
+            Assert.Contains("model-a", state.Reason);
+            Assert.Empty(await Service(source, second).SearchAsync("overtime", ["hr"]));
+            source.Put(new SourceDocument("rules", "Rules", "hr", "Overtime is paid at 200 percent."));
+            await Assert.ThrowsAnyAsync<Exception>(() => Service(source, second).SyncAsync("rules"));   // no model-b vectors among model-a's
+
+            var moved = await Service(source, second).ReconcileAsync();
+            Assert.Equal(new DocumentReconcileResult(2, 1, 0, Reembedded: 3), moved);   // three passages moved, then the save it refused
+            Assert.True((await second.CheckAsync(default)).Open);
+            Assert.Contains(await Service(source, second).SearchAsync("overtime percent", ["hr"]), c => c.DocumentId == "rules");
+            Assert.Equal(0L, await ScalarAsync(own, "SELECT count(*) FROM vectors"));   // model-a's space (the first one) is emptied
+            Assert.Equal(1L, await ScalarAsync(own, "SELECT count(*) FROM fluxindex_vector_identity WHERE store_key <> 'vectors:active'"));
+
+            await using var third = own.Index("model-b");      // a restart on the same model finds it current
+            Assert.True((await third.CheckAsync(default)).Open);
         }
         finally
         {
@@ -152,19 +175,32 @@ public sealed class FluxIndexDocumentIndexTests(VectorDatabase db) : IClassFixtu
         }
     }
 
-    private static async Task ModelSwitchAsync(VectorDatabase own)
+    private static async Task<long> ScalarAsync(VectorDatabase own, string sql)
     {
-        var source = new MemoryDocumentSource();
-        source.Put(new SourceDocument("rules", "Rules", "hr", "Overtime is paid at 150 percent."));
-        await using (var first = own.Index("model-a"))
-            await Service(source, first).SyncAsync("rules");
+        await using var connection = new NpgsqlConnection(own.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
 
-        await using var second = own.Index("model-b");
-        var state = await second.CheckAsync(default);
-        Assert.False(state.Open);
-        Assert.Contains("model-a", state.Reason);
-        Assert.Empty(await Service(source, second).SearchAsync("overtime", ["hr"]));
-        Assert.True((await Service(source, second).ReconcileAsync()).Skipped);
+    [PostgreSqlFact]
+    public async Task Overlapping_first_calls_on_a_new_database_do_not_exhaust_the_default_pool()
+    {
+        var own = new VectorDatabase();
+        await own.InitializeAsync();
+        try
+        {
+            await using var index = own.Index();
+            var check = index.CheckAsync(default);
+            var read = index.GetPassageIdsAsync("x", default);
+            var state = await check;
+            Assert.True(state.Open, state.Reason);
+            Assert.Empty(await read);
+        }
+        finally
+        {
+            await own.DisposeAsync();
+        }
     }
 
     [PostgreSqlFact]

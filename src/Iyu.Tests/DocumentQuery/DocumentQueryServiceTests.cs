@@ -67,6 +67,18 @@ internal sealed class MemoryDocumentIndex : IDocumentIndex
 
     public Task<IndexState> CheckAsync(CancellationToken cancellationToken) => Task.FromResult(State);
 
+    public int Switches { get; private set; }
+    /// <summary>When set, a model switch throws it and leaves the state as it was.</summary>
+    public Exception? SwitchFails { get; set; }
+
+    public Task<int> SwitchModelAsync(CancellationToken cancellationToken)
+    {
+        Switches++;
+        if (SwitchFails is { } e) throw e;
+        State = IndexState.Ready;
+        return Task.FromResult(Passages.Count);
+    }
+
     public Task<IAsyncDisposable?> TryLockReconcileAsync(CancellationToken cancellationToken) =>
         Task.FromResult<IAsyncDisposable?>(LockHeld ? null : new Released());
 
@@ -285,6 +297,47 @@ public sealed class DocumentQueryServiceTests
         _index.State = IndexState.Closed("pgvector too old");
         Assert.Equal("pgvector too old", (await Service().ReconcileAsync()).Reason);
         Assert.Empty(_index.Passages);
+        Assert.Equal(0, _index.Switches);                     // a closed index that is not a model change is not moved
+    }
+
+    [Fact]
+    public async Task Reconcile_moves_an_index_built_with_another_model_first_and_search_stays_closed_until_then()
+    {
+        _source.Put(Travel());
+        var service = Service();
+        await service.SyncAsync("travel");
+        _index.State = IndexState.OtherModel("model-a, now model-b");
+        Assert.Empty(await service.SearchAsync("hotel", ["hr"]));
+        Assert.Equal(0, _index.Switches);                     // search never starts the move
+
+        _index.LockHeld = true;
+        Assert.True((await service.ReconcileAsync()).Skipped);
+        Assert.Equal(0, _index.Switches);                     // nor does a pass that lost the lock
+        _index.LockHeld = false;
+
+        var result = await service.ReconcileAsync();
+        Assert.Equal(new DocumentReconcileResult(1, 0, 0, Reembedded: _index.Passages.Count), result);
+        Assert.Equal(1, _index.Switches);
+        Assert.NotEmpty(await service.SearchAsync("hotel", ["hr"]));
+    }
+
+    [Fact]
+    public async Task An_unfinished_model_move_skips_the_pass_and_the_next_pass_continues_it()
+    {
+        _source.Put(Travel());
+        var service = Service();
+        await service.SyncAsync("travel");
+        _index.State = IndexState.OtherModel("model-a, now model-b");
+        _index.SwitchFails = new IOException("store unavailable");
+
+        var failed = await service.ReconcileAsync();
+        Assert.True(failed.Skipped);
+        Assert.Contains("IOException", failed.Reason);
+        Assert.False((await _index.CheckAsync(default)).Open);
+
+        _index.SwitchFails = null;
+        Assert.False((await service.ReconcileAsync()).Skipped);
+        Assert.Equal(2, _index.Switches);
     }
 
     [Fact]

@@ -134,7 +134,8 @@ A result column of a type the executor cannot carry is `invalid_query`. See
 
 ## Evidence from documents (`Iyu.DocumentQuery`, `Iyu.DocumentQuery.FluxIndex`)
 
-PostgreSQL with pgvector 0.8 or later; search closes on an older one or on an embedding-model mismatch. A
+PostgreSQL with pgvector 0.8 or later; search closes on an older one, and after an embedding-model change until
+the next reconcile has embedded every passage again (no search answers from the old model meanwhile). A
 document id may not contain `:`. Reconciliation runs every 10 minutes, 100 documents at a time. There is no
 unfiltered search. See [Evidence from documents](../README.md#evidence-from-documents-iyudocumentquery).
 

@@ -1,14 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>The FluxIndex index for Iyu.DocumentQuery, on FluxIndex's PostgreSQL (pgvector) store: a connection pool of its own and small, search filtered by the caller's scopes on the server, and search closed — with a logged reason — when pgvector is too old for filtered search or when the stored vectors were made by another embedding model than the configured one.</Description>
+    <Description>The FluxIndex index for Iyu.DocumentQuery, on FluxIndex's PostgreSQL (pgvector) store: a connection pool of its own and small, search filtered by the caller's scopes on the server, search closed — with a logged reason — when pgvector is too old for filtered search, and a change of embedding model carried out by the next reconcile, which embeds every passage again beside the old vectors and switches to them in one step.</Description>
     <PackageTags>iyu;ai;rag;fluxindex;pgvector;postgresql</PackageTags>
     <RootNamespace>Iyu.DocumentQuery.FluxIndex</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="FluxIndex.SDK" Version="0.111.0" />
-    <PackageReference Include="FluxIndex.Storage.PostgreSQL" Version="0.111.0" />
+    <PackageReference Include="FluxIndex.SDK" Version="0.112.0" />
+    <PackageReference Include="FluxIndex.Storage.PostgreSQL" Version="0.112.0" />
   </ItemGroup>
 
   <ItemGroup>

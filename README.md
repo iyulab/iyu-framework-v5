@@ -247,7 +247,7 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.DataQuery` | `PostgreSqlGuard`, `AnswerEvidence`, `CodeBlock` — questions about the application's data answered from what the caller may see: a guard for the SQL a model writes, a check that an answer states only what its result holds, the code block out of a model's reply, and `AddIyuDataQuery` — the flow that joins them over the host's model connection and an engine adapter's read-only executor (see «Questions about data») |
 | `Iyu.DataQuery.PostgreSql` | `AddIyuDataQueryPostgreSql` — the PostgreSQL executor: a statement runs as a read role that can read only the registered views, in a read-only transaction with a time limit, with the caller's scope where the views read it and the statement cannot reach it; the role's bounds are checked on every run. Same line as `Iyu.DataQuery` |
 | `Iyu.DocumentQuery` | `AddIyuDocumentQuery<TSource>` — questions answered from the application's own documents: an index that follows the document table, search only over the caller's scopes, and every citation checked against the document as it is now |
-| `Iyu.DocumentQuery.FluxIndex` | `AddIyuDocumentQueryFluxIndex` — the index on FluxIndex's PostgreSQL (pgvector) store, with a pool of its own; search closes when pgvector is too old or the embedding model changed |
+| `Iyu.DocumentQuery.FluxIndex` | `AddIyuDocumentQueryFluxIndex` — the index on FluxIndex's PostgreSQL (pgvector) store, with a pool of its own; search closes when pgvector is too old; a changed embedding model is moved to by the next reconcile |
 | `Iyu.Notifications` | `AddIyuNotifications` — host-neutral notification routing: events declared in code, recipients resolved from users and roles (and from kinds the application resolves itself), an inbox with read and handled state, and a record of events nobody could be reached for; assumes no storage technology (see «Telling people what happened») |
 | `Iyu.Notifications.EntityFrameworkCore` | `AddIyuNotifications<TContext, TInbox, TUnreached, TTarget>` — the inbox, the unreached record and the administrators' target table over the application's own Entity Framework tables (and, with a fifth type, their per-event switches). Reference it only if they live in your `DbContext` |
 | `Iyu.UBoard` | `AddIyuUBoard(o => o.Boards().Screen())` — host-neutral board storage and the screen that manages boards: boards as opaque JSON documents, an append-only revision history, saves that name the revision they worked from, a publication pointer with a history to fall back through, access rules the application owns, a port for an assistant's chat, and a list-and-editor screen the package carries; assumes no storage technology (see «Keeping boards and their history») |
@@ -3123,9 +3123,15 @@ var citations = await documentQuery.SearchAsync(question, scopesOfThisCaller);
   `ReconcileAsync()` runs a pass on demand and says what it did. The passages of a document deleted while its delete failed stay in
   the index until `DeleteAsync(id)` removes them; search never returns them.
 - **Search closes rather than answer wrongly** (`Iyu.DocumentQuery.FluxIndex`). When the database's pgvector is older than 0.8 (a
-  filtered search could return fewer passages than asked) or the stored vectors were made by another embedding model than the
-  configured one, search returns nothing and reconcile does not run, with the reason logged; switch the index to the new model with
-  FluxIndex first. The index uses a connection pool of its own (`MaxPoolSize`, default 2, named by `ApplicationName`), which counts
+  filtered search could return fewer passages than asked), search returns nothing and reconcile does not run, with the reason logged.
+- **Changing the embedding model moves the index.** When the stored vectors were made by another embedding model than the configured
+  one, search returns nothing (a question embedded by one model finds nothing true among another's vectors) and saves are refused by
+  the index until the next reconcile pass has moved it: every stored passage is embedded again with the configured model beside the
+  old vectors, checked, and made the searched set in one step; the old model's vectors are then removed. The pass reports how many
+  passages it embedded again (`DocumentReconcileResult.Reembedded`) and goes on to write what changed meanwhile. A move that does not
+  finish (the model service failing, say) leaves the old vectors in place and keeps search closed; the next pass continues where it
+  stopped. An index adapter of your own implements the move as `IDocumentIndex.SwitchModelAsync` and reports a model change with
+  `IndexState.OtherModel`. The index uses a connection pool of its own (`MaxPoolSize`, default 2, named by `ApplicationName`), which counts
   against the role's connection limit beside the application's pool. `AutoMigrate = false` when a schema tool owns the database.
 - **Without an index adapter the host does not start**, and the message names what is missing.
 
