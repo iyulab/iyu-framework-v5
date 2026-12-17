@@ -3341,7 +3341,7 @@ view the board, the same as for a board that is not there, and carries a restric
 framing). `{prefix}/ui/view/{id}` is the reader's page: the publication (or the earlier one the viewer falls back to), and — when an assistant
 is registered — a panel that only answers, about that publication, through the published turn. It hands the assistant a tool that reads what the screen
 shows (each tile's drawn values, with the board's variables as the person set them), so an answer can quote the numbers on screen and the tiles it came
-from are marked. Its words follow the browser's language (Korean or English); the assistant answers in the language it is asked in. It is the one page a
+from are marked. The words of every page follow the browser's language (Korean or English); the assistant answers in the language it is asked in. It is the one page a
 page of the same origin may frame (`frame-ancestors 'self'`, `X-Frame-Options: SAMEORIGIN`), so an application shows a published board inside its own
 page with one `<iframe>`; another site may not. `Screen("/odata")` names where the host serves its OData if it is not `/$data`. The screen is built from web sources when the package is built, with Node.js
 22.12 or later, and embedded; a build without Node.js still builds and runs, but has no screen — its routes answer 503 and the host logs it at start — and

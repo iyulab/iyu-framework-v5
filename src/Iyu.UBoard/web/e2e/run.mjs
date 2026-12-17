@@ -797,6 +797,55 @@ async function main() {
       await readOnly.close();
     });
 
+    await step('a Korean browser: the list, the dialogs, the board, its history and its publishing say nothing in English', async () => {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR', extraHTTPHeaders: { 'X-Sample-User': 'analyst' } });
+      await watch(context);
+      const korean = await context.newPage();
+      watchConsole(korean);
+      // The words the screen wrote: the board's own titles and data stay as they are, so they are left out, and so are revision numbers and names of people.
+      const english = async () => korean.evaluate(() => {
+        const own = '.tile, [data-testid=variables], [data-testid=board-title], tr[data-board] a, [data-col=created-by], umarked-block, .logo, .banner .grow b';
+        const found = [];
+        const walker = document.createTreeWalker(document.getElementById('root'), NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode())
+          if (!node.parentElement.closest(own)) found.push(node.textContent);
+        for (const element of document.querySelectorAll('#root [aria-label], #root [data-tip], #root [placeholder]'))
+          if (!element.closest('.tile')) found.push(element.getAttribute('aria-label') ?? '', element.getAttribute('data-tip') ?? '', element.getAttribute('placeholder') ?? '');
+        return found.filter(text => /[A-Za-z]{2,}/.test(text) && !/[가-힣]/.test(text)).map(text => text.trim());
+      });
+      const inKorean = async where => equal((await english()).join(' | '), '', `${where}: what is left in English`);
+
+      await korean.goto(`${origin}${SCREEN}`);
+      await korean.waitForSelector(`tr[data-board="${boardId}"]`);
+      equal(await korean.evaluate(() => document.documentElement.lang), 'ko', 'the page says its language');
+      equal(await korean.title(), '대시보드', 'and its title is in it');
+      await inKorean('the list');
+      await stateShot(korean, 'ko-list');
+      await korean.click('[data-act=newboard]');
+      await korean.waitForSelector('[data-testid=new-board-dialog]');
+      await inKorean('the new-board dialog');
+      await korean.click('[data-testid=new-board-dialog] [data-act=closedialog]');
+
+      await korean.goto(`${origin}${SCREEN}/boards/${boardId}`);
+      await korean.waitForSelector('[data-testid=grid]');
+      await inKorean('the board');
+      await stateShot(korean, 'ko-editor');
+      await korean.click('header [data-act=history]');
+      await korean.waitForSelector('[data-testid=drawer]');
+      const listed = await korean.locator('[data-testid=drawer] .dr').evaluateAll(rows => rows.map(row => Number(row.dataset.rev)));
+      check(listed.length > 1 && listed.every((n, at) => at === 0 || n < listed[at - 1]), `the newest revision is first: ${listed}`);
+      await korean.click('[data-testid=drawer] [data-act=compare]');
+      await korean.waitForSelector('[data-testid=compare]');
+      await inKorean('the history');
+      await stateShot(korean, 'ko-history');
+      await korean.click('[data-act=closehist]');
+      await korean.click('header [data-act=publish]');
+      await korean.waitForSelector('[data-testid=publish-modal]');
+      await inKorean('the question before publishing');
+      await korean.click('[data-testid=publish-modal] [data-act=closemodal]');
+      await context.close();
+    });
+
     await step('a person who may view but not see the draft: the list and the board address both lead to the reader\'s page, and no answer carries the draft', async () => {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { 'X-Sample-User': 'viewer' } });
       await watch(context);

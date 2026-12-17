@@ -6,40 +6,17 @@ import { setAllowedImagePrefixes } from '@iyulab/chat-components';
 // A reply may quote data the host holds, so a picture may come from this host and from nowhere else.
 setAllowedImagePrefixes([`${location.origin}/`]);
 
-/** What the opening message offers: prepared messages, pressed like any typed one. The assistant reads the person's own data, so these name none of it. */
-export const STARTERS = ['What can I show from my data?', 'Suggest a first board from my data'];
-
-/** The chips after a turn that failed in a way the person can answer with one press; a turn that went well offers none. */
-export function chipsAfter(result) {
+/** The chips after a turn that failed in a way the person can answer with one press; a turn that went well offers none. `words` are the editor's. */
+export function chipsAfter(result, words) {
   const failure = result.failure;
   if (!failure) return [];
-  if (failure.kind === 'permission') return failure.alternatives.slice(0, 2).map(field => `Use ${field}`);
-  if (failure.kind === 'rejected') {
-    const near = /Did you mean (.+?)\?/.exec(failure.suggestion)?.[1];
-    return [...(near ? [`Use ${near}`] : []), 'Cancel'];
-  }
-  if (failure.kind === 'conflict') return [`Reload r${failure.serverRevision} and retry`];
+  if (failure.kind === 'permission') return failure.alternatives.slice(0, 2).map(words.useChip);
+  if (failure.kind === 'rejected') return [...(failure.near ? [words.useChip(failure.near)] : []), words.cancelChip];
+  if (failure.kind === 'conflict') return [words.reloadChip(failure.serverRevision)];
   return [];
 }
 
-/** The words the panel says; a page in another language hands in its own (see view-words.js). */
-export const CHAT_WORDS = {
-  title: 'Assistant',
-  viaServer: 'via your server',
-  viaServerTip: 'Model calls go through your server; keys never reach the browser',
-  revision: revision => (revision ? `Draft r${revision}` : 'No revisions yet'),
-  showCall: 'Show the call',
-  answerOnly: 'Answer · no change to the board',
-  context: canEdit => (canEdit ? 'The assistant works on the board as it is saved' : 'Read only — answers only, no edits'),
-  on: titles => `on ${titles}`,
-  pointingAt: 'Pointing at',
-  clearSelection: 'Clear selection',
-  message: 'Message the assistant',
-  placeholder: (canEdit, pointing) => (!canEdit ? 'Ask a question about this board…' : pointing ? 'Say what to change about this…' : 'Ask for a chart, a filter, a change… or just ask a question'),
-  cites: 'From',
-};
-
-function Step({ step, words, label, detail }) {
+function Step({ step, words }) {
   const fail = step.state === 'error' || step.outcome === 'rejected';
   const wrong = step.outcome === 'drew-wrong'; // saved, but a tile did not draw as intended
   const cls = step.state === 'running' ? 'run' : step.state === 'pending' ? 'wait' : fail ? 'fail' : wrong ? 'warn' : 'done';
@@ -48,8 +25,8 @@ function Step({ step, words, label, detail }) {
     <div className={`step ${cls}`} data-step={step.kind} data-state={step.state} data-outcome={step.outcome ?? ''}>
       <span className="ic">{icon}</span>
       <div>
-        <b>{label ? label(step) : step.label}</b>
-        {(detail ? detail(step) : step.detail) ? <span style={{ color: 'var(--muted)' }}> — {detail ? detail(step) : step.detail}</span> : null}
+        <b>{step.label}</b>
+        {step.detail ? <span style={{ color: 'var(--muted)' }}> — {step.detail}</span> : null}
         {step.raw && (step.state === 'done' || step.state === 'error') ? (
           <details>
             <summary>{words.showCall}</summary>
@@ -63,10 +40,10 @@ function Step({ step, words, label, detail }) {
 
 /**
  * The assistant's panel. `canEdit` false: a person who may read the board but not change it — the panel says so and only answers.
- * A reader's page hands in its own words, a label for each step, the line that says what the answers are about (`context`), and
+ * `words` are the panel's (see screen-words.js). A reader's page hands in its own, the line that says what the answers are about (`context`), and
  * `onCite(id)` for the tiles an answer cites (`m.cites`); an answer given under other conditions than the board's now carries `m.stale`.
  */
-export function Chat({ thread, revision, busy, canEdit, onSend, onStop, onChip, pointing = [], onClearPointing, words = CHAT_WORDS, stepLabel, stepDetail, context, onCite }) {
+export function Chat({ thread, revision, busy, canEdit, onSend, onStop, onChip, pointing = [], onClearPointing, words, context, onCite }) {
   const ref = useRef(null);
   const prompt = useRef(null);
   useEffect(() => {
@@ -101,7 +78,7 @@ export function Chat({ thread, revision, busy, canEdit, onSend, onStop, onChip, 
               <div className="av">✦</div>
               <UMessage author="assistant" position="left" loading={busy && last && !m.text}>
                 {m.stale ? <span className="stale" data-testid="stale">{m.stale}</span> : null}
-                {m.steps?.length ? <div className="steps">{m.steps.map(step => <Step key={step.id} step={step} words={words} label={stepLabel} detail={stepDetail} />)}</div> : null}
+                {m.steps?.length ? <div className="steps">{m.steps.map(step => <Step key={step.id} step={step} words={words} />)}</div> : null}
                 {m.answer && m.text ? <span className="ans" data-testid="answer-only">{words.answerOnly}</span> : null}
                 {m.text ? <UMarkedBlock data-testid="reply" value={m.text} /> : null}
                 {m.cites?.length ? (

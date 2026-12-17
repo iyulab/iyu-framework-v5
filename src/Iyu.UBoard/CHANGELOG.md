@@ -28,9 +28,13 @@ All notable changes to this package are documented here. The format follows
   drew, with the board's variables as the person set them (capped per tile and per board, and saying what was left out). The instructions tell the
   model to answer from those values when they hold the answer, to keep the board's conditions when it reads data, and to answer in the language it
   is asked in.
+- **The screen speaks Korean.** The board list, a board's editor, its history, the steps and messages of a turn and the tiles follow the
+  browser's language — Korean or English, English for any other — as the reader's page does. A board's own titles and data are shown as
+  they are, and messages of the board check are quoted as the check writes them (English).
 
 ### Fixed
 
+- **The history lists the newest revision first**, as it was meant to; it listed the oldest first.
 - **An answer-only chat no longer runs an edit the model was not offered.** The screen left the editing tools out of what it declared for a person
   who may not edit, but ran any tool the model named; a model that named one anyway (made up, or put up to it by text it read) had the edit
   saved when the person could edit the board elsewhere. Such a call is now answered with an error and nothing is saved.

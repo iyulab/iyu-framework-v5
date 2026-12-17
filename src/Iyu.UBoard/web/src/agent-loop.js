@@ -31,6 +31,7 @@ import { fillVariables, variableDefaults, variablesMentioned } from './variables
 import {
   DATA_ROOT, MAX_ROWS, TABLE_PAGE, buildODataUrl, bulkProblem, catalogForModel, closest, expressionProblem, parseODataUrl, permissionProblem,
 } from './odata.js';
+import { LOOP_EN } from './loop-words.js';
 
 export { DATA_SOURCE_ID, buildSystemPrompt, workflowRules, changedParts, removedParts, partsTouched, newBoard, openBoardSession, BoardMovedOn };
 export { buildODataUrl, parseODataUrl, bulkProblem, permissionProblem, DATA_ROOT, MAX_ROWS, TABLE_PAGE };
@@ -188,23 +189,23 @@ export function preparePatch(patch, document) {
  *  in it. A second refusal for the same reason ends the turn. */
 const reasonOf = issue => `${issue?.message ?? ''}`.split(' — ')[0].replace(/"[^"]*"/g, '""').replace(/\/[^\s"',;:]*/g, '/').replace(/\d+/g, '#');
 
-/** A «did you mean» from the board check's own words: `unknown kind "bogus" — one of a, b, c`. */
-function suggestionFor(issues, catalog) {
+/** The name the board check's own words point to: `unknown kind "bogus" — one of a, b, c`; undefined when none is near. */
+function nearestFor(issues, catalog) {
   const issue = issues[0];
-  if (!issue) return 'Tell me what to change and I will try a different approach.';
+  if (!issue) return undefined;
   const quoted = /"([^"]+)"[^"]*?(?:one of|expected)\s+([^\n]+)$/.exec(issue.message);
   if (quoted) {
     const options = quoted[2].split(/,\s*/).map(option => option.replace(/["“”]/g, '').trim()).filter(Boolean);
     const near = closest(quoted[1], options);
-    if (near) return `Did you mean ${near}?`;
+    if (near) return near;
   }
   const word = /"([^"]+)"/.exec(issue.message)?.[1];
   if (word && catalog) {
     const fields = catalog.entities.flatMap(entity => entity.properties.filter(p => p.readable !== false).map(p => `${entity.name}.${p.name}`));
     const near = closest(word, fields);
-    if (near) return `Did you mean ${near}?`;
+    if (near) return near;
   }
-  return 'Tell me what to change and I will try a different approach.';
+  return undefined;
 }
 
 /** Problems with the reads a board would hold: the same rules as query_data, applied to what is about to be saved. A read may
@@ -246,6 +247,7 @@ export function boardReadProblem(document, catalog) {
  *   catalog    whether the host has a source catalog (default true); false: the model is offered no data tools
  *   emit       (event) => void — what the screen listens to
  *   now        () => ms        — the clock
+ *   words      what a turn says to the person (default LOOP_EN); what the model is told does not follow it
  *   maxRounds  most model calls in one turn (default 10)
  *   inspect    (args) => Promise<{ tiles }> — reads back what a saved edit drew (default: render-check.js); false: the edit's result carries no `rendered`
  *   inspectTimeoutMs  how long that look may take before the edit's result is given without it (default 10000)
@@ -257,6 +259,7 @@ export function createAssistant(deps) {
   const endpoints = { ...DEFAULT_ENDPOINTS, ...deps.endpoints };
   const emit = deps.emit ?? (() => {});
   const now = deps.now ?? (() => Date.now());
+  const words = deps.words ?? LOOP_EN;
   const maxRounds = deps.maxRounds ?? 10;
 
   let signal = deps.signal; // the turn's own when it brings one
@@ -327,7 +330,7 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
       turn.unknownNames.add(denied.field);
       if (missedBefore || turn.unknownNames.size > MAX_UNKNOWN_NAMES) return undefined;
       step.outcome = 'refused';
-      step.detail = `${denied.message} Nothing was ${verb}.`;
+      step.detail = `${words.denied(denied)} ${verb === 'read' ? words.nothingRead : words.nothingSavedSentence}`;
       return result({
         refused: 'unknown-name',
         field: denied.field,
@@ -342,20 +345,20 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
     async function runCatalog(step) {
       const read = await fetchCatalog(step);
       const readable = read.entities.reduce((n, entity) => n + entity.properties.filter(p => p.readable !== false).length, 0);
-      step.detail = `${read.entities.map(entity => entity.name).join(', ')} — ${plural(readable, 'field', 'fields')} you can read`;
+      step.detail = words.catalogRead(read.entities.map(entity => entity.name), readable);
       return result(catalogForModel(read));
     }
 
     async function runQuery(step, query) {
       const bulk = bulkProblem(query);
       if (bulk) {
-        step.detail = 'refused before asking the server — it would return rows without a page';
+        step.detail = words.unbounded;
         step.outcome = 'refused';
         return result({ refused: bulk.rule, message: bulk.message }, true);
       }
       const expression = expressionProblem(query);
       if (expression) {
-        step.detail = `refused before asking the server — ${expression.rule === 'function' ? `${expression.name} is not an OData function` : 'arithmetic is written in words in OData'}`;
+        step.detail = words.badExpression(expression.rule === 'function' ? expression.name : undefined);
         step.outcome = 'refused';
         return result({ refused: expression.rule, message: expression.message }, true);
       }
@@ -366,8 +369,8 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
         if (again) return again;
         step.state = 'done';
         step.outcome = 'blocked';
-        step.label = 'Stopped before querying';
-        step.detail = `${denied.message} Nothing was read or changed.`;
+        step.label = words.stoppedQuerying;
+        step.detail = `${words.denied(denied)} ${words.nothingReadOrChanged}`;
         turn.failure = { kind: 'permission', field: denied.field, reason: denied.reason, alternatives: denied.alternatives, message: denied.message, ...(denied.hint && { hint: denied.hint }) };
         turn.halted = true;
         return result({ blocked: 'permission', field: denied.field, message: denied.message, alternatives: denied.alternatives, ...(denied.hint && { hint: denied.hint }) }, true, { halt: true, notAnError: true });
@@ -375,7 +378,7 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
       const response = await host(step.call.url);
       if (!response.ok) {
         const reason = response.status === 401 || response.status === 403 ? 'the server says you may not read this' : (await response.text?.().catch(() => ''))?.slice(0, 400);
-        step.detail = `the server answered ${response.status}`;
+        step.detail = words.serverAnswered(response.status);
         return result({ status: response.status, error: reason || 'the read failed' }, true);
       }
       const body = await response.json();
@@ -384,11 +387,11 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
       const clean = rows.slice(0, MAX_ROWS).map(row => Object.fromEntries(Object.entries(row).filter(([key]) => !key.startsWith('@'))));
       if (rows.length === 0 && !(typeof total === 'number' && total > 0)) {
         step.outcome = 'empty';
-        step.detail = '0 rows — nothing matches (not an error)';
+        step.detail = words.noRows;
         turn.emptyResults.push(step.id);
         return result({ rows: 0, empty: true, note: 'The read is valid and matched no rows. This is not an error: add the tile anyway with a title that says what is empty, or offer to widen the range.' });
       }
-      step.detail = typeof total === 'number' ? `${plural(rows.length, 'row', 'rows')} of ${total.toLocaleString('en-US')}` : plural(rows.length, 'row', 'rows');
+      step.detail = words.rows(rows.length, typeof total === 'number' ? total : undefined);
       return result({
         rows: clean,
         returned: rows.length,
@@ -455,15 +458,15 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
             const again = unknownName(step, denied, 'saved');
             if (again) return again;
             step.outcome = 'blocked';
-            step.detail = `${denied.message} Nothing was changed.`;
+            step.detail = `${words.denied(denied)} ${words.nothingChanged}`;
             turn.failure = { kind: 'permission', field: denied.field, reason: denied.reason, alternatives: denied.alternatives, message: denied.message, ...(denied.hint && { hint: denied.hint }) };
             turn.halted = true;
-            step.label = 'Stopped before saving';
+            step.label = words.stoppedSaving;
             return result({ blocked: 'permission', field: denied.field, message: denied.message, alternatives: denied.alternatives, ...(denied.hint && { hint: denied.hint }) }, true, { halt: true, notAnError: true });
           }
           if (problem) {
             step.outcome = 'refused';
-            step.detail = 'refused before saving — a read would return rows without a page';
+            step.detail = words.unboundedSave;
             return result({ refused: problem.rule ?? 'read', message: problem.message }, true);
           }
         }
@@ -486,7 +489,7 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
       const conflict = session.takeConflict();
       if (conflict) {
         step.outcome = 'conflict';
-        step.detail = `save refused: the board moved to r${conflict.serverRevision} while I worked from r${session.known.revision}`;
+        step.detail = words.moved(conflict.serverRevision, session.known.revision);
         step.saveCall = session.lastSave;
         step.raw = `${session.lastSave.method} ${session.lastSave.url} → 409 Conflict`;
         turn.failure = {
@@ -496,15 +499,15 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
           notSaved: { tool: name, args: parsed.data, parts: partsTouched(parsed.data.patch ?? [], lastDocument) },
           board: conflict.board,
           offer: 'reload',
-          retryPrompt: `The board moved to r${conflict.serverRevision} while you worked from r${session.known.revision}. Apply my previous request again on top of the current board: "${userText}"`,
+          retryPrompt: words.retryRequest(conflict.serverRevision, session.known.revision, userText),
         };
         turn.halted = true;
         return result(text, true, { halt: true });
       }
       const failedSave = session.takeSaveFailure();
       if (failedSave) {
-        step.detail = `the host refused the save (${failedSave.status})`;
-        turn.failure = { kind: 'save-failed', status: failedSave.status, message: `The host refused to keep the change (${failedSave.status}). Nothing was saved.` };
+        step.detail = words.saveRefused(failedSave.status);
+        turn.failure = { kind: 'save-failed', status: failedSave.status, message: words.saveFailed(failedSave.status) };
         turn.halted = true;
         return result(text, true, { halt: true });
       }
@@ -514,23 +517,25 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
           turn.rejections += 1;
           step.outcome = 'rejected';
           const issues = body.issues ?? [{ path: `operation ${body.operation}`, message: body.message }];
-          step.detail = `the board check rejected the edit — ${issues[0].path}: ${short(issues[0].message)}`;
+          step.detail = words.checkRejected(issues[0].path, short(issues[0].message));
           const reason = reasonOf(issues[0]);
           const again = reason === turn.lastReason;
           turn.lastReason = reason;
           if (turn.rejections >= 3 || (turn.rejections >= 2 && again)) {
+            const near = nearestFor(issues, catalog);
             turn.failure = {
               kind: 'rejected',
               issues: issues.slice(0, 5),
               path: issues[0].path,
-              suggestion: suggestionFor(issues, catalog),
+              near,
+              suggestion: words.didYouMean(near),
               revision: session.known.revision,
               notSaved: { tool: name, args: parsed.data },
             };
             turn.halted = true;
             return result(text, true, { halt: true });
           }
-        } else step.detail = body?.error ?? 'the edit failed';
+        } else step.detail = body?.error ?? words.editFailed;
         return result(text, true);
       }
 
@@ -539,16 +544,16 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
       const marks = changedParts(lastDocument, after);
       const removed = removedParts(lastDocument, after);
       const revision = session.known.revision;
-      step.label = revision === 1 && startRevision === 0 ? `Created the board · r${revision}` : `Edited the board · r${revision}`;
+      step.label = revision === 1 && startRevision === 0 ? words.created(revision) : words.edited(revision);
       const fresh = Object.values(marks).filter(mark => mark === 'new').length;
       const edited = Object.values(marks).filter(mark => mark === 'edited').length;
-      step.detail = [fresh && `${plural(fresh, 'tile', 'tiles')} added`, edited && `${plural(edited, 'tile', 'tiles')} changed`, removed.length && `${removed.length} removed`].filter(Boolean).join(', ') || 'no tile changed';
+      step.detail = words.tileChanges({ added: fresh, changed: edited, removed: removed.length });
       step.saveCall = session.lastSave;
       lastDocument = after;
       emit({ type: 'board', revision, document: after, changed: marks, removed });
       const looked = await lookAtRendering(after, marks, removed);
       if (!looked) return result(text);
-      const sentence = renderedDetail(looked.inspection);
+      const sentence = renderedDetail(looked.inspection, words);
       if (sentence) step.detail = step.detail ? `${step.detail} · ${sentence}` : sentence;
       if (looked.wrong) step.outcome = 'drew-wrong';
       step.rendering = looked.inspection.tiles.filter(tile => tile.state === 'problem' || tile.state === 'check').map(({ id, problem }) => ({ id, problem }));
@@ -592,12 +597,12 @@ ${text}`);
         const args = parsed.value;
         const needsCatalog = name === 'query_data' || name === 'patch_board';
         if (needsCatalog && !catalogPlanned) {
-          const step = makeStep('read_catalog', 'Read the catalog', 'catalog');
+          const step = makeStep('read_catalog', words.steps.read_catalog, 'catalog');
           setCall(step, { method: 'GET', url: endpoints.catalog }, `GET ${endpoints.catalog}`);
           planned.push({ call: undefined, step, name: 'read_catalog', args: {} });
           catalogPlanned = true;
         }
-        const step = makeStep(name, labelFor(name, args, turn.rejections), kindFor(name));
+        const step = makeStep(name, labelFor(words, name, args, turn.rejections), kindFor(name));
         if (name === 'query_data' && parsed.value) {
           const checked = queryFromArguments(args);
           if (checked.query) {
@@ -615,13 +620,13 @@ ${text}`);
       for (const item of planned) {
         const { call, step } = item;
         if (!turn.halted && signal?.aborted) {
-          turn.failure = { kind: 'stopped', message: 'Stopped.' };
+          turn.failure = { kind: 'stopped', message: words.stopped };
           turn.halted = true;
         }
         if (turn.halted) {
           step.state = 'error';
           step.outcome = 'skipped';
-          step.detail = 'not run — the turn stopped';
+          step.detail = words.notRun;
           step.endedAt = now();
           emitStep(step);
           if (call) results.push({ callId: call.id, output: JSON.stringify({ skipped: 'an earlier step stopped the turn' }) });
@@ -643,7 +648,7 @@ ${text}`);
         }
         step.endedAt = now();
         step.state = outcome.isError && !outcome.notAnError ? 'error' : 'done';
-        if (step.state === 'error' && !step.detail) step.detail = firstError(outcome.text);
+        if (step.state === 'error' && !step.detail) step.detail = firstError(outcome.text) ?? words.failed;
         emitStep(step);
         if (call) results.push({ callId: call.id, output: outcome.text });
       }
@@ -654,15 +659,15 @@ ${text}`);
     // ---- the end of the turn
     const endDocument = await session.document();
     if (!turn.halted && finalText === undefined) {
-      turn.failure = { kind: 'limit', rounds, message: `I stopped after ${rounds} steps without finishing.` };
+      turn.failure = { kind: 'limit', rounds, message: words.limit(rounds) };
       turn.halted = true;
     }
     let reply = finalText;
     if (turn.failure) {
-      reply = composeFailure(turn.failure, startRevision, session.known.revision);
-      if (turn.failure.kind === 'rejected') noteStep('Nothing was saved', `the board is still r${session.known.revision}`);
+      reply = composeFailure(words, turn.failure, startRevision, session.known.revision);
+      if (turn.failure.kind === 'rejected') noteStep(words.nothingSaved, words.stillAt(session.known.revision));
       emit({ type: 'failure', failure: turn.failure });
-    } else if (!reply) reply = session.known.revision !== startRevision ? `Done — saved r${session.known.revision}.` : 'Done.';
+    } else if (!reply) reply = session.known.revision !== startRevision ? words.doneSaved(session.known.revision) : words.done;
 
     // The tools the last answer asked for were run and the model will not read their results: close the turn on the host's side with the words
     // the person is about to read, so the conversation it keeps stays whole.
@@ -702,16 +707,16 @@ ${text}`);
     try {
       response = await turnRequest(body);
     } catch (error) {
-      if (signal?.aborted) return { failure: { kind: 'stopped', message: 'Stopped.' } };
-      return { failure: { kind: 'model', status: 0, message: `The assistant could not be reached (${error instanceof Error ? error.message : error}).` } };
+      if (signal?.aborted) return { failure: { kind: 'stopped', message: words.stopped } };
+      return { failure: { kind: 'model', status: 0, message: words.unreachable(error instanceof Error ? error.message : error) } };
     }
     if (!response.ok) {
       const status = response.status;
       const kind = (await response.json().catch(() => null))?.error;
-      return { failure: { kind: 'model', status, message: MODEL_FAILURES[kind] ?? `The assistant's service answered ${status}. Nothing was changed.` } };
+      return { failure: { kind: 'model', status, message: (Object.hasOwn(words.model, kind ?? '') ? words.model[kind] : words.service(status)) } };
     }
     const answer = await response.json().catch(() => null);
-    if (!answer?.history) return { failure: { kind: 'model', status: 200, message: 'The assistant answered with nothing. Nothing was changed.' } };
+    if (!answer?.history) return { failure: { kind: 'model', status: 200, message: words.noAnswer } };
     return { answer };
   }
 
@@ -742,15 +747,6 @@ ${text}`);
 
 // ---------------------------------------------------------------- words for the screen
 
-// What the host's route says went wrong (the agent's own classification of the failure), in words for the person.
-const MODEL_FAILURES = {
-  ratelimit: 'The assistant is busy right now. Try again in a moment.',
-  timeout: 'The assistant took too long to answer. Nothing was changed.',
-  network: 'The assistant could not be reached. Nothing was changed.',
-  contextlimit: 'This conversation has grown too long for the assistant. Start a new one. Nothing was changed.',
-  guard: "The assistant's safety check stopped this request. Nothing was changed.",
-};
-
 function kindFor(name) {
   if (name === 'read_view') return 'read';
   if (name === 'read_catalog') return 'catalog';
@@ -759,36 +755,29 @@ function kindFor(name) {
   return 'read';
 }
 
-function labelFor(name, args, rejections) {
-  if (name === 'read_view') return 'Read what the board shows';
-  if (name === 'read_catalog') return 'Read the catalog';
-  if (name === 'query_data') return `Queried ${typeof args?.entity === 'string' ? args.entity : 'the data'}`;
-  if (MUTATING.has(name)) return rejections > 1 ? 'Retried twice' : rejections > 0 ? 'Retried once' : 'Edited the board';
-  if (name === 'get_board') return 'Read the board';
-  if (name === 'describe') return 'Looked up the board rules';
-  if (name === 'validate') return 'Checked the board';
-  return name ?? 'Tool call';
+function labelFor(words, name, args, rejections) {
+  if (name === 'query_data') return words.queried(typeof args?.entity === 'string' ? args.entity : undefined);
+  if (MUTATING.has(name)) return words.editing(rejections);
+  return (Object.hasOwn(words.steps, name ?? '') ? words.steps[name] : name) ?? words.toolCall;
 }
 
 function firstError(text) {
   const parsed = parseJson(text).value;
-  return parsed?.message ?? parsed?.error ?? parsed?.issues?.[0]?.message ?? 'failed';
+  return parsed?.message ?? parsed?.error ?? parsed?.issues?.[0]?.message;
 }
 
-function composeFailure(failure, startRevision, revision) {
+function composeFailure(words, failure, startRevision, revision) {
   switch (failure.kind) {
     case 'permission':
-      return `I can't do that: ${failure.message} Nothing was read or changed. ${failure.alternatives.length ? `You can ask me for: ${failure.alternatives.slice(0, 5).join(', ')}.` : failure.hint ?? ''}`.trim();
+      return words.reply.permission(failure);
     case 'rejected':
-      return `I couldn't make that edit safely: the board check rejected it at ${failure.path} — ${short(failure.issues[0].message, 160)}. Nothing was saved; the board is still r${revision}. ${failure.suggestion}`;
+      return words.reply.rejected(failure, short(failure.issues[0].message, 160), revision);
     case 'conflict':
-      return `Your change wasn't saved: another session saved r${failure.serverRevision} first, and I worked from r${failure.workedFrom}. Reload r${failure.serverRevision} and I'll apply the edit again on top of it.`;
-    case 'save-failed':
-      return failure.message;
+      return words.reply.conflict(failure);
     case 'stopped':
-      return `Stopped. The board is at r${revision}${revision === startRevision ? ' — nothing was saved' : ''}.`;
+      return words.reply.stopped(revision, startRevision);
     case 'limit':
-      return `${failure.message} The board is at r${revision}. Ask me to carry on and I'll continue from there.`;
+      return words.reply.limit(failure, revision);
     default:
       return failure.message;
   }

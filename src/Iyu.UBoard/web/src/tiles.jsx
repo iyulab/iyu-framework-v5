@@ -6,17 +6,7 @@ import { BoardView } from '@iyulab/u-board/viewer';
 import { gridItems, readsOfPart, tileBoard } from './tile-board.js';
 import { choosable, fillVariables, pageNote, variableDefaults } from './variables.js';
 
-/** The words a tile says on its own; a page in another language hands in its own. */
-export const TILE_WORDS = {
-  updating: 'updating…',
-  edited: (mark, revision) => `${mark} in r${revision}`,
-  noData: title => `No data for “${title}”`,
-  noDataHint: 'Nothing matches yet. The tile fills in when data appears.',
-  pageChosen: 'One server page · the page is chosen above the board',
-  pageFixed: 'One server page · rows are not paged further',
-};
-
-function Tile({ id, span, part, board, mark, revision, loading, emptyNote, count, rows, askedPath, adapters, variables, flat, selected, onSelect, words = TILE_WORDS }) {
+function Tile({ id, span, part, board, mark, revision, loading, emptyNote, count, rows, askedPath, adapters, variables, flat, selected, onSelect, words }) {
   const hasSkip = /[?&]\$skip=/.test(askedPath ?? '');
   const stable = useMemo(() => {
     const { _title, ...clean } = board;
@@ -48,7 +38,7 @@ function Tile({ id, span, part, board, mark, revision, loading, emptyNote, count
         <div className="tbody"><BoardView board={stable} adapters={adapters} variables={variables} /></div>
       )}
       {!loading && !emptyNote && part.as === 'table' && count !== undefined && (
-        <div className="foot" data-testid="page-note"><span>{pageNote(askedPath, rows, count) ?? `${rows ?? '?'} of ${Number(count).toLocaleString('en-US')}`}</span><span>{hasSkip ? words.pageChosen : words.pageFixed}</span></div>
+        <div className="foot" data-testid="page-note"><span>{pageNote(askedPath, rows, count, words) ?? `${rows ?? '?'} of ${Number(count).toLocaleString('en-US')}`}</span><span>{hasSkip ? words.pageChosen : words.pageFixed}</span></div>
       )}
     </section>
   );

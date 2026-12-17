@@ -10,6 +10,7 @@ import { placedIn, resolveDocument } from '@iyulab/u-board/picture';
 import { makeODataAdapter } from './odata-adapter.js';
 import { readsOfPart, tileBoard } from './tile-board.js';
 import { variableDefaults } from './variables.js';
+import { LOOP_EN } from './loop-words.js';
 
 /** The most parts one answer lists, and the most characters any one line of it may have: the answer costs the model tokens on every save. */
 export const MAX_LISTED = 12;
@@ -182,10 +183,10 @@ export function renderedForModel(inspection, { fixesLeft }) {
 }
 
 /** The sentence a step carries for the person: how many parts were looked at and how many are not right. */
-export function renderedDetail(inspection) {
+export function renderedDetail(inspection, words = LOOP_EN) {
   const wrong = inspection.tiles.filter(tile => tile.state === 'problem' || tile.state === 'check').length;
   if (inspection.tiles.length === 0) return undefined;
-  return wrong === 0 ? `drew as read: ${plural(inspection.tiles.length, 'tile', 'tiles')} checked` : `${plural(wrong, 'tile', 'tiles')} did not draw as intended`;
+  return words.drew(inspection.tiles.length, wrong);
 }
 
 /** The most rows a tile's drawn values carry to the model, and the most tiles; past either, what is left out is said, not dropped silently. */

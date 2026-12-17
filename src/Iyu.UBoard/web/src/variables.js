@@ -31,10 +31,10 @@ export function choosable(variables) {
     .map(([name, spec]) => ({ name, label: spec.label ?? name, options: spec.options.map(String) }));
 }
 
-/** «Showing 51–100 of 640» for a table read with `$top`, `$skip` and `$count`: `path` is the read as asked (variables filled). */
-export function pageNote(path, rows, count) {
+/** «Showing 51–100 of 640», in the tiles' `words`, for a table read with `$top`, `$skip` and `$count`: `path` is the read as asked (variables filled). */
+export function pageNote(path, rows, count, words) {
   if (rows === undefined || count === undefined) return undefined;
   const skip = Number(/[?&]\$skip=(\d+)/.exec(path ?? '')?.[1] ?? 0);
-  if (rows === 0) return `Nothing on this page of ${Number(count).toLocaleString('en-US')}`;
-  return `Showing ${skip + 1}–${skip + rows} of ${Number(count).toLocaleString('en-US')}`;
+  if (rows === 0) return words.pageEmpty(count);
+  return words.page(skip + 1, skip + rows, count);
 }

@@ -69,10 +69,11 @@ export function ViewPage({ id, access, api, endpoints, fetcher, words = viewWord
       emit,
       canEdit: false,
       catalog: access.catalog,
+      words: words.loop,
       turnUrl: publishedTurnUrl(endpoints, id, shown.state === 'fell-back' ? drawn.revision : undefined),
       readView: async () => (seen.current = await readDrawn({ document: drawn.document, revision: drawn.revision, fetcher, variables: valuesRef.current })),
     });
-  }, [access, board?.name, drawn, emit, endpoints, fetcher, id, shown.state]);
+  }, [access, board?.name, drawn, emit, endpoints, fetcher, id, shown.state, words]);
 
   const send = useCallback(async message => {
     if (!message.trim() || !assistant.current) return;
@@ -163,8 +164,6 @@ export function ViewPage({ id, access, api, endpoints, fetcher, words = viewWord
               onStop={() => stopping.current?.abort()}
               onChip={onChip}
               words={words.chat}
-              stepLabel={step => words.steps[step.tool] ?? step.label}
-              stepDetail={words.stepDetail}
               context={words.context(drawn.revision, values)}
               onCite={onCite}
             />

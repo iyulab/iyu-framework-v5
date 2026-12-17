@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { TILES_EN } from '../src/screen-words.js';
 import { choosable, fillVariables, pageNote, variableDefaults, variablesMentioned } from '../src/variables.js';
 
 test('a variable starts at its default, else at its first option; one with neither has no value', () => {
@@ -24,9 +25,9 @@ test('only a variable that lists options is offered to the person', () => {
 });
 
 test('a table page says which rows of how many it shows, from the $skip it was asked with', () => {
-  assert.equal(pageNote('/$data/Orders?$top=50&$count=true', 50, 640), 'Showing 1–50 of 640');
-  assert.equal(pageNote('/$data/Orders?$top=50&$skip=50&$count=true', 50, 640), 'Showing 51–100 of 640');
-  assert.equal(pageNote('/$data/Orders?$skip=600&$top=50&$count=true', 40, 640), 'Showing 601–640 of 640');
-  assert.equal(pageNote('/$data/Orders?$skip=700&$top=50&$count=true', 0, 640), 'Nothing on this page of 640');
-  assert.equal(pageNote('/$data/Orders', undefined, 640), undefined);
+  assert.equal(pageNote('/$data/Orders?$top=50&$count=true', 50, 640, TILES_EN), 'Showing 1–50 of 640');
+  assert.equal(pageNote('/$data/Orders?$top=50&$skip=50&$count=true', 50, 640, TILES_EN), 'Showing 51–100 of 640');
+  assert.equal(pageNote('/$data/Orders?$skip=600&$top=50&$count=true', 40, 640, TILES_EN), 'Showing 601–640 of 640');
+  assert.equal(pageNote('/$data/Orders?$skip=700&$top=50&$count=true', 0, 640, TILES_EN), 'Nothing on this page of 640');
+  assert.equal(pageNote('/$data/Orders', undefined, 640, TILES_EN), undefined);
 });
