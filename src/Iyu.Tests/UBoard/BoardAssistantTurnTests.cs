@@ -157,6 +157,67 @@ public sealed class BoardAssistantTurnTests
 
     private static async Task<JsonNode> Read(HttpResponseMessage response) => JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
 
+    // ---------------------------------------------------------------- the turn of a page that shows the publication
+
+    private static Task<HttpResponseMessage> PublishedTurnAsync(Host host, string user, string query = "", string? json = null) =>
+        host.SendAsync(HttpMethod.Post, $"/boards/plan/published/turn{query}", user, new StringContent(json ?? Turn(tools: """[{"name":"read_catalog","schema":{"type":"object"},"edits":false},{"name":"patch_board","schema":{"type":"object"},"edits":true}]"""), Encoding.UTF8, "application/json"));
+
+    private static async Task DraftPastPublicationAsync(Host host)
+    {
+        using var draft = await host.SendAsync(HttpMethod.Put, "/boards/plan?expected=1", "ann", new StringContent("""{"title":"Unpublished draft","tiles":[]}""", Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.OK, draft.StatusCode);
+        using var published = await host.SendAsync(HttpMethod.Post, "/boards/plan/publish?revision=1", "ann");
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_turn_on_the_publication_reads_the_published_revision_and_only_answers_even_for_an_editor()
+    {
+        await using var host = await StartAsync();
+        await DraftPastPublicationAsync(host);
+
+        using var response = await PublishedTurnAsync(host, "ann");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(true, (bool?)(await Read(response))["answerOnly"]);
+        var turn = Assert.Single(host.Assistant.Turns);
+        Assert.False(turn.CanEdit);
+        Assert.Contains("\"Plan\"", turn.Context, StringComparison.Ordinal);
+        Assert.DoesNotContain("Unpublished draft", turn.Context, StringComparison.Ordinal);
+        Assert.Equal(1, turn.Board!.CurrentRevision);
+        Assert.Equal(["read_catalog"], turn.Tools.Select(t => t.Name));
+    }
+
+    [Fact]
+    public async Task A_turn_on_the_publication_of_a_board_with_none_is_not_there_and_the_assistant_never_hears_of_it()
+    {
+        await using var host = await StartAsync();
+
+        using var unpublished = await PublishedTurnAsync(host, "vic");
+        using var hidden = await PublishedTurnAsync(host, "zed");
+
+        Assert.Equal(HttpStatusCode.NotFound, unpublished.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        Assert.Empty(host.Assistant.Turns);
+    }
+
+    [Fact]
+    public async Task A_page_that_fell_back_names_an_earlier_publication_and_a_revision_never_published_is_not_there()
+    {
+        await using var host = await StartAsync();
+        await DraftPastPublicationAsync(host);
+        using var second = await host.SendAsync(HttpMethod.Post, "/boards/plan/publish?revision=2", "ann");
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        using var third = await host.SendAsync(HttpMethod.Put, "/boards/plan?expected=2", "ann", new StringContent("""{"title":"Never published","tiles":[]}""", Encoding.UTF8, "application/json"));
+
+        using var earlier = await PublishedTurnAsync(host, "vic", "?revision=1");
+        using var never = await PublishedTurnAsync(host, "vic", "?revision=3");
+
+        Assert.Equal(HttpStatusCode.OK, earlier.StatusCode);
+        Assert.Equal(1, Assert.Single(host.Assistant.Turns).Board!.CurrentRevision);
+        Assert.Equal(HttpStatusCode.NotFound, never.StatusCode);
+    }
+
     [Fact]
     public async Task A_host_with_no_assistant_has_no_turn_route_and_its_access_answer_says_so()
     {

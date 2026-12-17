@@ -204,6 +204,37 @@ public sealed class ScreenRoutesTests
     }
 
     [Fact]
+    public async Task The_readers_page_says_it_shows_the_publication_and_only_its_own_origin_may_frame_it()
+    {
+        await using var host = await StartWithScreenAsync();
+        static Action<HttpRequestMessage> From(string site, string mode, string dest) => request =>
+        {
+            request.Headers.Add("Sec-Fetch-Site", site);
+            request.Headers.Add("Sec-Fetch-Mode", mode);
+            request.Headers.Add("Sec-Fetch-Dest", dest);
+        };
+
+        using var response = await host.GetAsync("/uboard/ui/view/plan", "vic");
+        var html = await response.Content.ReadAsStringAsync();
+        var policy = response.Headers.GetValues("Content-Security-Policy").Single();
+        using var hidden = await host.GetAsync("/uboard/ui/view/plan", "zed");
+        using var sameOriginFrame = await host.GetAsync("/uboard/ui/view/plan", "vic", From("same-origin", "navigate", "iframe"));
+        using var otherSiteFrame = await host.GetAsync("/uboard/ui/view/plan", "vic", From("cross-site", "navigate", "iframe"));
+        using var board = await host.GetAsync("/uboard/ui/boards/plan", "ann");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("<meta name=\"uboard-board\" content=\"plan\"><meta name=\"uboard-view\" content=\"published\">", html, StringComparison.Ordinal);
+        Assert.Equal(IyuUBoardScreenRoutes.ViewContentSecurityPolicy, policy);
+        Assert.Contains("frame-ancestors 'self';", policy, StringComparison.Ordinal);
+        Assert.Equal(IyuUBoardScreenRoutes.ContentSecurityPolicy.Replace("frame-ancestors 'none'", "frame-ancestors 'self'", StringComparison.Ordinal), policy);
+        Assert.Equal("SAMEORIGIN", response.Headers.GetValues("X-Frame-Options").Single());
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, sameOriginFrame.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, otherSiteFrame.StatusCode);
+        Assert.Equal("DENY", board.Headers.GetValues("X-Frame-Options").Single()); // the management pages are framed by nobody still
+    }
+
+    [Fact]
     public async Task A_page_does_not_say_which_boards_exist_a_board_the_person_may_not_view_and_one_that_is_not_there_are_the_same_404()
     {
         await using var host = await StartWithScreenAsync();

@@ -43,9 +43,23 @@ internal static partial class IyuUBoardTurnRoute
 
     // The boards group already holds a request that has a body to be JSON (415), so a turn is not asked twice. The instructions are null
     // when this build carries no screen (built without Node.js): the turn then answers 503, as the screen's routes do.
-    internal static void Map(RouteGroupBuilder one) =>
-        one.MapPost("turn", async (string id, HttpRequest request, ClaimsPrincipal user, IBoardAccess access, IyuBoardService boards, IBoardAssistant assistant, BoardAssistantInstructionsSource source, ILoggerFactory logs) =>
-        {
+    //
+    // Two routes take a turn. `turn` is the board as it now stands, which whoever may edit it changes. `published/turn` is the board as its
+    // readers see it — the publication in force, or (`?revision=`) an earlier one a page fell back to because it could not draw the newest —
+    // and only answers, whoever asks: the page it serves shows a publication, and a question about it is not a way to change the draft. Which
+    // revision is the context is the route's to say, never the request body's, and the server reads that revision from the store.
+    internal static void Map(RouteGroupBuilder one)
+    {
+        one.MapPost("turn", (string id, HttpRequest request, ClaimsPrincipal user, IBoardAccess access, IyuBoardService boards, IBoardAssistant assistant, BoardAssistantInstructionsSource source, ILoggerFactory logs) =>
+            TakeAsync(id, published: false, revision: null, request, user, access, boards, assistant, source, logs));
+        one.MapPost("published/turn", (string id, int? revision, HttpRequest request, ClaimsPrincipal user, IBoardAccess access, IyuBoardService boards, IBoardAssistant assistant, BoardAssistantInstructionsSource source, ILoggerFactory logs) =>
+            TakeAsync(id, published: true, revision, request, user, access, boards, assistant, source, logs));
+    }
+
+    private static async Task<IResult> TakeAsync(
+        string id, bool published, int? revision, HttpRequest request, ClaimsPrincipal user, IBoardAccess access, IyuBoardService boards,
+        IBoardAssistant assistant, BoardAssistantInstructionsSource source, ILoggerFactory logs)
+    {
             var instructions = source.Instructions;
             var cancellationToken = request.HttpContext.RequestAborted;
 
@@ -54,14 +68,25 @@ internal static partial class IyuUBoardTurnRoute
             if (instructions is null)
                 return Results.Problem("This build of Iyu.UBoard carries no assistant instructions (it was built without Node.js 22.12 or later).", statusCode: StatusCodes.Status503ServiceUnavailable);
 
+            // A board that is not saved yet is an empty one its first save would make: whoever may make boards may change it.
+            var board = await boards.GetAsync(id, cancellationToken);
+            bool canEdit;
+            if (published)
+            {
+                // Nothing published (or a revision that never was) is not there: a reader's page has nothing to ask about.
+                if (board is null || await PublicationAsync(boards, id, revision, cancellationToken) is not { } shown) return Results.NotFound();
+                board = board with { Document = shown.Document, CurrentRevision = shown.Revision };
+                canEdit = false;
+            }
+            else
+            {
+                canEdit = await access.AllowsAsync(user, board is null ? BoardAction.Create : BoardAction.Edit, id, cancellationToken);
+            }
+
             var (body, refusal) = await ReadBodyAsync(request, cancellationToken);
             if (refusal is not null) return refusal;
             var (turn, bad) = Vet(body!);
             if (bad is not null) return Results.BadRequest(new { error = bad });
-
-            // A board that is not saved yet is an empty one its first save would make: whoever may make boards may change it.
-            var board = await boards.GetAsync(id, cancellationToken);
-            var canEdit = await access.AllowsAsync(user, board is null ? BoardAction.Create : BoardAction.Edit, id, cancellationToken);
 
             // What the person may not do, the model is not offered. (The save is what refuses an edit; this keeps the assistant from promising one.)
             var tools = turn!.Tools!.Where(t => canEdit || t.Edits == false)
@@ -105,7 +130,15 @@ internal static partial class IyuUBoardTurnRoute
                         _ => StatusCodes.Status502BadGateway,
                     });
             }
-        });
+    }
+
+    // The publication in force, or — when the page names one — an earlier publication; null when there is none of either.
+    private static async Task<BoardRevisionRecord?> PublicationAsync(IyuBoardService boards, string id, int? revision, CancellationToken cancellationToken)
+    {
+        var inForce = await boards.GetPublishedAsync(id, cancellationToken);
+        if (revision is null || inForce?.Revision == revision) return inForce;
+        return inForce is null ? null : (await boards.ListEarlierPublicationsAsync(id, cancellationToken)).FirstOrDefault(found => found.Revision == revision);
+    }
 
     // The request is counted as it is read: a size the server reports for itself is not the same on every host.
     private static async Task<(byte[]? Body, IResult? Refusal)> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)

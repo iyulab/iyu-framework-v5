@@ -115,6 +115,14 @@ internal static class IyuUBoardScreenRoutes
     internal const string ContentSecurityPolicy =
         "default-src 'none'; script-src 'self'; style-src 'self' 'sha256-Cg1lRYiYyYNdlp9/4ezti1dNZAPDJQ1rQ6FvBH3NZ6c='; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'";
 
+    /// <summary>
+    /// The reader's page, <c>{prefix}/ui/view/{id}</c>: the same policy, except that a page of the same origin may frame it — an application puts
+    /// the published board inside a page of its own with one <c>&lt;iframe&gt;</c>. Another site may not (here, and the request rules refuse a frame's
+    /// request from another site before the page is made). The management pages stay framed by nobody.
+    /// </summary>
+    internal const string ViewContentSecurityPolicy =
+        "default-src 'none'; script-src 'self'; style-src 'self' 'sha256-Cg1lRYiYyYNdlp9/4ezti1dNZAPDJQ1rQ6FvBH3NZ6c='; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; object-src 'none'";
+
     private const string AbsentMessage =
         "The board screen is not part of this build of Iyu.UBoard: the package was built without its web part (Node.js 22.12 or later was not found at build time). "
         + "Use the package from the feed, or build with Node.js available. The board routes themselves are not affected.";
@@ -130,6 +138,11 @@ internal static class IyuUBoardScreenRoutes
         // made first, by the list's dialog, and then opened: the application records its owner when it is made.)
         ui.MapGet("boards/{id}", async (string id, HttpContext http, IBoardAccess access, IScreenAssets assets) =>
             await access.AllowsAsync(http.User, BoardAction.View, id, http.RequestAborted) ? Page(http, assets, prefix, "/ui/boards/{id}", id) : Results.NotFound())
+            .WithMetadata(ScreenPageMetadata.Instance);
+
+        // A board as its readers see it: the publication, and the assistant only to answer. Asked of the application like the board's page.
+        ui.MapGet("view/{id}", async (string id, HttpContext http, IBoardAccess access, IScreenAssets assets) =>
+            await access.AllowsAsync(http.User, BoardAction.View, id, http.RequestAborted) ? Page(http, assets, prefix, "/ui/view/{id}", id, view: true) : Results.NotFound())
             .WithMetadata(ScreenPageMetadata.Instance);
 
         // The files a page loads. Their names carry a hash of their content, so a browser may keep them for good.
@@ -154,20 +167,20 @@ internal static class IyuUBoardScreenRoutes
     private static IResult Absent() => Results.Text(AbsentMessage, "text/plain; charset=utf-8", Encoding.UTF8, StatusCodes.Status503ServiceUnavailable);
 
     // The page: the built page with what the server knows written at the top of its head, where the browser reads it before anything else.
-    private static IResult Page(HttpContext http, IScreenAssets assets, string prefix, string pagePattern, string? board)
+    private static IResult Page(HttpContext http, IScreenAssets assets, string prefix, string pagePattern, string? board, bool view = false)
     {
         if (!assets.Available) return Absent();
         if (assets.Find("index.html") is not { } index) return Absent();
 
-        var html = Render(Encoding.UTF8.GetString(index.Content), http.Request.PathBase + MountedPrefix(http, prefix, pagePattern), board);
+        var html = Render(Encoding.UTF8.GetString(index.Content), http.Request.PathBase + MountedPrefix(http, prefix, pagePattern), board, view);
         if (html is null)
             return Results.Problem("The screen's page has no <head> to write the host's settings into.", statusCode: StatusCodes.Status500InternalServerError);
 
         var headers = http.Response.Headers;
-        headers.ContentSecurityPolicy = ContentSecurityPolicy;
+        headers.ContentSecurityPolicy = view ? ViewContentSecurityPolicy : ContentSecurityPolicy;
         headers.XContentTypeOptions = "nosniff";
         headers["Referrer-Policy"] = "no-referrer";
-        headers.XFrameOptions = "DENY";
+        headers.XFrameOptions = view ? "SAMEORIGIN" : "DENY";
         headers.CacheControl = "no-store";
         return Results.Content(html, "text/html; charset=utf-8", Encoding.UTF8);
     }
@@ -198,7 +211,7 @@ internal static class IyuUBoardScreenRoutes
     /// page, the board's id, written right after <c>&lt;head&gt;</c>. Null when the page has no head to write them into. Values are HTML
     /// encoded; no script is written.
     /// </summary>
-    internal static string? Render(string index, string mountedPrefix, string? board)
+    internal static string? Render(string index, string mountedPrefix, string? board, bool view = false)
     {
         const string Head = "<head>";
         var at = index.IndexOf(Head, StringComparison.Ordinal);
@@ -209,6 +222,7 @@ internal static class IyuUBoardScreenRoutes
             .Append($"<base href=\"{encodedPrefix}/ui/\">")
             .Append($"<meta name=\"uboard-prefix\" content=\"{encodedPrefix}\">");
         if (board is not null) written.Append($"<meta name=\"uboard-board\" content=\"{WebUtility.HtmlEncode(board)}\">");
+        if (view) written.Append("<meta name=\"uboard-view\" content=\"published\">");
         return index.Insert(at + Head.Length, written.ToString());
     }
 }
