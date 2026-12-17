@@ -31,7 +31,7 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.VaultAI` (the report viewer is built from source; generation starts with a POST; cross-site report changes are refused; the chart and diagram blocks a generated report is asked for and checked against).
+**Packages affected:** `Iyu.VaultAI` (the report viewer is built from source; generation starts with a POST; cross-site report changes are refused; the chart and diagram blocks a generated report is asked for and checked against) · `Iyu.UBoard.IronHive` (IronHive.Agent 0.95.0: a tool call whose arguments do not convert is refused before it runs).
 
 ### Breaking
 
@@ -50,6 +50,11 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ### Changed
 
+- **`Iyu.UBoard.IronHive` depends on IronHive.Agent 0.95.0 (was 0.92.0).** No change to its surface. One change of behaviour comes
+  with it: a tool call from the model whose arguments do not convert to the tool's parameter types is refused before anything runs,
+  and the model is told which parameter was wrong; before, it failed inside the call. A host that also references `Iyu.AI.IronHive`
+  takes the `Iyu.AI` release that moves it to IronProw 0.25.1 (same day): with `Iyu.AI.IronHive` 0.3.0 restore reports NU1608,
+  since its IronProw requires the older IronHive providers.
 - **`Iyu.VaultAI`: the report viewer is built from its own sources** (`src/Iyu.VaultAI/web`) by the package's build, on pinned
   `@iyulab/*` packages, instead of shipping a copy of a bundle built elsewhere. The package now carries `THIRD-PARTY-NOTICES.txt`
   (also served at `{BasePath}/THIRD-PARTY-NOTICES.txt`). Building from source needs Node.js 22.12 or later; without it the build

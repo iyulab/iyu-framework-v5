@@ -12,6 +12,12 @@ so one release moves both, and this changelog describes them both.
 
 ## [Unreleased]
 
+### Changed
+
+- `Iyu.AI.IronHive` depends on IronProw 0.25.1 (was 0.25.0), which takes the IronHive providers 0.85.0, so a host can use
+  IronHive.Agent 0.93 or later beside it without NU1608. With it, a sampling value, reasoning effort or response format the model
+  refuses with a 400 is left out and logged as a warning instead of failing the call.
+
 ## [0.3.0] - 2026-12-15
 
 ### Added
