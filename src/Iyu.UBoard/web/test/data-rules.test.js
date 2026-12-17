@@ -29,12 +29,61 @@ test('a field the person cannot read stops the turn before any read, and names a
   assert.equal(world.modelRequests().length, 1, 'the model is not asked again');
 });
 
-test('with the host\'s locked-field display off, a hidden field is simply unknown and stops the same way', async () => {
-  const world = makeWorld({ catalog: CATALOG_PLAIN, model: [calls(['query_data', { entity: 'Orders', select: ['Margin'], top: 10 }])] });
+const toolAnswers = world => world.modelRequests().at(-1).body.messages.filter(m => m.role === 'tool').map(m => JSON.parse(m.content));
+
+test('a name the catalog does not list is told to the model with the names near it, and the turn goes on', async () => {
+  const world = makeWorld({
+    model: [
+      calls(['query_data', { entity: 'Orders', apply: 'groupby((Status),aggregate(TotalAmount with sum as T))' }]),
+      calls(['query_data', { entity: 'Orders', apply: 'groupby((Status),aggregate(Total with sum as T))' }]),
+      say('Here it is.'),
+    ],
+  });
   const result = await ask(world);
-  assert.equal(world.dataRequests().length, 0);
-  assert.deepEqual({ field: result.failure.field, reason: result.failure.reason }, { field: 'Orders.Margin', reason: 'absent' });
-  assert.match(result.reply, /not a field you can read/);
+  assert.equal(result.outcome, 'done');
+  assert.equal(result.reply, 'Here it is.');
+  assert.equal(world.dataRequests().length, 1, 'only the read of a listed field left the page');
+  const told = toolAnswers(world).find(answer => answer.refused === 'unknown-name');
+  assert.equal(told.field, 'Orders.TotalAmount');
+  assert.ok(told.alternatives.includes('Orders.Total'));
+});
+
+test('the same unknown name again, or a third one, ends the turn', async () => {
+  const read = field => calls(['query_data', { entity: 'Orders', select: [field], top: 10 }]);
+  const same = makeWorld({ model: [read('Nope'), read('Nope'), say('unreachable')] });
+  const stopped = await ask(same);
+  assert.equal(stopped.outcome, 'blocked');
+  assert.equal(stopped.failure.field, 'Orders.Nope');
+  assert.equal(same.modelRequests().length, 2);
+
+  const guesses = makeWorld({ model: [read('Nope'), read('Nada'), read('Nil'), say('unreachable')] });
+  assert.equal((await ask(guesses)).failure.field, 'Orders.Nil');
+  assert.equal(guesses.modelRequests().length, 3);
+  assert.equal(same.dataRequests().length + guesses.dataRequests().length, 0);
+});
+
+test('with the host\'s locked-field display off, a hidden field is answered exactly as one that does not exist', async () => {
+  const answerFor = async field => {
+    const world = makeWorld({ catalog: CATALOG_PLAIN, model: [calls(['query_data', { entity: 'Orders', select: [field], top: 10 }]), say('It is not available.')] });
+    const result = await ask(world);
+    assert.equal(world.dataRequests().length, 0);
+    assert.equal(result.outcome, 'done');
+    return JSON.stringify(toolAnswers(world).find(answer => answer.refused)).replaceAll(field, '<field>');
+  };
+  assert.equal(await answerFor('Margin'), await answerFor('Zzzzzz'));
+});
+
+test('an edit that reads an unknown name is not saved, and the corrected one is', async () => {
+  const patch = field => [
+    { op: 'add', path: '/data', value: { m: { from: 'odata', path: `/$data/Orders?$apply=groupby((Status),aggregate(${field} with sum as M))`, list: '/value' } } },
+    { op: 'add', path: '/parts/m', value: { as: 'chart.bar', of: 'm', x: 'Status', y: 'M' } },
+    { op: 'add', path: '/layout/items/-', value: 'm' },
+  ];
+  const world = makeWorld({ model: [calls(['patch_board', { patch: patch('TotalAmount') }]), calls(['patch_board', { patch: patch('Total') }]), say('Added.')] });
+  const result = await ask(world);
+  assert.equal(result.outcome, 'done');
+  assert.equal(world.boardWrites().length, 1);
+  assert.ok(!JSON.stringify(world.boardWrites()[0]).includes('TotalAmount'));
 });
 
 test('the catalog is read by the loop itself when the model goes straight to a query', async () => {
@@ -291,8 +340,10 @@ test('a guess near no field offers none and says where the names are', async () 
   assert.deepEqual(problem.alternatives, []);
   assert.match(problem.hint, /catalog/);
 
-  const world = makeWorld({ catalog: WIDE, model: [calls(['query_data', { entity: 'Orders', select: ['M'], top: 10 }])] });
+  const guess = calls(['query_data', { entity: 'Orders', select: ['M'], top: 10 }]);
+  const world = makeWorld({ catalog: WIDE, model: [guess, guess] });
   const result = await ask(world);
+  assert.match(toolAnswers(world).at(-1).hint, /catalog/);
   assert.equal(result.failure.kind, 'permission');
   assert.doesNotMatch(result.reply, /You can ask me for/);
   assert.match(result.reply, /catalog/);

@@ -25,6 +25,10 @@ All notable changes to this package are documented here. The format follows
 - **An answer-only chat no longer runs an edit the model was not offered.** The screen left the editing tools out of what it declared for a person
   who may not edit, but ran any tool the model named; a model that named one anyway (made up, or put up to it by text it read) had the edit
   saved when the person could edit the board elsewhere. Such a call is now answered with an error and nothing is saved.
+- **A guessed name no longer ends the turn.** A read, or an edit's read, that names a field or a data set the catalog does not list is
+  answered to the assistant with the names near it, and it may try again in the same turn; the same name again, or a third one, ends
+  the turn as before. A field the host lists as locked still stops the turn at once. A host that does not list locked fields gives a
+  hidden field and one that does not exist the same answer, so the assistant cannot tell them apart.
 
 ## [0.2.1] - 2026-12-17
 

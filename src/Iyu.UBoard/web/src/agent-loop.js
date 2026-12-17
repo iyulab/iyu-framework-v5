@@ -38,6 +38,8 @@ export { buildODataUrl, parseODataUrl, bulkProblem, permissionProblem, DATA_ROOT
 /** Where the routes are when the host left them at their default prefix. */
 export const DEFAULT_ENDPOINTS = endpointsFor('/uboard');
 const MAX_TOOL_TEXT = 12000;
+/** How many names the catalog does not list a turn may try before it ends. */
+const MAX_UNKNOWN_NAMES = 2;
 const INSPECT_TIMEOUT_MS = 10000;
 const MUTATING = new Set(['patch_board']); // edit_text is not offered: it would change a read's path without the read rules looking at it
 
@@ -282,7 +284,7 @@ export function createAssistant(deps) {
   async function send(userText, options = {}) {
     turnNumber += 1;
     signal = options.signal ?? deps.signal;
-    const turn = { steps: [], rejections: 0, order: 0, emptyResults: [], failure: undefined, halted: false, renderRounds: 0, rendering: new Map() };
+    const turn = { steps: [], rejections: 0, unknownNames: new Set(), order: 0, emptyResults: [], failure: undefined, halted: false, renderRounds: 0, rendering: new Map() };
 
     const startDocument = await session.document();
     const startRevision = session.known.revision;
@@ -313,6 +315,29 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
       return step;
     };
 
+    /**
+     * A name the catalog does not list is a guess that missed, so the model is told what is near it and may try again in the same
+     * turn; the same name again, or a third miss, ends the turn (undefined: the caller stops it). A field the host shows as locked
+     * never comes here — it stops at once. Nothing tells a hidden field from one that does not exist: a host that does not show
+     * what is locked lists neither, and both get these same words.
+     */
+    const unknownName = (step, denied, verb) => {
+      if (denied.reason === 'locked') return undefined;
+      const missedBefore = turn.unknownNames.has(denied.field);
+      turn.unknownNames.add(denied.field);
+      if (missedBefore || turn.unknownNames.size > MAX_UNKNOWN_NAMES) return undefined;
+      step.outcome = 'refused';
+      step.detail = `${denied.message} Nothing was ${verb}.`;
+      return result({
+        refused: 'unknown-name',
+        field: denied.field,
+        message: `${denied.message} Nothing was ${verb}.`,
+        alternatives: denied.alternatives,
+        ...(denied.hint && { hint: denied.hint }),
+        next: 'Use a name read_catalog lists and try again. If none of them means what the person asked for, do not put another in its place: say it is not available and offer what is.',
+      }, true);
+    };
+
     // ---- running one tool call
     async function runCatalog(step) {
       const read = await fetchCatalog(step);
@@ -337,6 +362,8 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
       if (!catalog) return result({ error: 'the catalog is not loaded — call read_catalog first' }, true);
       const denied = permissionProblem(catalog, query);
       if (denied) {
+        const again = unknownName(step, denied, 'read');
+        if (again) return again;
         step.state = 'done';
         step.outcome = 'blocked';
         step.label = 'Stopped before querying';
@@ -425,6 +452,8 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
           const problem = hasCatalog ? boardReadProblem(candidate, catalog) : undefined;
           if (problem?.permission) {
             const denied = problem.permission;
+            const again = unknownName(step, denied, 'saved');
+            if (again) return again;
             step.outcome = 'blocked';
             step.detail = `${denied.message} Nothing was changed.`;
             turn.failure = { kind: 'permission', field: denied.field, reason: denied.reason, alternatives: denied.alternatives, message: denied.message, ...(denied.hint && { hint: denied.hint }) };
