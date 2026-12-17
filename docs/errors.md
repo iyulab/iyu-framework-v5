@@ -49,6 +49,8 @@ is a ProblemDetails with a `code` extension. The codes are one closed set.
   [Query failure responses](../README.md#query-failure-responses).
 - The full code table, including the body-less `401`/`403`/`404`/`405` the OData route fills in:
   [Error responses](../README.md#error-responses).
+- `409 TransientConflict` also for a statement or commit outside a save:
+  [Write failure responses](../README.md#write-failure-responses).
 - `412 PreconditionFailed` for a stale `If-Match`, also outside OData:
   [`IfMatchPrecondition`](../README.md#outside-odata-ifmatchprecondition).
 - A `$deltatoken` that stands before changes no longer kept answers **`410`** with code `InvalidQuery` — the

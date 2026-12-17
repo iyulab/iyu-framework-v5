@@ -946,6 +946,10 @@ what kind it was, read from the standard SQLSTATE class the provider reports thr
 | another transaction held the same rows at the same moment — serialization failure (`40001`) or deadlock (`40P01`) | `409` | `TransientConflict` |
 | anything else, or the provider reports no SQLSTATE | `409` | `Conflict` |
 
+A serialization failure or deadlock answers `TransientConflict` also where no save wraps it — `ExecuteUpdate`,
+`ExecuteDelete`, raw SQL, the commit — on any request but a read (`GET`, `HEAD`, `OPTIONS`). Any other failure outside a
+save stays a `500`: without the failed rows its SQLSTATE does not say whose fault it is.
+
 A `400` here is the request's value — sending it again fails the same way. `TransientConflict` is the one
 refusal where sending the same write again may succeed. `Conflict` is what nothing classified; its sentence names no cause.
 

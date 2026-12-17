@@ -31,7 +31,8 @@ namespace Iyu.MainServer;
 /// <c>409 ReferencedByOthers</c>; writing a reference to a row that does not exist is the request's value,
 /// <c>400 ReferenceMissing</c>. A concurrency
 /// conflict is <c>409 ConcurrencyConflict</c>; a serialization failure or deadlock (<c>40001</c>, <c>40P01</c>) is
-/// <c>409 TransientConflict</c> — the same write sent again may succeed. A provider that reports no SQLSTATE is translated by a registered
+/// <c>409 TransientConflict</c> — the same write sent again may succeed — also where no save wraps it: a statement run
+/// without one (<c>ExecuteUpdate</c>, raw SQL) or the commit, on any request but a read's. A provider that reports no SQLSTATE is translated by a registered
 /// <see cref="ISqlStateTranslator"/> (SQL Server's: <c>Iyu.Data.SqlServer</c>). Anything else — no SQLSTATE and no
 /// translation, or a class not named here — stays the neutral <c>409 Conflict</c>, whose sentence names no cause. The provider's text never reaches
 /// the caller. <b>A table or view the database lacks</b> — met by a read, or by a write — is none of these: it is the host's
@@ -70,6 +71,10 @@ public sealed class IyuWriteExceptionHandler(IEnumerable<ISqlStateTranslator> tr
             // a DbUpdateException — is the host's setup, not the data's state: answered as that on either path.
             _ when DatabaseObjectMissing.Find(exception, _translators) is { } missing => MissingObjectAnswer(httpContext, exception, missing),
             DbUpdateException update => Classify(SqlStateReader.Of(update, _translators), update),
+            // A statement run without a save, or the commit itself, fails with the provider's own exception. Only a lost
+            // race is read from it: the other states need the failed rows to say what they mean. A read that lost one
+            // wrote nothing, so it is not told its write collided.
+            _ when !IsRead(httpContext.Request.Method) && IsTransient(SqlStateReader.Of(exception, _translators)) => Transient,
             _ => null,
         };
         if (answer is null) return false;
@@ -115,6 +120,17 @@ public sealed class IyuWriteExceptionHandler(IEnumerable<ISqlStateTranslator> tr
                 "An error occurred while processing your request.", "An error occurred while processing your request.");
     }
 
+    private static bool IsRead(string method)
+        => HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method);
+
+    private static bool IsTransient(string? sqlState) => sqlState is "40001" or "40P01";
+
+    // Another transaction held the same rows at the same moment: neither the request nor the data is wrong, and the
+    // same write sent again may go through.
+    private static readonly Answer Transient = new(StatusCodes.Status409Conflict, ODataErrorCodes.TransientConflict,
+        "The write collided with another at the same moment.",
+        "Another write was working on the same data at the same time. Send the write again.");
+
     private static Answer Classify(string? sqlState, DbUpdateException update) => sqlState switch
     {
         "23505" => new(StatusCodes.Status409Conflict, ODataErrorCodes.UniqueViolation,
@@ -147,11 +163,7 @@ public sealed class IyuWriteExceptionHandler(IEnumerable<ISqlStateTranslator> tr
             StatusCodes.Status400BadRequest, ODataErrorCodes.InvalidValue,
             "A value cannot be stored.",
             "A value is outside what its field holds."),
-        // Another transaction held the same rows at the same moment: neither the request nor the data is wrong, and the
-        // same write sent again may go through.
-        "40001" or "40P01" => new(StatusCodes.Status409Conflict, ODataErrorCodes.TransientConflict,
-            "The write collided with another at the same moment.",
-            "Another write was working on the same data at the same time. Send the write again."),
+        _ when IsTransient(sqlState) => Transient,
         // Nothing classified the refusal, so the answer claims no cause: it is not known to be the data's state.
         _ => new(StatusCodes.Status409Conflict, ODataErrorCodes.Conflict,
             "The data store refused the write.",

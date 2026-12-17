@@ -31,7 +31,7 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.UBoard` (its `THIRD-PARTY-NOTICES.txt` carries the notice files of the packages it ships) · `Iyu.VaultAI` (the report viewer is built from source; generation starts with a POST; cross-site report changes are refused; the chart and diagram blocks a generated report is asked for and checked against) · `Iyu.UBoard.IronHive` (IronHive.Agent 0.95.0: a tool call whose arguments do not convert is refused before it runs) · `Iyu.Server.OData` (the version check for entities OData does not serve; a malformed `If-Match` is a `412`).
+**Packages affected:** `Iyu.UBoard` (its `THIRD-PARTY-NOTICES.txt` carries the notice files of the packages it ships) · `Iyu.VaultAI` (the report viewer is built from source; generation starts with a POST; cross-site report changes are refused; the chart and diagram blocks a generated report is asked for and checked against) · `Iyu.UBoard.IronHive` (IronHive.Agent 0.95.0: a tool call whose arguments do not convert is refused before it runs) · `Iyu.Server.OData` (the version check for entities OData does not serve; a malformed `If-Match` is a `412`) · `Iyu.MainServer` (a lost race outside a save is `TransientConflict`).
 
 ### Added
 
@@ -68,6 +68,10 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ### Changed
 
+- **A serialization failure or deadlock outside a save is `409 TransientConflict`** (🔇 no build-time signal) — from
+  `ExecuteUpdate`, `ExecuteDelete`, raw SQL or the commit, where the provider's own exception used to end as a bare `500`.
+  Reads (`GET`, `HEAD`, `OPTIONS`) are not affected. An application whose own `IExceptionHandler`, registered before
+  `AddIyuMainServer`, answers these keeps its answer; it can now drop that branch.
 - **`Iyu.UBoard`: `THIRD-PARTY-NOTICES.txt` carries, besides each shipped package's licence, the notice files the package ships** —
   `NOTICE` (Apache-2.0 asks that it travel with the work: `echarts`, `playwright-core`) and the notices of what a package bundles.
   Before, only the first licence file of each package was copied.
