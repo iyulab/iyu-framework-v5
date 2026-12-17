@@ -12,7 +12,7 @@
   "dependencies": {
     "@iyulab/chat-components": "0.30.1",
     "@iyulab/components": "3.13.0",
-    "@iyulab/declart-web": "0.26.0",
+    "@iyulab/declart-web": "0.26.1",
     "@iyulab/modern-app": "0.71.0",
     "@iyulab/router": "0.27.0",
     "chart.js": "4.6.3",
