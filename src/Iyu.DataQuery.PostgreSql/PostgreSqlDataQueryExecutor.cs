@@ -267,8 +267,13 @@ public sealed class PostgreSqlDataQueryExecutor : IDataQueryExecutor, IAsyncDisp
             batch.BatchCommands.Add(command);
             var rows = new List<IReadOnlyDictionary<string, object?>>();
             string[] columns;
+            var reading = false;
             try
             {
+                // Parsed and described before it runs: what the database refuses here, no row had a part in. The same error while it runs
+                // may be a row's doing, and quote it (a name made from a value).
+                await using (await batch.ExecuteReaderAsync(System.Data.CommandBehavior.SchemaOnly, cancellationToken).ConfigureAwait(false)) { }
+                reading = true;
                 await using var result = await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                 columns = [.. Enumerable.Range(0, result.FieldCount).Select(result.GetName)];
                 while (await result.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -280,7 +285,7 @@ public sealed class PostgreSqlDataQueryExecutor : IDataQueryExecutor, IAsyncDisp
             }
             catch (PostgresException e) when (!cancellationToken.IsCancellationRequested)
             {
-                throw Failure(e);
+                throw Failure(e, reading);
             }
             catch (NpgsqlException e) when (!cancellationToken.IsCancellationRequested)
             {
@@ -296,18 +301,18 @@ public sealed class PostgreSqlDataQueryExecutor : IDataQueryExecutor, IAsyncDisp
     }
 
     /// <summary>
-    /// What the database's refusal means, in words that carry no value from the data: a rejection of the statement itself keeps the
-    /// database's message only where it is made of the statement's own words (names, syntax); a data error is named by its kind.
+    /// What the database's refusal means, in words that carry no value from the data: a rejection of the statement before
+    /// it ran keeps the database's message, which is made of the statement's own words (names, syntax); one while it ran is named by its kind.
     /// </summary>
-    private static DataQueryExecutionException Failure(PostgresException e) => e.SqlState switch
+    private static DataQueryExecutionException Failure(PostgresException e, bool reading) => e.SqlState switch
     {
         PostgresErrorCodes.QueryCanceled => new(DataQueryExecutionException.TimedOut, "the statement ran past the time limit", e),
         PostgresErrorCodes.InsufficientPrivilege or PostgresErrorCodes.ReadOnlySqlTransaction
             => new(DataQueryExecutionException.Denied, $"the read role may not do this ({e.SqlState})", e),
         PostgresErrorCodes.DivisionByZero => new(DataQueryExecutionException.InvalidQuery, $"division by zero ({e.SqlState})", e),
-        _ when e.SqlState.StartsWith("42", StringComparison.Ordinal)
-            => new(DataQueryExecutionException.InvalidQuery, $"{e.MessageText}{(e.Hint is { Length: > 0 } hint ? " — " + hint : "")} ({e.SqlState})", e),
-        _ when e.SqlState.StartsWith("22", StringComparison.Ordinal) || e.SqlState is PostgresErrorCodes.CardinalityViolation
+        _ when !reading && e.SqlState.StartsWith("42", StringComparison.Ordinal)
+            => new(DataQueryExecutionException.InvalidQuery, $"{e.MessageText}{(e.Hint is { Length: > 0 } hint ? " — " + hint : "")} ({e.SqlState})", e) { FromStatementAlone = true },
+        _ when e.SqlState.StartsWith("42", StringComparison.Ordinal) || e.SqlState.StartsWith("22", StringComparison.Ordinal) || e.SqlState is PostgresErrorCodes.CardinalityViolation
             or PostgresErrorCodes.FeatureNotSupported || e.SqlState.StartsWith("54", StringComparison.Ordinal)
             => new(DataQueryExecutionException.InvalidQuery, $"a value or a construct the statement uses cannot be evaluated ({e.SqlState})", e),
         _ => Unavailable($"the database could not run the statement ({e.SqlState})", e),

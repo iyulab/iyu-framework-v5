@@ -5,6 +5,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Breaking
+
+- `DataQueryService`'s constructor takes the service provider where it took the model connection. A host that resolves the service from
+  its container, as `AddIyuDataQuery` registers it, changes nothing.
+
+### Added
+
+- `DataQueryOptions.StatementConnection` and `DataQueryOptions.AnswerConnection` name the `AddIyuAI(name, …)` connection each half of a
+  question goes to; both default to the host's own. The connection that writes the statement (and splits a question) is sent the
+  question, the descriptions of the caller's views and what was wrong with a statement, never a value of a result; only the connection
+  that writes the answer is. A model service outside can then write the SQL while the data stays with the host's own. A name no
+  connection is registered under stops the host, and neither connection stands in for the other.
+- `DataQueryExecutionException.FromStatementAlone` — the refusal follows from the statement, whatever the rows hold (an unknown column).
+  When the two halves go to different connections, only such a refusal is sent back for a rewrite: that a statement failed on a value
+  (a division by zero) says something about the data, so the question ends as `Failed` instead. An executor of your own sets it.
+
+### Changed
+
+- `Iyu.DataQuery.PostgreSql` has the database check a statement before it runs it. Only a refusal from that check keeps the database's
+  message; an error while the statement runs is named by its kind, since its message may quote a row.
+
 ## [0.2.1] - 2026-12-15
 
 ### Fixed

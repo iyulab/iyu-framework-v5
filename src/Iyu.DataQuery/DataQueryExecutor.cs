@@ -70,4 +70,11 @@ public sealed class DataQueryExecutionException : Exception
 
     /// <summary>Why the statement could not run.</summary>
     public string Code { get; }
+
+    /// <summary>
+    /// The refusal follows from the statement and the views' definitions alone (an unknown column, a type mismatch), whatever the rows
+    /// hold. <c>false</c>, the default, when the rows may have decided it (a division by zero, a value that does not convert): that a
+    /// statement failed so says something about the data, so it is not told to a statement connection that is not the answer's.
+    /// </summary>
+    public bool FromStatementAlone { get; init; }
 }

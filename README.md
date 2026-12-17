@@ -3051,6 +3051,14 @@ var answer = await dataQuery.AskAsync("Spending by category last month?", user, 
   something its result does not hold is withheld as `Unverified`, and the rows are there to show instead. A result the executor cut
   off gives the model no totals, and its sums, counts and row count are not accepted from the answer — they would be of the first
   rows, not the whole.
+- **Which model sees the data.** Both halves go to the host's connection unless told otherwise. `o.StatementConnection = "external"`
+  sends the writing of the statement, and the splitting of a question, to the connection `AddIyuAI("external", …)` set up, and keeps
+  the answer on the host's: that connection is sent the question as it was typed, the descriptions and codes of the caller's views, and
+  why a statement was refused — never a row, a total or any other value of a result. `o.AnswerConnection` names the other half's. A name
+  with no connection stops the host, and neither stands in for the other: one that cannot be reached ends the question with its
+  `AIAnswerException`. With two connections a statement the rows made fail (a division by zero) is not sent back for a
+  rewrite, since that it failed says something about the data; the question ends as `Failed`. An executor of your own keeps values out
+  of `DataQueryExecutionException`'s message and sets `FromStatementAlone` where the rows played no part. A question may itself hold something that must not leave; a guard on that connection is what judges it.
 - **One list of views.** The caller's views must all be registered with the guard; one that is not throws, because a refusal would
   pass the host's mismatch off as the model's mistake.
 - **The executor is the boundary** (`IDataQueryExecutor`, an engine adapter): a read role's own connection, a read-only transaction

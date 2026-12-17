@@ -101,6 +101,17 @@ public sealed class DataQueryOptions
     /// <summary>The most parts a question that asks several things is split into; below 2, questions are never split. Default 3.</summary>
     public int MaxBranches { get; set; } = 3;
 
+    /// <summary>
+    /// The connection (<c>AddIyuAI(name, …)</c>) that writes the statement and splits a question; <c>null</c>, the default, is the host's
+    /// own. It is sent the question, the descriptions of the caller's views, its own replies and what was wrong with a statement — never a
+    /// row, a total or any other value of a result, nor that a statement failed on what the rows hold. So a model service outside may write the SQL while the data stays with
+    /// <see cref="AnswerConnection"/>. Neither connection stands in for the other: one that cannot be reached ends the question.
+    /// </summary>
+    public string? StatementConnection { get; set; }
+
+    /// <summary>The connection that writes the answer, the only one sent a result; <c>null</c>, the default, is the host's own.</summary>
+    public string? AnswerConnection { get; set; }
+
     /// <summary>The written forms the evidence check reads besides the shared ones. Default <see cref="EvidenceLanguage.None"/>.</summary>
     public EvidenceLanguage Language { get; set; } = EvidenceLanguage.None;
 }
@@ -111,11 +122,12 @@ public sealed class DataQueryOptions
 /// the result — kept only when every number, date and code it states is in the result.
 /// </summary>
 /// <remarks>
-/// The model is the host's <c>Iyu.AI</c> connection; calls are marked with <see cref="SqlPurpose"/> and <see cref="AnswerPurpose"/>. A refusal
+/// The model is the host's <c>Iyu.AI</c> connection, or the ones <see cref="DataQueryOptions.StatementConnection"/> and
+/// <see cref="DataQueryOptions.AnswerConnection"/> name; calls are marked with <see cref="SqlPurpose"/> and <see cref="AnswerPurpose"/>. A refusal
 /// of the connection itself (an empty or cut-off answer, its guard) is the connection's <see cref="AIAnswerException"/> and reaches the caller.
 /// </remarks>
 public sealed class DataQueryService(
-    [FromKeyedServices(IyuAI.ServiceKey)] IChatClient chat,
+    IServiceProvider services,
     ISqlGuard guard,
     IDataQueryExecutor executor,
     IDataViewAccess access,
@@ -125,6 +137,10 @@ public sealed class DataQueryService(
     IOptions<DataQueryOptions> options,
     TimeProvider clock)
 {
+    // Two fields, so that what each is sent can be read here: only AnswerAsync, which carries the result, uses _answers.
+    private readonly IChatClient _statements = services.GetRequiredKeyedService<IChatClient>(IyuAI.KeyFor(options.Value.StatementConnection));
+    private readonly IChatClient _answers = services.GetRequiredKeyedService<IChatClient>(IyuAI.KeyFor(options.Value.AnswerConnection));
+
     /// <summary>The purpose of the call that writes SQL.</summary>
     public const string SqlPurpose = "data-query-sql";
 
@@ -175,7 +191,7 @@ public sealed class DataQueryService(
         var period = new PeriodReading(context.Period);
         while (true)
         {
-            var reply = await chat.GetResponseAsync(conversation, new ChatOptions().WithPurpose(SqlPurpose), cancellationToken).ConfigureAwait(false);
+            var reply = await _statements.GetResponseAsync(conversation, new ChatOptions().WithPurpose(SqlPurpose), cancellationToken).ConfigureAwait(false);
             var sql = CodeBlock.Extract(reply.Text, "sql");
             progress?.Report(new DataQueryStage("sql", sql));
             if (prompts.SaysCannotAnswer(sql))
@@ -209,7 +225,7 @@ public sealed class DataQueryService(
                 var timeless = views.Where(v => check.Views.Contains(v.Name) && !v.Columns.Any(c => c.Type == "date")).ToList();
                 var mayKeep = context.Period!.Covers(today);
                 List<ChatMessage> asked = [.. conversation, .. reply.Messages, new(ChatRole.User, prompts.PeriodRewrite(context, timeless, mayKeep))];
-                var again = await chat.GetResponseAsync(asked, new ChatOptions().WithPurpose(SqlPurpose), cancellationToken).ConfigureAwait(false);
+                var again = await _statements.GetResponseAsync(asked, new ChatOptions().WithPurpose(SqlPurpose), cancellationToken).ConfigureAwait(false);
                 var other = CodeBlock.Extract(again.Text, "sql");
                 if (mayKeep && prompts.SaysKeep(again.Text))
                 {
@@ -232,7 +248,9 @@ public sealed class DataQueryService(
             {
                 result = await executor.RunAsync(sql, caller, cancellationToken).ConfigureAwait(false);
             }
-            catch (DataQueryExecutionException e) when (e.Code == DataQueryExecutionException.InvalidQuery && rewritesLeft-- > 0)
+            // To a connection that may not see the data, a failure the rows decided is an answer about them — one bit a statement.
+            catch (DataQueryExecutionException e) when (e.Code == DataQueryExecutionException.InvalidQuery
+                && (e.FromStatementAlone || SameConnection(settings)) && rewritesLeft-- > 0)
             {
                 AskAgain(conversation, reply, e.Code, e.Message);
                 progress?.Report(new DataQueryStage("rewrite", e.Code));
@@ -259,7 +277,7 @@ public sealed class DataQueryService(
         IProgress<DataQueryStage>? progress, CancellationToken cancellationToken)
     {
         List<ChatMessage> messages = [new(ChatRole.System, prompts.SplitInstructions(context, settings.MaxBranches)), new(ChatRole.User, context.Question)];
-        var reply = await chat.GetResponseAsync(messages, new ChatOptions().WithPurpose(SplitPurpose), cancellationToken).ConfigureAwait(false);
+        var reply = await _statements.GetResponseAsync(messages, new ChatOptions().WithPurpose(SplitPurpose), cancellationToken).ConfigureAwait(false);
         var questions = prompts.ParseSplit(reply.Text)
             .Select(q => q.Trim()).Where(q => q.Length > 0 && !string.Equals(q, context.Question.Trim(), StringComparison.Ordinal))
             .Distinct(StringComparer.Ordinal).Take(settings.MaxBranches).ToList();
@@ -343,7 +361,7 @@ public sealed class DataQueryService(
             new(ChatRole.System, periodIgnored ? prompts.AnswerInstructions(context) + "\n" + prompts.PeriodNotApplied(context) : prompts.AnswerInstructions(context)),
             new(ChatRole.User, prompts.AnswerPrompt(context, result, Math.Max(1, settings.RowsInAnswerPrompt), shownTotals)),
         ];
-        var reply = await chat.GetResponseAsync(messages, new ChatOptions().WithPurpose(AnswerPurpose), cancellationToken).ConfigureAwait(false);
+        var reply = await _answers.GetResponseAsync(messages, new ChatOptions().WithPurpose(AnswerPurpose), cancellationToken).ConfigureAwait(false);
         progress?.Report(new DataQueryStage("answer", null));
 
         // The question's own period may be restated; its days are not the result's, but they are not invented either.
@@ -357,6 +375,9 @@ public sealed class DataQueryService(
             ? new DataQueryAnswer(DataQueryOutcome.Answered, reply.Text, sql, read, result, null, [])
             : new DataQueryAnswer(DataQueryOutcome.Unverified, null, sql, read, result, null, verdict.Unknown);
     }
+
+    private static bool SameConnection(DataQueryOptions settings) =>
+        IyuAI.KeyFor(settings.StatementConnection) == IyuAI.KeyFor(settings.AnswerConnection);
 
     private void AskAgain(List<ChatMessage> conversation, ChatResponse reply, string code, string message)
     {

@@ -257,6 +257,110 @@ public sealed class DataQueryServiceTests
         Assert.False(new DataQueryPrompts().SaysCannotAnswer("SELECT 'CANNOT_ANSWER' AS s FROM q_purchase"));
     }
 
+    private const string Secret = "777123";
+
+    private static IReadOnlyDictionary<string, object?>[] Sentinel =>
+        [new Dictionary<string, object?> { ["category"] = "Kept-Inside", ["total"] = 777123m }, new Dictionary<string, object?> { ["category"] = "Kept-Too", ["total"] = 1m }];
+
+    // The statement's model is another connection; the host's own answers. Every road that asks it twice runs with the sentinel in the result.
+    private static DataQueryService TwoConnections(Harness h, List<ScriptedTurn> outside, Queue<string> replies, Action<IServiceCollection>? more = null, Action<DataQueryOptions>? configure = null) =>
+        h.Build(o => { o.StatementConnection = "outside"; configure?.Invoke(o); }, s =>
+        {
+            s.AddIyuAI("outside").UseScripted(t => { outside.Add(t); return replies.Dequeue(); });
+            more?.Invoke(s);
+        });
+
+    private static string Sent(IEnumerable<ScriptedTurn> turns) => string.Join("\n", turns.SelectMany(t => t.Messages).Select(m => m.Text));
+
+    [Fact]
+    public async Task The_connection_that_writes_the_statement_is_never_sent_a_value_of_the_result()
+    {
+        var outside = new List<ScriptedTurn>();
+        // Cannot answer whole -> split -> first part: a made-up view, then one that skips the period, then one the database rejects, then a good one; second part good.
+        const string good = "SELECT category, sum(amount) AS total FROM q_invoice WHERE booked >= '2026-11-01' GROUP BY category";
+        var replies = new Queue<string>(
+        [
+            "CANNOT_ANSWER", "{\"questions\": [\"Spending last month by category?\", \"Largest category last month?\"]}",
+            "SELECT 1 FROM q_purchase", "SELECT category, sum(amount) AS total FROM q_invoice GROUP BY category", good, good,
+            good,
+        ]);
+        var h = new Harness { AnswerReply = $"Kept-Inside came to {Secret}." };
+        h.Results.Enqueue(_ => throw new DataQueryExecutionException(DataQueryExecutionException.InvalidQuery, "column \"amt\" does not exist") { FromStatementAlone = true });
+        h.Results.Enqueue(Rows(Sentinel));
+        h.Results.Enqueue(Rows(Sentinel));
+
+        var answer = await TwoConnections(h, outside, replies, s => s.AddSingleton<IDataQueryPeriodReader>(new FixedPeriod(November)), o => o.Rewrites = 2)
+            .AskAsync("Spending last month by category and the largest?", Caller);
+
+        Assert.Equal(DataQueryOutcome.Branched, answer.Outcome);
+        Assert.All(answer.Parts, p => Assert.Equal(DataQueryOutcome.Answered, p.Outcome));
+        Assert.Empty(replies);
+        Assert.All(outside, t => Assert.Contains(t.Purpose, new[] { DataQueryService.SqlPurpose, DataQueryService.SplitPurpose }));
+        Assert.DoesNotContain(Secret, Sent(outside));
+        Assert.DoesNotContain("Kept-", Sent(outside));
+        Assert.All(h.Turns, t => Assert.Equal(DataQueryService.AnswerPurpose, t.Purpose)); // the host's own connection only answers
+        Assert.Contains(Secret, Sent(h.Turns));
+    }
+
+    [Fact]
+    public async Task A_failure_the_rows_decided_is_not_told_to_the_other_connection_and_is_still_rewritten_on_the_same_one()
+    {
+        var outside = new List<ScriptedTurn>();
+        var h = new Harness();
+        h.Results.Enqueue(Throws(DataQueryExecutionException.InvalidQuery));
+        var answer = await TwoConnections(h, outside, new(["SELECT 1 / (amount - 5) FROM q_invoice"])).AskAsync("Is one five?", Caller);
+        Assert.Equal((DataQueryOutcome.Failed, DataQueryExecutionException.InvalidQuery), (answer.Outcome, answer.Code));
+        Assert.Single(outside);
+
+        // Both halves on one connection, whatever it is called: it sees the rows anyway.
+        outside.Clear();
+        h.Results.Enqueue(Throws(DataQueryExecutionException.InvalidQuery));
+        h.Results.Enqueue(Rows());
+        answer = await TwoConnections(h, outside, new(["SELECT 1 / (amount - 5) FROM q_invoice", "SELECT amount FROM q_invoice"]), configure: o => o.AnswerConnection = "outside").AskAsync("Is one five?", Caller);
+        Assert.Equal(DataQueryOutcome.Empty, answer.Outcome);
+        Assert.Equal(2, outside.Count);
+    }
+
+    [Fact]
+    public async Task An_application_statement_s_result_goes_to_the_answer_connection_only()
+    {
+        var outside = new List<ScriptedTurn>();
+        var h = new Harness { AnswerReply = $"{Secret} in all." };
+        h.Results.Enqueue(Rows(Sentinel));
+
+        var answer = await TwoConnections(h, outside, new(), s => s.AddSingleton<DataQueryShortcuts>(new Fixed(before: new("SELECT category, total FROM q_invoice")))).AskAsync("Spending?", Caller);
+
+        Assert.Equal(DataQueryOutcome.Answered, answer.Outcome);
+        Assert.Empty(outside);
+        Assert.Single(h.Turns);
+    }
+
+    [Fact]
+    public async Task A_connection_that_fails_ends_the_question_and_the_other_never_takes_its_place()
+    {
+        var h = new Harness { AnswerReply = "1 trip." };
+        var asked = await Assert.ThrowsAsync<AIAnswerException>(() => h.Build(o => o.StatementConnection = "outside", s => s.AddIyuAI("outside").UseScripted(_ => null)).AskAsync("Trips?", Caller));
+        Assert.Equal((AIAnswerException.Empty, DataQueryService.SqlPurpose), (asked.Code, asked.Purpose));
+        Assert.Empty(h.Turns);
+
+        var outside = new List<ScriptedTurn>();
+        h.SqlReplies.Enqueue("SELECT count(*) AS n FROM q_order");
+        h.Results.Enqueue(Rows(new Dictionary<string, object?> { ["n"] = 1m }));
+        var answered = await Assert.ThrowsAsync<AIAnswerException>(() => h.Build(o => o.AnswerConnection = "inside",
+            s => s.AddIyuAI("inside").UseScripted(t => { outside.Add(t); return null; })).AskAsync("Trips?", Caller));
+        Assert.Equal((AIAnswerException.Empty, DataQueryService.AnswerPurpose), (answered.Code, answered.Purpose));
+        Assert.Single(outside);
+        Assert.Equal([DataQueryService.SqlPurpose], h.Turns.Select(t => t.Purpose));
+    }
+
+    [Fact]
+    public void A_connection_name_nothing_is_registered_under_stops_the_host()
+    {
+        var h = new Harness();
+        var refused = Assert.Throws<OptionsValidationException>(() => h.Build(o => o.StatementConnection = "outsied", s => s.AddIyuAI("outside").UseScripted(_ => "")));
+        Assert.Contains("\"outsied\"", refused.Message);
+    }
+
     [Fact]
     public async Task Rewrites_zero_asks_once()
     {

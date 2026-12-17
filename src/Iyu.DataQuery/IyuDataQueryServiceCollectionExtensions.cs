@@ -37,8 +37,13 @@ internal sealed class DataQueryRegistrationCheck(IServiceProviderIsService servi
     public ValidateOptionsResult Validate(string? name, DataQueryOptions options)
     {
         var missing = new List<string>();
-        if (services is not IServiceProviderIsKeyedService keyed || !keyed.IsKeyedService(typeof(IChatClient), IyuAI.ServiceKey))
-            missing.Add("a model connection (AddIyuAI(...) with a provider)");
+        foreach (var connection in new[] { options.StatementConnection, options.AnswerConnection }.Select(c => c ?? "").Distinct(StringComparer.Ordinal))
+        {
+            if (services is IServiceProviderIsKeyedService keyed && keyed.IsKeyedService(typeof(IChatClient), IyuAI.KeyFor(connection))) continue;
+            missing.Add(connection.Length == 0
+                ? "a model connection (AddIyuAI(...) with a provider)"
+                : $"the model connection \"{connection}\" it names (AddIyuAI(\"{connection}\", ...) with a provider)");
+        }
         if (!services.IsService(typeof(ISqlGuard))) missing.Add(nameof(ISqlGuard));
         if (!services.IsService(typeof(IDataQueryExecutor))) missing.Add(nameof(IDataQueryExecutor) + " (an engine adapter)");
         if (!services.IsService(typeof(IDataViewAccess))) missing.Add(nameof(IDataViewAccess));

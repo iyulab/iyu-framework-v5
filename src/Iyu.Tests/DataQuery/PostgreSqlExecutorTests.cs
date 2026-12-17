@@ -391,11 +391,18 @@ public sealed class PostgreSqlExecutorTests(PostgreSqlDatabase db) : IClassFixtu
 
         var unknown = await Fails(executor, "SELECT nope FROM q_orders");
         var data = await Fails(executor, "SELECT note::int AS n FROM q_orders WHERE id = 1");
+        var named = await Fails(executor, "SELECT note::regclass::text AS n FROM q_orders WHERE id = 1"); // an unknown name, made of a row's value
+        var carried = await Fails(executor, "SELECT 'NaN'::numeric AS n FROM q_orders WHERE id = 1");
 
         Assert.Equal(DataQueryExecutionException.InvalidQuery, unknown.Code);
         Assert.Contains("nope", unknown.Message, StringComparison.Ordinal);
         Assert.Equal(DataQueryExecutionException.InvalidQuery, data.Code);
         Assert.DoesNotContain("first", data.Message, StringComparison.Ordinal);
+        Assert.Equal(DataQueryExecutionException.InvalidQuery, named.Code);
+        Assert.DoesNotContain("first", named.Message, StringComparison.Ordinal);
+        Assert.Equal(DataQueryExecutionException.InvalidQuery, carried.Code);
+        Assert.Equal([true, false, false, false], // a row had to be there for all but the first
+            new[] { unknown, data, named, carried }.Select(e => e.FromStatementAlone));
     }
 
     [PostgreSqlFact]
