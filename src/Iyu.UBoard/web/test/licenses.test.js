@@ -83,3 +83,40 @@ test('a package that ships no licence file takes the text kept for it, and the n
   assert.deepEqual(built.problems, []);
   assert.match(built.text, /bare 1\.0\.0\nLicense: MIT[^]*ships no licence file; the text below is the licence of its source repository[^]*MIT text of the bare project/);
 });
+
+// ---- what a package carries as its notices: the licence, and every notice file that travels with it
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readLicenseText } from '../../../Shared/web/notices.mjs';
+
+const packageFolder = files => {
+  const folder = mkdtempSync(join(tmpdir(), 'notices-'));
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(join(folder, name, '..'), { recursive: true });
+    writeFileSync(join(folder, name), text);
+  }
+  return folder;
+};
+
+test('a package with one licence file gives that file as it is', () => {
+  const folder = packageFolder({ 'LICENSE': 'MIT text\r\n', 'README.md': 'not a notice', 'licenses/third.txt': 'a folder of them is not read' });
+  try { assert.equal(readLicenseText(folder), 'MIT text'); } finally { rmSync(folder, { recursive: true }); }
+});
+
+test('a package that bundles others gives its licence and every notice file it carries, each named', () => {
+  const folder = packageFolder({
+    'LICENSE': 'MIT text', 'THIRD-PARTY-NOTICES.md': 'bundles a font and crates', 'OFL.txt': 'SIL Open Font License', 'README.md': 'not a notice',
+  });
+  try {
+    const text = readLicenseText(folder);
+    for (const part of ['MIT text', 'bundles a font and crates', 'SIL Open Font License', '== THIRD-PARTY-NOTICES.md ==', '== OFL.txt ==']) assert.ok(text.includes(part), part);
+    assert.ok(!text.includes('not a notice'));
+    assert.ok(text.indexOf('MIT text') < text.indexOf('bundles a font'));   // the package's own licence first
+  } finally { rmSync(folder, { recursive: true }); }
+});
+
+test('a font package that keeps its licence under dist is still read', () => {
+  const folder = packageFolder({ 'dist/LICENSE.txt': 'OFL for the font', 'index.js': '' });
+  try { assert.equal(readLicenseText(folder), 'OFL for the font'); } finally { rmSync(folder, { recursive: true }); }
+});

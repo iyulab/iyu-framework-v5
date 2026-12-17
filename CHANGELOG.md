@@ -31,7 +31,7 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.VaultAI` (the report viewer is built from source; generation starts with a POST; cross-site report changes are refused; the chart and diagram blocks a generated report is asked for and checked against) · `Iyu.UBoard.IronHive` (IronHive.Agent 0.95.0: a tool call whose arguments do not convert is refused before it runs).
+**Packages affected:** `Iyu.UBoard` (its `THIRD-PARTY-NOTICES.txt` carries the notice files of the packages it ships) · `Iyu.VaultAI` (the report viewer is built from source; generation starts with a POST; cross-site report changes are refused; the chart and diagram blocks a generated report is asked for and checked against) · `Iyu.UBoard.IronHive` (IronHive.Agent 0.95.0: a tool call whose arguments do not convert is refused before it runs).
 
 ### Breaking
 
@@ -50,6 +50,9 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ### Changed
 
+- **`Iyu.UBoard`: `THIRD-PARTY-NOTICES.txt` carries, besides each shipped package's licence, the notice files the package ships** —
+  `NOTICE` (Apache-2.0 asks that it travel with the work: `echarts`, `playwright-core`) and the notices of what a package bundles.
+  Before, only the first licence file of each package was copied.
 - **`Iyu.UBoard.IronHive` depends on IronHive.Agent 0.95.0 (was 0.92.0).** No change to its surface. One change of behaviour comes
   with it: a tool call from the model whose arguments do not convert to the tool's parameter types is refused before anything runs,
   and the model is told which parameter was wrong; before, it failed inside the call. A host that also references `Iyu.AI.IronHive`
@@ -57,7 +60,8 @@ onward; earlier entries state the same consequence in prose where it applies.
   since its IronProw requires the older IronHive providers.
 - **`Iyu.VaultAI`: the report viewer is built from its own sources** (`src/Iyu.VaultAI/web`) by the package's build, on pinned
   `@iyulab/*` packages, instead of shipping a copy of a bundle built elsewhere. The package now carries `THIRD-PARTY-NOTICES.txt`
-  (also served at `{BasePath}/THIRD-PARTY-NOTICES.txt`). Building from source needs Node.js 22.12 or later; without it the build
+  (also served at `{BasePath}/THIRD-PARTY-NOTICES.txt`): each shipped package's licence and the notice files it carries — the
+  diagram renderer's notices for its embedded font (OFL-1.1) and the Rust crates compiled into it. Building from source needs Node.js 22.12 or later; without it the build
   succeeds, the viewer's pages answer `503` saying so, and `dotnet pack` refuses. The page is addressed through a `<base>` element
   the server writes from `VaultAI:BasePath`, so the viewer and its diagram renderer load wherever the host mounts it. A link to
   a part of the report (`#…`) stays in the report. A diagram's SVG is put in the page without scripts, event handlers or outside

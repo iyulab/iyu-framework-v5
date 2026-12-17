@@ -3,19 +3,32 @@
 // lockfile, licenses.json and installed packages; no network). Shared by every package that builds a screen.
 // It stops the build when a shipped package's licence is outside the allow-list, or when a package has no licence text to ship:
 // a package that carries none borrows the text of a named sibling (`licenseTextFrom` in licenses.json) — never goes without.
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { licenseViolations, shippedPackages } from './licenses.mjs';
 
-const LICENSE_FILE = /^(licen[cs]e|copying|notice|unlicense)/i;
+const LICENSE_FILE = /^(licen[cs]e|copying|unlicense)/i;
+// What else a package carries for the notices to travel with it: its NOTICE (Apache-2.0 §4d), the notices of what it bundles, and the
+// licence of a bundled font (OFL.txt by the SIL convention).
+const NOTICE_FILE = /^(notice|third[-_ ]?party[-_ ]?notices|ofl)\b/i;
 
-/** The licence file of an installed package: at its top, else under `dist` (a font package keeps it there). */
+const readText = file => readFileSync(file, 'utf8').replace(/\r\n/g, '\n').trim();
+
+/**
+ * The licence text of an installed package — at its top, else under `dist` (a font package keeps it there). When the package carries
+ * notice files besides its licence, they follow it, each under its file name, so what a bundled component requires travels too.
+ */
 export function readLicenseText(directory) {
   for (const folder of [directory, join(directory, 'dist')]) {
     if (!existsSync(folder)) continue;
-    const file = readdirSync(folder).find(name => LICENSE_FILE.test(name));
-    if (file) return readFileSync(join(folder, file), 'utf8').replace(/\r\n/g, '\n').trim();
+    const names = readdirSync(folder).filter(name => statSync(join(folder, name)).isFile()).sort();   // a `licenses/` folder is not a text
+    const licences = names.filter(name => LICENSE_FILE.test(name));
+    const notices = names.filter(name => NOTICE_FILE.test(name) && !LICENSE_FILE.test(name));
+    const files = [...licences, ...notices];
+    if (files.length === 0) continue;
+    if (files.length === 1) return readText(join(folder, files[0]));
+    return files.map(name => `== ${name} ==\n\n${readText(join(folder, name))}`).join('\n\n');
   }
   return undefined;
 }
