@@ -52,6 +52,12 @@ public static class ConversationFailure
 /// <param name="State">One of <see cref="ConversationTurnState"/>.</param>
 public sealed record ConversationTurn(Guid Id, Guid ConversationId, string Question, DateTimeOffset AskedAt, string State)
 {
+    /// <summary>
+    /// The question as it was understood, when that is not how the person wrote it: a follow-up made to stand on its own
+    /// (<see cref="IyuAIConversationsBuilder.RewriteFollowUps"/>). A page shows it, so that a misreading can be seen.
+    /// </summary>
+    public string? ReadAs { get; init; }
+
     /// <summary>The engine that answered.</summary>
     public string? Engine { get; init; }
 

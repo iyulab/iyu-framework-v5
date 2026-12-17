@@ -69,12 +69,20 @@ public interface IConversationStore
 /// <summary>What an engine is asked.</summary>
 /// <param name="ConversationId">The conversation.</param>
 /// <param name="TurnId">The turn being answered.</param>
-/// <param name="Text">The question.</param>
+/// <param name="Text">The question, as the person wrote it.</param>
 /// <param name="Caller">
 /// Who asks. An engine answers from what this person may see; it runs outside the request, so it cannot read the caller from one.
 /// </param>
 /// <param name="Earlier">The completed turns before this one, the oldest first, at most <see cref="ConversationsOptions.HistoryTurns"/>.</param>
-public sealed record ConversationQuestion(Guid ConversationId, Guid TurnId, string Text, ClaimsPrincipal Caller, IReadOnlyList<ConversationTurn> Earlier);
+public sealed record ConversationQuestion(Guid ConversationId, Guid TurnId, string Text, ClaimsPrincipal Caller, IReadOnlyList<ConversationTurn> Earlier)
+{
+    /// <summary>
+    /// The question made to stand on its own, when it leaned on the ones before it and the host rewrites those
+    /// (<see cref="IyuAIConversationsBuilder.RewriteFollowUps"/>); otherwise <see langword="null"/>. An engine that does not read
+    /// <see cref="Earlier"/> answers this one where there is one.
+    /// </summary>
+    public string? ReadAs { get; init; }
+}
 
 /// <summary>An engine's answer.</summary>
 /// <param name="Text">The answer as text. It replaces whatever was streamed on the way.</param>

@@ -67,7 +67,7 @@ public sealed class ConversationRoutesTests
         Assert.Equal("""{"name":"searching","detail":"orders"}""", events[0].Data.ToJsonString());
         Assert.Equal("""{"text":"Twelve "}""", events[1].Data.ToJsonString());
         var answer = events[3].Data;
-        Assert.Equal(["id", "question", "askedAt", "state", "text", "kind", "data", "outcome", "endedAt"], Members(answer));
+        Assert.Equal(["id", "question", "readAs", "askedAt", "state", "text", "kind", "data", "outcome", "endedAt"], Members(answer));
         Assert.Equal("completed", (string?)answer["state"]);
         Assert.Equal("""{"rows":[12]}""", answer["data"]!.ToJsonString());
 

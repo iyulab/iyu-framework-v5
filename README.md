@@ -246,6 +246,7 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.AI` | `AddIyuAI` — the host's one model connection, which its AI features share: an `IChatClient` registered once under a key, every call run under the host's output limit, reasoning effort and time limit, and an empty or cut-off answer turned into an `AIAnswerException` naming the call's purpose; a scripted model for tests. Depends only on the `Microsoft.Extensions.AI` abstractions (see «Connecting a model») |
 | `Iyu.AI.IronHive` | `UseIronHive` — the model provider for `Iyu.AI` over IronProw and IronHive: any OpenAI-compatible service the host names, with its own address, key and model, and FluxGuard on requests and answers when the host turns it on |
 | `Iyu.AI.Conversations` | `AddIyuAIConversations` / `MapIyuAIConversations` — a person's conversations with an AI: kept, listed, opened and deleted by their owner only, each question answered by an engine you name and streamed as it is made, a turn that finishes whether or not the page is still there; assumes no storage technology |
+| `Iyu.AI.Conversations.DataQuery` | `AddDataQueryEngine` — answers those conversations from the application's data through `Iyu.DataQuery`, with follow-up questions made to stand on their own |
 | `Iyu.AI.Conversations.EntityFrameworkCore` | `AddIyuAIConversations<TContext, TConversation, TTurn>` — the conversations and their turns over two tables of the application's own `DbContext` |
 | `Iyu.DataQuery` | `PostgreSqlGuard`, `AnswerEvidence`, `CodeBlock` — questions about the application's data answered from what the caller may see: a guard for the SQL a model writes, a check that an answer states only what its result holds, the code block out of a model's reply, and `AddIyuDataQuery` — the flow that joins them over the host's model connection and an engine adapter's read-only executor (see «Questions about data») |
 | `Iyu.DataQuery.PostgreSql` | `AddIyuDataQueryPostgreSql` — the PostgreSQL executor: a statement runs as a read role that can read only the registered views, in a read-only transaction with a time limit, with the caller's scope where the views read it and the statement cannot reach it; the role's bounds are checked on every run. Same line as `Iyu.DataQuery` |
@@ -3041,7 +3042,7 @@ app.MapIyuAIConversations();                                                    
 ```
 
 The two entities are the application's own and implement `IConversationRow` (`Id`, `OwnerId`, `Title`, `LastAskedAt`, `DeletedAt`) and
-`IConversationTurnRow` (`Id`, `ConversationId`, `Question`, `AskedAt`, `State`, and the nullable `Engine`, `Text`, `Kind`, `Data`,
+`IConversationTurnRow` (`Id`, `ConversationId`, `Question`, `AskedAt`, `State`, and the nullable `ReadAs`, `Engine`, `Text`, `Kind`, `Data`,
 `Outcome`, `Diagnostics`, `EndedAt`); a generated entity with those fields does it in a partial class. `Text`, `Data` and
 `Diagnostics` need columns without a length limit. Index the conversations over (`OwnerId`, `LastAskedAt`) and the turns over
 (`ConversationId`, `AskedAt`). An owner kept as a `Guid`, `int` or `long` implements the string member explicitly, as the interface's
@@ -3068,6 +3069,32 @@ public sealed class OrdersEngine(OrderAnswers answers) : IConversationEngine
     }
 }
 ```
+
+**Answering from the application's data** is `Iyu.AI.Conversations.DataQuery`, over [`Iyu.DataQuery`](#questions-about-data-iyudataquery)
+set up as its section says:
+
+```csharp
+    .AddDataQueryEngine(o => o.Reply = answer => answer.Outcome switch        // the sentences, in your users' language
+    {
+        DataQueryOutcome.CannotAnswer => "We keep no data that answers this.",
+        _ => null,                                                            // the answer's own text, or a plain English sentence
+    });
+```
+
+- The answer's `kind` is `data-query`. Its `data` holds the rows, the period, and the questions to offer next; the members are in
+  [docs/http-api.md](docs/http-api.md#an-answer-from-data-data-query). An answer that was withheld because it stated something the result does not
+  hold is a completed turn with the outcome `unverified`, whose rows are shown instead.
+- The statement, the views and the guard's reason are in the turn's `Diagnostics` and reach no page, neither in the answer nor in a
+  stage.
+  <!-- pinned-by: DataQueryConversationTests.An_answer_carries_its_rows_and_the_statement_reaches_only_the_table -->
+- **A follow-up question** («and last month?») is first made to stand on its own, with one more call to a model. The page is given it as
+  the turn's `readAs`, so a misreading can be seen. The model is sent the conversation's questions and no answer, over
+  `DataQueryOptions.StatementConnection`: a service that may not see the data still does not. A rewriting that fails, takes longer than 20
+  seconds or brings in a number nobody wrote is dropped, and the question asked as it was written. `RewriteFollowUps = false` turns it
+  off; `RewriteFollowUps(o => …)` on the builder changes it, and gives it to an engine of your own (`ConversationQuestion.ReadAs`).
+  <!-- pinned-by: DataQueryConversationTests.A_follow_up_is_made_to_stand_on_its_own_from_the_questions_alone, DataQueryConversationTests.A_rewriting_that_cannot_be_used_leaves_the_question_as_it_was_written -->
+
+Whatever engine answers:
 
 - **A conversation is its owner's.** The owner is the caller's subject (`ClaimTypes.NameIdentifier` or `sub`; `OwnerClaimType` names
   another claim), and a caller without it is refused. Someone else's conversation, a deleted one and one that never was answer the same

@@ -44,6 +44,8 @@ public class ConversationTurnEntity : IyuEntity, IConversationTurnRow
 
     public string State { get; set; } = "";
 
+    public string? ReadAs { get; set; }
+
     public string? Engine { get; set; }
 
     public string? Text { get; set; }

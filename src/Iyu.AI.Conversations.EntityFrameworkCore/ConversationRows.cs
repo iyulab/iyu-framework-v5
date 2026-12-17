@@ -50,6 +50,9 @@ public interface IConversationTurnRow
     /// <summary>How the turn stands: one of <see cref="ConversationTurnState"/>, at most 16 characters.</summary>
     string State { get; set; }
 
+    /// <summary>The question as it was understood, when that is not how it was written; at most <see cref="ConversationsOptions.MaxQuestionLength"/> characters.</summary>
+    string? ReadAs { get; set; }
+
     /// <summary>The engine that answered.</summary>
     string? Engine { get; set; }
 

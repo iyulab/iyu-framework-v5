@@ -130,8 +130,8 @@ someone else's, or deleted, is `404` like one that never was. `{id}` and `{turnI
 | `POST` | `/{id}/turns` | `{ id, question }` — `id` is the turn's | `200` `text/event-stream`; makes the conversation when there is none |
 | `POST` | `/{id}/turns/{turnId}/stop` | — | `204`, also for a turn that has ended |
 
-A turn is `{ id, question, askedAt, state, text, kind, data, outcome, endedAt }`. `state` is `running`, `completed`, `stopped` or
-`failed`; `data` is the engine's structured part, whose shape `kind` names; `outcome` is the engine's word for how it went, or why the
+A turn is `{ id, question, readAs, askedAt, state, text, kind, data, outcome, endedAt }`. `state` is `running`, `completed`, `stopped` or
+`failed`; `readAs` is the question as it was understood, when it leaned on the ones before it and was rewritten, otherwise `null`; `data` is the engine's structured part, whose shape `kind` names; `outcome` is the engine's word for how it went, or why the
 turn failed ([errors.md](errors.md#conversations-iyuaiconversations)).
 
 The stream's events, each with one line of JSON as its data:
@@ -146,6 +146,25 @@ The stream's events, each with one line of JSON as its data:
 A stream that ends without `answer` or `error` was cut off, and its turn goes on: send the same request again to follow it. It is told from its beginning, so start its text over. A line that
 starts with `:` is sent while there is nothing to say, so that a proxy keeps the connection. See
 [Conversations with an AI](../README.md#conversations-with-an-ai-iyuaiconversations).
+
+### An answer from data (`data-query`)
+
+What `Iyu.AI.Conversations.DataQuery` answers. `kind` is `data-query` and `data` is
+
+| Member | What |
+|---|---|
+| `outcome` | `answered`, `empty` (no rows), `unverified` (the text was withheld: show the rows), `cannot_answer`, `refused`, `failed`, `no_views`, `branched` (see `parts`) or `ask_separately` (offer `followUps`); also the turn's `outcome` |
+| `columns`, `rows` | the column names in order, and the rows as objects by column name; empty when no statement ran |
+| `truncated` | there were more rows than `rows` holds |
+| `period` | `{ from, to }` as `yyyy-MM-dd`, both days included, when the answer is limited to the period the question named; otherwise `null` |
+| `periodIsNow` | the question named a period that includes today, and the answer is the state now |
+| `periodIgnored` | the question named a period the answer is **not** limited to; say so |
+| `followUps` | questions, or names of data, to offer next |
+| `parts` | for a question that asked several things, each part: `question`, `text` and the members above except `parts` |
+
+All of them end the turn as `completed`. Its stages are `question` (`detail`: the question as it was understood), and `split`, `branch`, `shortcut`, `sql`, `guard`,
+`period`, `rewrite`, `run` (`detail`: the number of rows), `answer` and `check`; a stage that is not listed may be added, so a page shows
+the ones it has words for.
 
 ## Reports and chat (`Iyu.VaultAI`)
 

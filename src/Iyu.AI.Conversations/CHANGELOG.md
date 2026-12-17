@@ -1,9 +1,21 @@
 # Changelog — Iyu.AI.Conversations
 
-`Iyu.AI.Conversations` and its adapters (`Iyu.AI.Conversations.EntityFrameworkCore`) are versioned on their own line, separate from the
+`Iyu.AI.Conversations` and its adapters (`Iyu.AI.Conversations.EntityFrameworkCore`, `Iyu.AI.Conversations.DataQuery`) are versioned on their own line, separate from the
 other `Iyu.*` packages. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
+
+### Added
+
+- `Iyu.AI.Conversations.DataQuery`: `AddDataQueryEngine()` answers conversations from the application's data through `Iyu.DataQuery`. The
+  answer's `kind` is `data-query`, and its `data` holds the rows, the period and what to ask next. The statement is in the turn's diagnostics only.
+- `RewriteFollowUps()`: a question that leans on the ones before it is made to stand on its own before the engine is asked. The engine is
+  given it as `ConversationQuestion.ReadAs`, the page as the turn's `readAs`. `AddDataQueryEngine()` turns it on.
+
+### Changed
+
+- **Breaking**: `IConversationTurnRow` has `ReadAs` (nullable text, as long as a question may be). The turns' table needs the column; the
+  host does not start without it.
 
 ## [0.1.0] - 2026-12-18
 

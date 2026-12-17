@@ -49,6 +49,21 @@ public sealed class IyuAIConversationsBuilder
     }
 
     /// <summary>
+    /// Makes a question that leans on the ones before it («and last month?») stand on its own before the engine is asked, with one call to
+    /// a model — for an engine that answers one question at a time. The engine is given it as <see cref="ConversationQuestion.ReadAs"/>, and
+    /// the page is told. The first question of a conversation is never rewritten.
+    /// </summary>
+    public IyuAIConversationsBuilder RewriteFollowUps(Action<FollowUpOptions>? configure = null)
+    {
+        var options = Services.AddOptions<FollowUpOptions>();
+        if (configure is not null) options.Configure(configure);
+        options.ValidateOnStart();
+        Services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<FollowUpOptions>, FollowUpCheck>());
+        Services.TryAddScoped<FollowUpReader>();
+        return this;
+    }
+
+    /// <summary>
     /// Adds the engine that just talks, through the host's model connection (<c>AddIyuAI(…)</c>): the model is given the instructions, the
     /// turns before and the question, and its answer is streamed as it is written. It knows nothing of the application's data.
     /// </summary>

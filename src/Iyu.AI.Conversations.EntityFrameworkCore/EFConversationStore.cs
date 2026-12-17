@@ -102,6 +102,7 @@ public sealed class EFConversationStore<TContext, TConversation, TTurn>(TContext
         await UnderWay(turn.ConversationId).Where(t => t.Id == turn.Id)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(t => t.State, turn.State)
+                .SetProperty(t => t.ReadAs, turn.ReadAs)
                 .SetProperty(t => t.Engine, turn.Engine)
                 .SetProperty(t => t.Text, turn.Text)
                 .SetProperty(t => t.Kind, turn.Kind)
@@ -149,6 +150,6 @@ public sealed class EFConversationStore<TContext, TConversation, TTurn>(TContext
 
     private static ConversationTurn Read(TTurn row) => new(row.Id, row.ConversationId, row.Question, row.AskedAt, row.State)
     {
-        Engine = row.Engine, Text = row.Text, Kind = row.Kind, Data = row.Data, Outcome = row.Outcome, Diagnostics = row.Diagnostics, EndedAt = row.EndedAt,
+        ReadAs = row.ReadAs, Engine = row.Engine, Text = row.Text, Kind = row.Kind, Data = row.Data, Outcome = row.Outcome, Diagnostics = row.Diagnostics, EndedAt = row.EndedAt,
     };
 }

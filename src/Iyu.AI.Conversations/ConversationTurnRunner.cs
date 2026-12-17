@@ -114,13 +114,20 @@ internal sealed class ConversationTurnRunner(
         using var limit = new CancellationTokenSource(options.Value.TurnTimeout, time);
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, live.Stopped, lifetime.ApplicationStopping);
         string? engineName = null;
+        string? readAs = null;
         try
         {
             await using var scope = scopes.CreateAsyncScope();
             var engine = scope.ServiceProvider.GetRequiredService<IConversationEngine>();
             engineName = engine.Name;
+            if (scope.ServiceProvider.GetService<FollowUpReader>() is { } reader
+                && await reader.ReadAsync(turn.Question, earlier, cancel.Token) is { } read)
+            {
+                readAs = read;
+                ((IConversationProgress)live).Stage("question", read);
+            }
             // Waited for with the token, so an engine that does not heed it cannot keep the turn from ending.
-            var answer = await engine.AnswerAsync(new(turn.ConversationId, turn.Id, turn.Question, caller, earlier), live, cancel.Token).WaitAsync(cancel.Token);
+            var answer = await engine.AnswerAsync(new(turn.ConversationId, turn.Id, turn.Question, caller, earlier) { ReadAs = readAs }, live, cancel.Token).WaitAsync(cancel.Token);
             return End(ConversationTurnState.Completed) with
             {
                 Text = answer.Text,
@@ -154,7 +161,7 @@ internal sealed class ConversationTurnRunner(
             return Failed(ConversationFailure.Error);
         }
 
-        ConversationTurn End(string state) => turn with { State = state, Engine = engineName, EndedAt = time.Now() };
+        ConversationTurn End(string state) => turn with { State = state, ReadAs = readAs, Engine = engineName, EndedAt = time.Now() };
         ConversationTurn Failed(string why) => End(ConversationTurnState.Failed) with { Outcome = why };
     }
 

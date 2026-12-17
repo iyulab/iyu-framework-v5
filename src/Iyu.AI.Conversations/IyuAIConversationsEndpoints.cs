@@ -212,6 +212,7 @@ internal static class ConversationWire
     {
         id = t.Id,
         question = t.Question,
+        readAs = t.ReadAs,
         askedAt = t.AskedAt,
         state = ConversationTurnState.IsUnderWay(t.State) ? ConversationTurnState.Running : t.State,
         text = t.Text,
