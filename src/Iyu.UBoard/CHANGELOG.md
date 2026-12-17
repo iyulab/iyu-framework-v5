@@ -35,6 +35,9 @@ All notable changes to this package are documented here. The format follows
   — which the host answers — was refused with "Orders.YM is not a field you can read": the alias went unseen. The path is now read
   the way the host reads it (a `+` is a space, an escape is its character; a broken escape is left as written), and a field the
   `$compute` query option gives is a name the read may use, as one given inside `$apply` already was.
+- **`THIRD-PARTY-NOTICES.txt` carries, besides each shipped package's licence, the notice files the package ships** — `NOTICE`
+  (Apache-2.0 asks that it travel with the work: `echarts`, `playwright-core`) and the notices of what a package bundles. Before,
+  only the first licence file of each package was copied.
 
 ## [0.2.0] - 2026-12-14
 

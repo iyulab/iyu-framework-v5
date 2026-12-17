@@ -12,6 +12,8 @@ so one release moves both, and this changelog describes them both.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-17
+
 ### Changed
 
 - `Iyu.AI.IronHive` depends on IronProw 0.25.1 (was 0.25.0), which takes the IronHive providers 0.85.0, so a host can use
