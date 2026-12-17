@@ -45,9 +45,10 @@ if (model["BaseUrl"] is { Length: > 0 })
 builder.Services.AddIyuUBoardMainServerCatalog();
 
 var app = builder.Build();
-SampleData.Create(app.Services);
+await SampleData.CreateAsync(app.Services, publishBoard: app.Configuration.GetValue("SampleBoard", true));   // --SampleBoard false: start with no board
 app.UseAuthentication();
 app.UseIyuMainServer();
 app.UseAuthorization();
 app.MapIyuUBoard();
+SamplePages.Map(app);   // the sample's own: a start page that picks who you are, and a page of the application that frames a board
 app.Run();

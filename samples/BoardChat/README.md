@@ -4,13 +4,15 @@ A host that serves dummy sales data over OData, keeps the boards people build fr
 model — build them from a conversation. It is thin on purpose: the data model is `model/tables.m3l.md`, the entities, context and
 controllers are generated from it (`Entities_gen`, `Server_gen`), and everything else comes from libraries — `Iyu.MainServer` (OData at
 `/$data`), `Iyu.UBoard` (boards at `/uboard/boards`, the source catalog at `/uboard/catalog`, one assistant turn at
-`/uboard/boards/{id}/turn`, and the **screen** that manages them at `/uboard/ui`). `Program.cs` only switches those on: the sample writes no
-route and no page of its own. The assistant is `Iyu.UBoard.IronHive`: the loop and the model service behind it are
+`/uboard/boards/{id}/turn` — and `/uboard/boards/{id}/published/turn` for a reader — the **screen** that manages them at `/uboard/ui`,
+and the **reader's page** of a board at `/uboard/ui/view/{id}`). `Program.cs` only switches those on. What the sample writes itself is what
+any application has in its own form (`SamplePages.cs`): a start page that says who you are, and a page of the application that frames a
+published board. The assistant is `Iyu.UBoard.IronHive`: the loop and the model service behind it are
 [IronHive.Agent](https://github.com/iyulab/ironhive-agent) and [IronProw](https://github.com/iyulab/iron-prow), and the tools that check,
 save and read as the signed-in person run in the screen the library serves.
 
 **This is a sample, not a template for production.** The sign-in is a stand-in: a request is made by the user named in the
-`X-Sample-User` header, or by `analyst` when there is none. `finance` may read the protected columns (an order's `Margin`, a customer's
+`X-Sample-User` header, else by the one the start page put in a cookie (`/as/{user}`), else by `analyst`. `finance` may read the protected columns (an order's `Margin`, a customer's
 `Email`); `analyst` may not, and the assistant is told so. Who may make and change boards is `SampleBoardAccess` in `SampleUsers.cs`:
 `analyst` and `finance` may; anyone else signed in (say, `viewer`) may open a board and ask the assistant about it, and nothing more. A `partner` may open only the boards
 whose id starts with `shared-`, and the board list holds only those.
@@ -24,12 +26,21 @@ so with a 503).
 dotnet run --urls http://127.0.0.1:5188
 ```
 
-and open `http://127.0.0.1:5188/uboard/ui`: the boards the signed-in person may open, and a new-board button when they may make one. A
-browser sends no `X-Sample-User` header, so it is the analyst; to be someone else, add the header with a browser extension.
+and open `http://127.0.0.1:5188/`. The start page has the two ways of using a board, each as the person it is for:
 
-The database is `boardchat.db` next to the build output, or the file named by `--Database <path>`; it is filled with dummy orders
-(about 640 over twelve months, five regions, twelve products, sixty customers) the first time it is created. Delete the file to start
-over.
+- **Build by talking** — as the analyst, the board's editing screen: ask the assistant for a chart, a filter or a change; each saved
+  change is a revision; publish one when it is ready.
+- **Read and ask** — as a viewer, the reader's page: the published board, and a panel that answers questions about it from the values
+  on the screen and the data the viewer may read. It changes nothing. Change the board's *Status* above the tiles and ask again: the
+  answer follows what is shown, and the earlier answer says it was for the earlier choice.
+- **Inside an application page** — the same reader's page in an `<iframe>` of a page of this host (`/app/sales`).
+
+The screen's words follow the browser's language (Korean or English). `/uboard/ui` lists the boards the person may open, with a
+new-board button when they may make one; *Be someone else* on the start page switches the person.
+
+The database is `boardchat.db` next to the build output, or the file named by `--Database <path>`; the first time it is created it is
+filled with dummy orders (about 640 over twelve months, five regions, twelve products, sixty customers) and one board,
+`boards/sales-overview.json`, saved and published as the analyst (`--SampleBoard false` leaves it out). Delete the file to start over.
 
 ## The model
 

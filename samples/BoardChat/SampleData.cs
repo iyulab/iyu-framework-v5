@@ -1,16 +1,32 @@
 using BoardChat.Entities;
+using Iyu.UBoard;
 using Microsoft.EntityFrameworkCore;
 
 namespace BoardChat;
 
-/// <summary>Creates the database and fills it with dummy sales for the twelve months before the sample was written.</summary>
+/// <summary>
+/// Creates the database, fills it with dummy sales for the twelve months before the sample was written, and puts one board on it —
+/// <c>boards/sales-overview.json</c>, saved and published as the analyst — so a reader has something to open and ask about at once.
+/// </summary>
 public static class SampleData
 {
-    public static void Create(IServiceProvider services)
+    public const string OverviewBoard = "sales-overview";
+
+    public static async Task CreateAsync(IServiceProvider services, bool publishBoard = true)
     {
         using var scope = services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SalesDb>();
         if (!db.Database.EnsureCreated()) return;
+        Fill(db);
+        if (!publishBoard) return;
+        var boards = scope.ServiceProvider.GetRequiredService<IyuBoardService>();
+        var document = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "boards", OverviewBoard + ".json"));
+        await boards.CreateAsync(OverviewBoard, "Sales overview", document, "analyst");
+        await boards.PublishAsync(OverviewBoard, 1, "analyst");
+    }
+
+    private static void Fill(SalesDb db)
+    {
         // The read type of an order is a view over its lookups (the generated SQL creates it; EnsureCreated creates tables only).
         db.Database.ExecuteSqlRaw("""
             CREATE VIEW OrderFullView AS SELECT o.*, r.Name AS RegionName, c.Name AS CustomerName, p.Name AS ProductName

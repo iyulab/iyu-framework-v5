@@ -1,0 +1,48 @@
+{
+  "variables": {
+    "status": { "label": "Status", "options": ["paid", "pending", "refunded"], "default": "paid" }
+  },
+  "data": {
+    "totals": {
+      "from": "odata",
+      "path": "/$data/Orders?$apply=filter(Status eq '{{$status}}')/aggregate(Total with sum as Revenue,$count as Orders)",
+      "fields": { "Revenue": { "at": "/value/0/Revenue", "label": "Revenue" }, "Orders": { "at": "/value/0/Orders", "label": "Orders" } }
+    },
+    "monthly": {
+      "from": "odata",
+      "path": "/$data/Orders?$apply=filter(Status eq '{{$status}}')/compute(year(OrderDate) mul 100 add month(OrderDate) as Month)/groupby((Month),aggregate(Total with sum as Revenue))&$orderby=Month",
+      "list": "/value",
+      "key": "Month"
+    },
+    "regions": {
+      "from": "odata",
+      "path": "/$data/Orders?$apply=filter(Status eq '{{$status}}')/groupby((RegionName),aggregate(Total with sum as Revenue))&$orderby=Revenue desc",
+      "list": "/value",
+      "key": "RegionName"
+    },
+    "products": {
+      "from": "odata",
+      "path": "/$data/Orders?$apply=filter(Status eq '{{$status}}')/groupby((ProductName),aggregate(Total with sum as Revenue))&$orderby=Revenue desc&$top=5",
+      "list": "/value",
+      "key": "ProductName"
+    },
+    "recent": {
+      "from": "odata",
+      "path": "/$data/Orders?$filter=Status eq '{{$status}}'&$select=Id,OrderDate,RegionName,ProductName,Total&$orderby=OrderDate desc&$top=10&$count=true",
+      "list": "/value",
+      "key": "Id"
+    }
+  },
+  "parts": {
+    "revenue": { "as": "stat", "of": "totals", "show": "Revenue", "title": "Revenue" },
+    "orders": { "as": "stat", "of": "totals", "show": "Orders", "title": "Orders" },
+    "trend": { "as": "chart.line", "of": "monthly", "title": "Revenue by month", "x": "Month", "y": "Revenue" },
+    "byRegion": { "as": "chart.bar", "of": "regions", "title": "Revenue by region", "x": "RegionName", "y": "Revenue" },
+    "topProducts": { "as": "chart.bar", "of": "products", "title": "Top 5 products", "x": "ProductName", "y": "Revenue" },
+    "latest": { "as": "table", "of": "recent", "title": "Latest orders" }
+  },
+  "layout": {
+    "kind": "grid",
+    "items": [["revenue", 6], ["orders", 6], ["trend", 12], ["byRegion", 6], ["topProducts", 6], ["latest", 12]]
+  }
+}
