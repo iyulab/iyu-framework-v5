@@ -7,7 +7,9 @@
 // The expected numbers are read from the host's own OData service as the person who asks, not written here.
 //
 //   LIVE_MODEL_URL=<OpenAI-compatible base URL, ending in /v1> LIVE_MODEL_KEY=<key> LIVE_MODEL_NAME=<model> node e2e/live.mjs
-//   (from src/Iyu.UBoard/web; without LIVE_MODEL_URL it prints LIVE-SKIP and exits 0; LIVE_SHOTS_DIR chooses where screenshots go)
+//   (from src/Iyu.UBoard/web; without LIVE_MODEL_URL it prints LIVE-SKIP and exits 0; LIVE_REPEAT runs the whole scenario that many
+//   times and sums them — one run says little, the same question can come back in another language; LIVE_SHOTS_DIR chooses where
+//   screenshots go)
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -26,6 +28,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const sample = resolve(here, '../../../../samples/BoardChat');
 const shots = process.env.LIVE_SHOTS_DIR ? resolve(process.env.LIVE_SHOTS_DIR) : join(here, 'screenshots', 'live');
 const TURN_LIMIT_MS = 240_000;
+const REPEAT = Math.max(1, Number(process.env.LIVE_REPEAT ?? 1));
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 
 const freePort = () =>
@@ -123,7 +126,19 @@ const deepText = (page, selector) =>
     return all.length ? walk(all[all.length - 1]).replace(/\s+/g, ' ').trim() : '';
   }, selector);
 
+// The data paths the model wrote in this turn's edits, read from the host's answers, so a refused save says what it refused.
+const watchPaths = page => {
+  page.livePaths = [];
+  page.on('response', async response => {
+    if (!response.url().includes('/turn')) return;
+    const body = await response.text().catch(() => '');
+    for (const match of body.matchAll(/\\?"path\\?"\s*:\s*\\?"(\/\$data\/[^"\\]*)/g)) page.livePaths.push(match[1]);
+  });
+};
+
 async function turn(page, text) {
+  if (!page.livePaths) watchPaths(page);
+  page.livePaths.length = 0;
   const revision = async () => (await page.locator('[data-testid=pill-draft]').textContent().catch(() => '')) ?? '';
   const revisionBefore = await revision();
   const count = await page.locator('[data-role=assistant] [data-testid=reply]').count();
@@ -137,7 +152,14 @@ async function turn(page, text) {
     finished = false;
   }
   await sleep(2500); // the tiles read their data after the board is drawn
-  const message = await deepText(page, '#msgs [data-role=assistant]');
+  let message = await deepText(page, '#msgs [data-role=assistant]');
+  if (/Stopped before/.test(message)) {
+    // Open the stopped step's call, so the record says what the model sent and the check refused.
+    const shows = page.locator('#msgs [data-role=assistant]').last().getByText('Show the call');
+    for (let i = 0; i < (await shows.count()); i++) await shows.nth(i).click().catch(() => {});
+    await sleep(300);
+    message = await deepText(page, '#msgs [data-role=assistant]');
+  }
   const answer = await deepText(page, '#msgs [data-role=assistant] [data-testid=reply]');
   return {
     seconds: Math.round((Date.now() - started) / 1000),
@@ -149,6 +171,8 @@ async function turn(page, text) {
     failedQueries: (message.match(/Failed to fetch|server answered [45]\d\d/g) ?? []).length,
     hangul: Math.round(hangulShare(answer) * 100) / 100,
     answer,
+    ...(/Stopped before saving/.test(message) && { refusedPaths: [...new Set(page.livePaths)] }),
+    ...(/Stopped before/.test(message) && { stopped: message.slice(message.indexOf('Stopped before'), message.indexOf('Stopped before') + 900) }),
   };
 }
 
@@ -165,45 +189,77 @@ const base = `http://127.0.0.1:${port}`;
 const host = await startHost(port, work);
 const browser = await chromium.launch({ executablePath: findBrowser() });
 const results = [];
-const record = async (page, name, result) => {
-  results.push({ name, ...result });
-  await page.screenshot({ path: join(shots, `${name}.png`), fullPage: true });
+const record = async (page, run, name, result) => {
+  results.push({ run, name, ...result });
+  await page.screenshot({ path: join(shots, `${run}-${name}.png`), fullPage: true });
   const { answer, ...numbers } = result;
-  console.log(`${name} ${JSON.stringify(numbers)}\n  ${answer.replace(/\s+/g, ' ').slice(0, 300)}`);
+  console.log(`${run}-${name} ${JSON.stringify(numbers)}\n  ${answer.slice(0, 300)}`);
 };
-try {
-  const expected = await truth(base, 'analyst');
-  const editor = await (await browser.newContext({ viewport: { width: 1400, height: 900 }, extraHTTPHeaders: { 'X-Sample-User': 'analyst' } })).newPage();
+const publish = async (boardId, revision) => {
+  const response = await fetch(`${base}/uboard/boards/${boardId}/publish?revision=${revision}`, { method: 'POST', headers: { 'X-Sample-User': 'analyst' } });
+  if (!response.ok) throw new Error(`publishing r${revision} failed (${response.status})`);
+};
+const revisionOf = pill => Number((pill.match(/r(\d+)/) ?? [])[1] ?? 0);
+
+async function once(run) {
+  const asEditor = await truth(base, 'analyst');
+  const asReader = await truth(base, 'viewer');
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, extraHTTPHeaders: { 'X-Sample-User': 'analyst' } });
+  const editor = await context.newPage();
   await editor.goto(`${base}/uboard/ui`);
   await editor.click('.top [data-act=newboard]');
-  await editor.fill('[aria-label="Board name"]', '매출 현황');
+  await editor.fill('[aria-label="Board name"]', `매출 현황 ${run}`);
   await editor.click('[data-act=createboard]');
   await editor.waitForSelector('[data-testid=empty-board]');
   const boardUrl = editor.url();
+  const boardId = decodeURIComponent(boardUrl.split('/boards/').pop());
 
-  await record(editor, 'build', await turn(editor, '월별 주문 합계 추이를 선 그래프로, 지역별 주문 합계를 막대로, 전체 주문 건수를 숫자로 보여줘'));
-  await record(editor, 'add', await turn(editor, '상태별 주문 건수 표도 추가해줘'));
-  await record(editor, 'ask-region', grade(await turn(editor, '지금 보드에서 주문 합계가 가장 큰 지역은 어디고 얼마야?'), expected.region));
-  await record(editor, 'ask-refunded', grade(await turn(editor, '환불된 주문은 몇 건이고 전체의 몇 퍼센트야?'), expected.refunded));
+  await record(editor, run, 'build', await turn(editor, '월별 주문 합계 추이를 선 그래프로, 지역별 주문 합계를 막대로, 전체 주문 건수를 숫자로 보여줘'));
+  const added = await turn(editor, '상태별 주문 건수 표도 추가해줘');
+  const built = revisionOf(added.revisionAfter) > 1;
+  await record(editor, run, 'add', added);
+  // Publish what the editor has, then let them keep working: the board now has a draft past what readers are meant to see.
+  const published = revisionOf(added.revisionAfter);
+  await publish(boardId, published);
+  await record(editor, run, 'draft-after-publish', await turn(editor, '지역별 막대 그래프 제목을 "지역별 매출"로 바꿔줘'));
+  await record(editor, run, 'ask-region', grade(await turn(editor, '지금 보드에서 주문 합계가 가장 큰 지역은 어디고 얼마야?'), asEditor.region));
+  await record(editor, run, 'ask-refunded', grade(await turn(editor, '환불된 주문은 몇 건이고 전체의 몇 퍼센트야?'), asEditor.refunded));
+  await context.close();
 
-  const reader = await (await browser.newContext({ viewport: { width: 1400, height: 900 }, extraHTTPHeaders: { 'X-Sample-User': 'viewer' } })).newPage();
+  const readerContext = await browser.newContext({ viewport: { width: 1400, height: 900 }, extraHTTPHeaders: { 'X-Sample-User': 'viewer' } });
+  const reader = await readerContext.newPage();
   await reader.goto(boardUrl);
   await reader.waitForSelector('[data-testid=pill-readonly]');
-  const readerSeesDraft = (await reader.locator('[data-testid=pill-draft]').count()) > 0;
-  const asked = grade(await turn(reader, '월별 주문 합계가 가장 높았던 달은 언제고 얼마야?'), expected.month);
-  await record(reader, 'reader-ask-month', { ...asked, readerSeesDraft });
+  const readerRevision = revisionOf((await reader.locator('[data-testid=pill-draft]').textContent().catch(() => '')) ?? '');
+  const asked = grade(await turn(reader, '월별 주문 합계가 가장 높았던 달은 언제고 얼마야?'), asReader.month);
+  // A reader asking about an empty publication measures nothing: the run counts, its reader answer does not.
+  await record(reader, run, 'reader-ask-month', { ...asked, published, readerRevision, valid: built });
+  await readerContext.close();
+}
 
+try {
+  for (let run = 1; run <= REPEAT; run++) await once(run);
   const answers = results.filter(r => r.name.includes('ask'));
+  const readers = results.filter(r => r.name.startsWith('reader') && r.valid);
+  const right = rows => {
+    const [found, all] = rows.reduce(([f, a], r) => { const [x, y] = r.numbersFound.split('/').map(Number); return [f + x, a + y]; }, [0, 0]);
+    return `${found}/${all}`;
+  };
   console.log(`LIVE-RESULT ${JSON.stringify({
     model: modelName,
+    runs: REPEAT,
     turns: results.length,
+    boardsBuilt: `${results.filter(r => r.name.startsWith('reader') && r.valid).length}/${REPEAT}`,
+    refusedSaves: results.filter(r => r.refusedPaths).length,
+    stoppedTurns: results.filter(r => r.stopped).length,
     unfinished: results.filter(r => !r.finished).length,
-    seconds: results.reduce((sum, r) => sum + r.seconds, 0),
-    emptyTiles: results.at(-1).emptyTiles,
+    secondsPerTurn: Math.round(results.reduce((sum, r) => sum + r.seconds, 0) / results.length),
+    emptyTiles: results.filter(r => r.emptyTiles > 0).length,
     failedQueries: results.reduce((sum, r) => sum + r.failedQueries, 0),
     koreanAnswers: `${answers.filter(r => r.hangul >= 0.5).length}/${answers.length}`,
-    numbersRight: answers.map(r => r.numbersFound).join(' '),
-    readerSeesDraft,
+    editorNumbersRight: right(answers.filter(r => !r.name.startsWith('reader'))),
+    readerNumbersRight: right(readers),
+    readerOnDraft: `${readers.filter(r => r.readerRevision > r.published).length}/${readers.length}`,
   })}`);
 } finally {
   await browser.close();
