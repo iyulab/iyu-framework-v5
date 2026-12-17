@@ -13,7 +13,7 @@ public static class SamplePages
     public const string UserCookie = "sample-user";
 
     /// <summary>The people the start page offers. What each may do is <see cref="SampleBoardAccess"/>'s to say.</summary>
-    public static readonly string[] Users = ["analyst", "finance", "viewer", "partner"];
+    public static readonly string[] Users = ["analyst", "finance", "viewer", "reviewer", "partner"];
 
     public static void Map(WebApplication app)
     {

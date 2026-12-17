@@ -90,7 +90,9 @@ Mapped by `MapIyuUBoard(prefix)`, default `/uboard`. Policy `IyuUBoardOptions.Po
 route is same-origin only and `Cache-Control: no-store`. Per board, a caller who may not view it gets `404`, one who
 may view but not act gets `403`.
 
-A board is `{ id, name, revision, publishedRevision, document, can: { edit, publish, delete } }`.
+A board is `{ id, name, revision, publishedRevision, document, can: { edit, publish, delete, viewDraft } }`.
+A caller who may view it but not its draft (`viewDraft` false) gets `revision` and `document` as null, `403` from
+`revisions` and `turn`, and is redirected from `ui/boards/{id}` to `ui/view/{id}`; what is published stays theirs to read.
 
 | When | Method | Path | Success |
 |---|---|---|---|

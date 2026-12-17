@@ -195,6 +195,53 @@ public sealed class BoardAccessTests
     }
 
     [Fact]
+    public async Task A_person_who_may_view_but_not_see_the_draft_gets_publications_and_nothing_of_the_draft()
+    {
+        await using var host = await StartWithAPlanAsync();
+        using (var publish = await host.SendAsync(HttpMethod.Post, "/plan/publish?revision=1", "ann")) publish.EnsureSuccessStatusCode();
+        using (var draft = await host.SendAsync(HttpMethod.Put, "/plan?expected=1", "eve", """{"title":"SECRET-DRAFT"}""")) draft.EnsureSuccessStatusCode();
+
+        using var board = await host.SendAsync(HttpMethod.Get, "/plan", "vic");
+        using var list = await host.SendAsync(HttpMethod.Get, "", "vic");
+        using var published = await host.SendAsync(HttpMethod.Get, "/plan/published", "vic");
+        using var revisions = await host.SendAsync(HttpMethod.Get, "/plan/revisions", "vic");
+        using var revision = await host.SendAsync(HttpMethod.Get, "/plan/revisions/2", "vic");
+
+        var seen = await Read(board);
+        Assert.Null(seen["document"]);
+        Assert.Null(seen["revision"]);
+        Assert.Equal(1, (int?)seen["publishedRevision"]);
+        Assert.False((bool)seen["can"]!["viewDraft"]!);
+        var row = Assert.Single((await Read(list)).AsArray())!;
+        Assert.All(["revision", "updatedAt", "updatedBy"], name => Assert.Null(row[name]));
+        Assert.Equal(1, (int?)(await Read(published))["revision"]);
+        Assert.All([revisions, revision], r => Assert.Equal(HttpStatusCode.Forbidden, r.StatusCode));
+
+        host.Rules.Makers.Add("vic");
+        using var taken = await host.SendAsync(HttpMethod.Post, "/plan?name=Mine", "vic", Doc);
+        Assert.Equal(HttpStatusCode.Conflict, taken.StatusCode);
+        foreach (var answer in new[] { board, list, published, revisions, revision, taken })
+            Assert.DoesNotContain("SECRET-DRAFT", await answer.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task A_reviewer_sees_the_draft_and_its_history_and_changes_nothing()
+    {
+        await using var host = await StartWithAPlanAsync();
+        host.Rules.Grant("rae", "plan", BoardAction.View, BoardAction.ViewDraft);
+
+        using var board = await host.SendAsync(HttpMethod.Get, "/plan", "rae");
+        using var revisions = await host.SendAsync(HttpMethod.Get, "/plan/revisions", "rae");
+        using var save = await host.SendAsync(HttpMethod.Put, "/plan?expected=1", "rae", Doc);
+
+        var seen = await Read(board);
+        Assert.Equal(1, (int?)seen["revision"]);
+        Assert.NotNull(seen["document"]);
+        Assert.Equal(HttpStatusCode.OK, revisions.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, save.StatusCode);
+    }
+
+    [Fact]
     public async Task An_editor_may_save_and_rename_but_not_publish_or_delete_when_the_application_says_so()
     {
         await using var host = await StartWithAPlanAsync();

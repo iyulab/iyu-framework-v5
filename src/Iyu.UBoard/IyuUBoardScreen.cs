@@ -138,7 +138,14 @@ internal static class IyuUBoardScreenRoutes
         // not tell a person which boards exist, so a board that is not there and one the person may not view look the same. (A new board is
         // made first, by the list's dialog, and then opened: the application records its owner when it is made.)
         ui.MapGet("boards/{id}", async (string id, HttpContext http, IBoardAccess access, IScreenAssets assets) =>
-            await access.AllowsAsync(http.User, BoardAction.View, id, http.RequestAborted) ? Page(http, assets, prefix, "/ui/boards/{id}", id) : Results.NotFound())
+        {
+            if (!await access.AllowsAsync(http.User, BoardAction.View, id, http.RequestAborted)) return Results.NotFound();
+
+            // A person who sees publications only is taken to the page that shows them, so one address can be given to everybody.
+            return await IyuUBoardBoardRoutes.MaySeeDraftAsync(access, http.User, id, http.RequestAborted)
+                ? Page(http, assets, prefix, "/ui/boards/{id}", id)
+                : Results.LocalRedirect($"{http.Request.PathBase}{MountedPrefix(http, prefix, "/ui/boards/{id}")}/ui/view/{Uri.EscapeDataString(id)}");
+        })
             .WithMetadata(ScreenPageMetadata.Instance);
 
         // A board as its readers see it: the publication, and the assistant only to answer. Asked of the application like the board's page.

@@ -752,8 +752,8 @@ async function main() {
       check((await page.textContent('[data-testid=readers-note]')).includes('Readers see r3 · you are editing r11'), await page.textContent('[data-testid=readers-note]'));
     });
 
-    await step('a person who may only read: the board opens, the chat answers only, no edit tool is offered, and nothing to publish or restore', async () => {
-      const readOnly = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { 'X-Sample-User': 'viewer' } });
+    await step('a reviewer, who may see the draft and not edit: the board opens, the chat answers only, no edit tool is offered, and nothing to publish or restore', async () => {
+      const readOnly = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { 'X-Sample-User': 'reviewer' } });
       await watch(readOnly);
       const viewer = await readOnly.newPage();
       watchConsole(viewer);
@@ -782,7 +782,7 @@ async function main() {
       check(sent[0].body.tools.some(tool => tool.function.name === 'query_data'), 'it may still read');
       equal(await viewer.locator('[data-testid=answer-only]').count(), 1, 'the answer is labelled');
       // The routes are the ones that decide: the page left the buttons out, and the host would refuse them anyway.
-      const refused = await fetch(`${origin}/uboard/boards/${boardId}?expected=1`, { method: 'PUT', headers: { 'X-Sample-User': 'viewer', 'content-type': 'application/json' }, body: '{}' });
+      const refused = await fetch(`${origin}/uboard/boards/${boardId}?expected=1`, { method: 'PUT', headers: { 'X-Sample-User': 'reviewer', 'content-type': 'application/json' }, body: '{}' });
       equal(refused.status, 403, 'an edit by the viewer is refused by the host');
       const viewerList = await readOnly.newPage();
       watchConsole(viewerList);
@@ -795,6 +795,25 @@ async function main() {
       await stateShot(viewer, 'read-only');
       await stateShot(viewerList, 'cant-create');
       await readOnly.close();
+    });
+
+    await step('a person who may view but not see the draft: the list and the board address both lead to the reader\'s page, and no answer carries the draft', async () => {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { 'X-Sample-User': 'viewer' } });
+      await watch(context);
+      const reader = await context.newPage();
+      watchConsole(reader);
+      await reader.goto(`${origin}${SCREEN}`);
+      await reader.click(`tr[data-board="${boardId}"] a`);
+      await reader.waitForSelector('[data-testid=view] [data-testid=pill-published]');
+      check(reader.url().endsWith(`/ui/view/${boardId}`), reader.url());
+      await reader.goto(`${origin}${SCREEN}/boards/${boardId}`);
+      await reader.waitForSelector('[data-testid=view] [data-testid=pill-published]');
+      check(reader.url().endsWith(`/ui/view/${boardId}`), reader.url());
+      const asViewer = path => fetch(`${origin}/uboard/boards/${boardId}${path}`, { headers: { 'X-Sample-User': 'viewer' } });
+      const board = await (await asViewer('')).json();
+      equal(board.document, null, 'the board answer carries no draft');
+      equal((await asViewer('/revisions')).status, 403, 'nor is the history theirs');
+      await context.close();
     });
 
     // 11 ------------------------------------------------------------------------------------------------- reader

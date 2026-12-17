@@ -5,7 +5,7 @@ namespace Iyu.UBoard;
 /// <summary>What a person may do to a board. The application decides each; the layer asks.</summary>
 public enum BoardAction
 {
-    /// <summary>Open the board, read its revisions and what it publishes, and ask the assistant about it. Without this the board does not exist for that person.</summary>
+    /// <summary>Read what the board publishes and ask the assistant about it. Without this the board does not exist for that person.</summary>
     View,
 
     /// <summary>Make a new board. Asked with the id the person chose.</summary>
@@ -19,6 +19,13 @@ public enum BoardAction
 
     /// <summary>Delete the board with its whole history.</summary>
     Delete,
+
+    /// <summary>
+    /// See the board as it stands now, published or not: its current revision, its earlier ones, and the assistant's answers about them — a
+    /// reviewer who may not edit. Asked only of a person who may neither <see cref="Edit"/> nor <see cref="Publish"/>, since either needs it.
+    /// A person who may view the board but not this sees its publications only.
+    /// </summary>
+    ViewDraft,
 }
 
 /// <summary>
@@ -30,7 +37,8 @@ public enum BoardAction
 /// <para>
 /// Every board route asks this port, and the answer is enforced there — hiding a button is not enforcement. A person who may not
 /// <see cref="BoardAction.View"/> a board is told it is not there (404), whatever else they asked; a person who may view but not
-/// do the thing is told they may not (403). A list holds only the boards the person may view.
+/// do the thing is told they may not (403). A list holds only the boards the person may view, and says nothing of a draft to a person
+/// who may not see it.
 /// </para>
 /// <para>
 /// The layer fails closed: a host that turns the boards on without registering an implementation does not start. A host that

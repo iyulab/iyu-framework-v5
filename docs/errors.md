@@ -104,7 +104,7 @@ on a crossed model or column) and `DatabaseObjectMissing`. The HTTP status is th
 ### Boards (`Iyu.UBoard`)
 
 Board routes answer a body-less `404` when the board is missing or the caller may not view it, `403`
-ProblemDetails for a change the caller may not make, `400` ProblemDetails for an invalid board, `413`
+ProblemDetails for a change the caller may not make or a draft they may not see, `400` ProblemDetails for an invalid board, `413`
 ProblemDetails, and `409` for a board that already exists or a stale save. A cross-site request is a body-less
 `403`, a body that is not JSON a body-less `415`. See
 [Keeping boards](../README.md#keeping-boards-and-their-history-iyuuboard).

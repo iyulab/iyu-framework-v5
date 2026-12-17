@@ -3317,7 +3317,7 @@ is 400. The tools run where the caller is, as the person. The instructions are t
 the board language's rules for what the caller may do (`BoardAssistantTurn.System`), and passes the board as the store keeps it apart from
 them (`Context` — the screen saves every change before the next round, so that is the board the conversation works on). The board is text
 its editors wrote, so an implementation gives it to the model as a message, where the connection's guard reads it, not as instructions; and
-it refuses a history that carries instructions of its own or a tool call answered other than once. Each turn is asked of `IBoardAccess` first: a board the caller may not view is 404, and a caller who may view but not edit gets an
+it refuses a history that carries instructions of its own or a tool call answered other than once. Each turn is asked of `IBoardAccess` first: a board the caller may not view is 404, one whose draft they may not see is 403 (they ask at `published/turn`, below), and a caller who may see the draft but not edit gets an
 answer-only turn — the assistant is offered only the tools declared `"edits": false`, and the answer carries `"answerOnly": true`. That is
 the screen's own declaration, so it keeps an edit from being offered rather than preventing one; the save is what is refused (403).
 `POST {prefix}/boards/{id}/published/turn` is the same turn about the board as its readers see it: the context is the publication in force — or, with
@@ -3332,7 +3332,7 @@ every AI feature of the host, and the host does not start without one. Each call
 `{prefix}/ui` lists the boards the caller may open (and makes a new one when `IBoardAccess` lets them), and `{prefix}/ui/boards/{id}` is one board — the
 viewer, its revision history, publishing and rolling back, and, when an assistant is registered, a chat that answers questions or changes the board by
 talking. The application decides who may do what (`IBoardAccess`); the screen shows only what the caller may do and the routes enforce it, so a person who may
-only read a board gets an answer-only chat and no Publish, and a person who may not make boards gets no new-board button. A row of the list has a menu with Rename and
+see a draft but not edit it (`ViewDraft`) gets an answer-only chat and no Publish, a person who may only `View` is taken to the reader's page below and gets nothing of the draft from any route, and a person who may not make boards gets no new-board button. A row of the list has a menu with Rename and
 Delete for the people `IBoardAccess` lets do them (a delete asks first and takes the board's whole history with it), and the list is read 50 boards at a time. After the
 assistant saves an edit the screen draws the parts it touched the way the viewer does and hands the assistant what each one drew, so a total that comes out empty or a
 chart over a field its rows do not have is corrected in the same turn instead of being left for the person to find. A page is 404 for a person who may not

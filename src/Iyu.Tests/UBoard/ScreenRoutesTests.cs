@@ -50,7 +50,8 @@ public sealed class ScreenRoutesTests
         private readonly Dictionary<(string User, string Board), BoardAction[]> _grants = new()
         {
             [("ann", "plan")] = [BoardAction.View, BoardAction.Edit, BoardAction.Publish, BoardAction.Delete],
-            [("vic", "plan")] = [BoardAction.View],
+            [("vic", "plan")] = [BoardAction.View, BoardAction.ViewDraft],
+            [("pat", "plan")] = [BoardAction.View],
         };
 
         public ValueTask<bool> AllowsAsync(ClaimsPrincipal user, BoardAction action, string? boardId, CancellationToken cancellationToken = default)
@@ -247,6 +248,21 @@ public sealed class ScreenRoutesTests
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
         Assert.Equal(await missing.Content.ReadAsStringAsync(), await hidden.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.OK, viewer.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("/app", "/api")]
+    public async Task A_person_who_sees_publications_only_is_taken_from_the_boards_page_to_the_readers_page(string? pathBase, string? group)
+    {
+        await using var host = await StartWithScreenAsync(pathBase: pathBase, group: group);
+
+        using var board = await host.GetAsync($"{pathBase}{group}/uboard/ui/boards/plan", "pat");
+        Assert.Equal(HttpStatusCode.Found, board.StatusCode);
+        Assert.Equal($"{pathBase}{group}/uboard/ui/view/plan", board.Headers.Location!.OriginalString);
+
+        using var page = await host.GetAsync(board.Headers.Location.OriginalString, "pat");
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
     }
 
     [Fact]

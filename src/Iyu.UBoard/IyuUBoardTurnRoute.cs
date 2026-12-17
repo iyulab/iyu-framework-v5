@@ -80,6 +80,9 @@ internal static partial class IyuUBoardTurnRoute
             }
             else
             {
+                // The current revision is the context here, so a person who sees publications only asks at published/turn instead.
+                if (board is not null && !await IyuUBoardBoardRoutes.MaySeeDraftAsync(access, user, id, cancellationToken))
+                    return Results.Problem("You may ask about what this board publishes, not about its draft.", statusCode: StatusCodes.Status403Forbidden);
                 canEdit = await access.AllowsAsync(user, board is null ? BoardAction.Create : BoardAction.Edit, id, cancellationToken);
             }
 

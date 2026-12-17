@@ -6,6 +6,15 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+### Breaking
+
+- **`BoardAction.View` no longer shows the draft; `BoardAction.ViewDraft` does** (🔇 no build-time signal). A person who may `View` a board
+  reads what it publishes and asks about that. Its current revision, its revision history and a turn about it are now a question of their own
+  to `IBoardAccess`, so an application can show readers publications only. Whoever may `Edit` or `Publish` sees the draft without being asked
+  about; `EveryoneSignedInBoardAccess` still allows everything. **Migrate**: if people who may not edit should keep seeing the draft, answer
+  `ViewDraft` as you answer `View`. Without that, they get `403` from `revisions`, `revisions/{n}` and `turn`; `revision` and `document` (and, in
+  the list, `updatedAt` and `updatedBy`) are null; and `{prefix}/ui/boards/{id}` takes them to `{prefix}/ui/view/{id}`. A board's `can` carries `viewDraft`.
+
 ### Added
 
 - **A reader's page with an assistant that only answers.** `{prefix}/ui/view/{id}` shows the board as its readers see it — the publication, or the

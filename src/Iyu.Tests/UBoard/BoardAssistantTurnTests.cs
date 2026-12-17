@@ -43,14 +43,15 @@ public sealed class BoardAssistantTurnTests
         }
     }
 
-    /// <summary>Ann owns "plan", Eve may edit it, Vic may only view it, Zed has nothing to do with it; Ann and Max may make boards.</summary>
+    /// <summary>Ann owns "plan", Eve may edit it, Vic may see its draft but not edit it, Pat sees only what it publishes, Zed has nothing to do with it; Ann and Max may make boards.</summary>
     private sealed class Rules : IBoardAccess
     {
         private readonly Dictionary<(string User, string Board), BoardAction[]> _grants = new()
         {
             [("ann", "plan")] = [BoardAction.View, BoardAction.Edit, BoardAction.Publish, BoardAction.Delete],
             [("eve", "plan")] = [BoardAction.View, BoardAction.Edit],
-            [("vic", "plan")] = [BoardAction.View],
+            [("vic", "plan")] = [BoardAction.View, BoardAction.ViewDraft],
+            [("pat", "plan")] = [BoardAction.View],
             [("max", "fresh")] = [BoardAction.View],
             [("vic", "fresh")] = [BoardAction.View],
         };
@@ -281,6 +282,17 @@ public sealed class BoardAssistantTurnTests
         Assert.False(turn.CanEdit);
         // The one the screen vouched for as only reading is offered; the one that edits and the one that did not say are not.
         Assert.Equal(["read_catalog"], turn.Tools.Select(t => t.Name));
+    }
+
+    [Fact]
+    public async Task A_caller_who_sees_publications_only_is_not_answered_about_the_draft()
+    {
+        await using var host = await StartAsync();
+
+        using var response = await host.TurnAsync("plan", "pat", Turn());
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Empty(host.Assistant.Turns);
     }
 
     [Fact]

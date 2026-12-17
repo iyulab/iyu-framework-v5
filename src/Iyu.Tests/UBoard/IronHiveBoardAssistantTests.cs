@@ -334,11 +334,11 @@ public sealed class IronHiveBoardAssistantTests
         }
     }
 
-    /// <summary>Ann may do everything to "plan"; Vic may only view it.</summary>
+    /// <summary>Ann may do everything to "plan"; Vic may see it, draft included, and not change it.</summary>
     private sealed class Rules : IBoardAccess
     {
         public ValueTask<bool> AllowsAsync(ClaimsPrincipal user, BoardAction action, string? boardId, CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult(boardId == "plan" && (user.Identity!.Name == "ann" || (user.Identity.Name == "vic" && action == BoardAction.View)));
+            ValueTask.FromResult(boardId == "plan" && (user.Identity!.Name == "ann" || (user.Identity.Name == "vic" && action is BoardAction.View or BoardAction.ViewDraft)));
 
         public ValueTask CreatedAsync(ClaimsPrincipal user, string boardId, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
     }

@@ -53,7 +53,7 @@ internal static class IyuUBoardBoardRoutes
             if (!made.Succeeded)
             {
                 // The id is taken. Whose board it is stays the owner's business: a caller who may not view it learns only that the id is taken.
-                return await access.AllowsAsync(user, BoardAction.View, id, cancellationToken)
+                return await access.AllowsAsync(user, BoardAction.View, id, cancellationToken) && await MaySeeDraftAsync(access, user, id, cancellationToken)
                     ? Results.Json(await EnvelopeAsync(made.Board!, access, user, cancellationToken), IyuUBoardWire.Options, statusCode: StatusCodes.Status409Conflict)
                     : Results.Problem("A board with that id already exists.", statusCode: StatusCodes.Status409Conflict);
             }
@@ -91,11 +91,11 @@ internal static class IyuUBoardBoardRoutes
             ?? (await service.DeleteAsync(id, cancellationToken) ? Results.NoContent() : Results.NotFound()));
 
         one.MapGet("revisions", async (string id, ClaimsPrincipal user, IBoardAccess access, IyuBoardService service, CancellationToken cancellationToken) =>
-            await Gate(access, user, id, BoardAction.View, cancellationToken)
+            await Gate(access, user, id, BoardAction.ViewDraft, cancellationToken)
             ?? Results.Json((await service.ListRevisionsAsync(id, cancellationToken)).Select(r => new { r.Revision, r.CreatedAt, r.CreatedBy }), IyuUBoardWire.Options));
 
         one.MapGet("revisions/{revision:int}", async (string id, int revision, ClaimsPrincipal user, IBoardAccess access, IyuBoardService service, CancellationToken cancellationToken) =>
-            await Gate(access, user, id, BoardAction.View, cancellationToken)
+            await Gate(access, user, id, BoardAction.ViewDraft, cancellationToken)
             ?? (await service.GetRevisionAsync(id, revision, cancellationToken) is { } found
                 ? Results.Json(new JsonObject
                 {
@@ -183,7 +183,18 @@ internal static class IyuUBoardBoardRoutes
                 }
 
                 if (listed.Count == take) return (listed, offset);
-                listed.Add(new { b.Id, b.Name, Revision = b.CurrentRevision, b.PublishedRevision, b.CreatedBy, b.UpdatedAt, b.UpdatedBy, Can = await CanAsync(access, user, b.Id, cancellationToken) });
+                var can = await CanAsync(access, user, b.Id, cancellationToken);
+                listed.Add(new
+                {
+                    b.Id,
+                    b.Name,
+                    Revision = can.ViewDraft ? b.CurrentRevision : (int?)null,
+                    b.PublishedRevision,
+                    b.CreatedBy,
+                    UpdatedAt = can.ViewDraft ? b.UpdatedAt : (DateTimeOffset?)null,
+                    UpdatedBy = can.ViewDraft ? b.UpdatedBy : null,
+                    Can = can,
+                });
                 offset++;
             }
 
@@ -198,18 +209,33 @@ internal static class IyuUBoardBoardRoutes
     private static async Task<IResult?> Gate(IBoardAccess access, ClaimsPrincipal user, string id, BoardAction action, CancellationToken cancellationToken)
     {
         if (!await access.AllowsAsync(user, BoardAction.View, id, cancellationToken)) return Results.NotFound();
-        return action == BoardAction.View || await access.AllowsAsync(user, action, id, cancellationToken) ? null : Forbidden();
+        if (action == BoardAction.View) return null;
+        var allowed = action == BoardAction.ViewDraft ? await MaySeeDraftAsync(access, user, id, cancellationToken) : await access.AllowsAsync(user, action, id, cancellationToken);
+        return allowed ? null : Forbidden();
     }
+
+    // Whether the caller, who may view the board, may see it as it stands and not only what it publishes. Changing or publishing a board
+    // means seeing it, so either carries this; the application is asked about the draft itself only for a person who may do neither.
+    internal static async Task<bool> MaySeeDraftAsync(IBoardAccess access, ClaimsPrincipal user, string id, CancellationToken cancellationToken) =>
+        await access.AllowsAsync(user, BoardAction.Edit, id, cancellationToken)
+        || await access.AllowsAsync(user, BoardAction.Publish, id, cancellationToken)
+        || await access.AllowsAsync(user, BoardAction.ViewDraft, id, cancellationToken);
 
     private static IResult Forbidden() => Results.Problem("You may not do that.", statusCode: StatusCodes.Status403Forbidden);
 
     // What the caller may do to a board they can view, for a screen to show a read-only board as read-only.
-    private static async Task<object> CanAsync(IBoardAccess access, ClaimsPrincipal user, string id, CancellationToken cancellationToken) => new
+    private static async Task<Can> CanAsync(IBoardAccess access, ClaimsPrincipal user, string id, CancellationToken cancellationToken)
     {
-        Edit = await access.AllowsAsync(user, BoardAction.Edit, id, cancellationToken),
-        Publish = await access.AllowsAsync(user, BoardAction.Publish, id, cancellationToken),
-        Delete = await access.AllowsAsync(user, BoardAction.Delete, id, cancellationToken),
-    };
+        var edit = await access.AllowsAsync(user, BoardAction.Edit, id, cancellationToken);
+        var publish = await access.AllowsAsync(user, BoardAction.Publish, id, cancellationToken);
+        return new Can(
+            edit,
+            publish,
+            await access.AllowsAsync(user, BoardAction.Delete, id, cancellationToken),
+            edit || publish || await access.AllowsAsync(user, BoardAction.ViewDraft, id, cancellationToken));
+    }
+
+    private sealed record Can(bool Edit, bool Publish, bool Delete, bool ViewDraft);
 
     // A value the service refuses (a blank id, a document that is not JSON, a page size out of range) is the caller's mistake, not the server's.
     private static async ValueTask<object?> RefusedValue(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
@@ -230,15 +256,20 @@ internal static class IyuUBoardBoardRoutes
         : user.FindFirst("sub")?.Value ?? user.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "unknown";
 
     // A board as a page reads it: the document is sent as the JSON it is, not as a string of JSON.
-    private static async Task<JsonObject> EnvelopeAsync(BoardRecord board, IBoardAccess access, ClaimsPrincipal user, CancellationToken cancellationToken) => new()
+    // For a person who may see publications only, the current revision and its document are null: what they may read is at `published`.
+    private static async Task<JsonObject> EnvelopeAsync(BoardRecord board, IBoardAccess access, ClaimsPrincipal user, CancellationToken cancellationToken)
     {
-        ["id"] = board.Id,
-        ["name"] = board.Name,
-        ["revision"] = board.CurrentRevision,
-        ["publishedRevision"] = board.PublishedRevision,
-        ["document"] = JsonNode.Parse(board.Document),
-        ["can"] = JsonSerializer.SerializeToNode(await CanAsync(access, user, board.Id, cancellationToken), IyuUBoardWire.Options),
-    };
+        var can = await CanAsync(access, user, board.Id, cancellationToken);
+        return new()
+        {
+            ["id"] = board.Id,
+            ["name"] = board.Name,
+            ["revision"] = can.ViewDraft ? board.CurrentRevision : null,
+            ["publishedRevision"] = board.PublishedRevision,
+            ["document"] = can.ViewDraft ? JsonNode.Parse(board.Document) : null,
+            ["can"] = JsonSerializer.SerializeToNode(can, IyuUBoardWire.Options),
+        };
+    }
 
     private static async Task<(string? Document, IResult? Refusal)> ReadDocumentAsync(HttpRequest request)
     {
