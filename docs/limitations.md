@@ -116,6 +116,14 @@ screen. See [Keeping boards](../README.md#keeping-boards-and-their-history-iyuub
 `MaxOutputTokens` defaults to 4,096 and `Timeout` to 2 minutes. An endpoint must be `https` (or `http` to this
 machine or a host in `AllowHttpHosts`). See [Connecting a model](../README.md#connecting-a-model-iyuai).
 
+## Conversations (`Iyu.AI.Conversations`, `Iyu.AI.Conversations.EntityFrameworkCore`)
+
+One engine answers every conversation of a host. A question is at most 4,000 characters, a conversation at most 200 turns and a turn at
+most 5 minutes unless the options say otherwise. The search looks in titles only. A conversation is one person's: it cannot be shared,
+renamed or given back after it is deleted. A page served by another process than the one that answers is told the end of the turn, not
+the text on the way, and a stop it is asked for takes up to a second to arrive. While a turn runs its row is read once a second. See
+[Conversations with an AI](../README.md#conversations-with-an-ai-iyuaiconversations).
+
 ## Questions about data (`Iyu.DataQuery`, `Iyu.DataQuery.PostgreSql`)
 
 **PostgreSQL only** — the guard and the prompt are PostgreSQL's, and there is no executor for another database.

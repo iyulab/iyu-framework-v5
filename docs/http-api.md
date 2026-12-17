@@ -2,8 +2,8 @@
 
 Every route the packages serve: how it gets mapped, its path, who may call it, and the shape of what goes in and
 comes out. Error bodies and their codes are in [errors.md](errors.md); the settings that move a path or a policy
-are in [configuration.md](configuration.md). A package not named here serves no HTTP: `Iyu.AI*`,
-`Iyu.BulkImport*`, `Iyu.Notifications*`, `Iyu.DataQuery*`, `Iyu.DocumentQuery*`, `Iyu.Report`, `Iyu.DocConvert`,
+are in [configuration.md](configuration.md). A package not named here serves no HTTP: `Iyu.AI`,
+`Iyu.AI.IronHive`, `Iyu.BulkImport*`, `Iyu.Notifications*`, `Iyu.DataQuery*`, `Iyu.DocumentQuery*`, `Iyu.Report`, `Iyu.DocConvert`,
 `Iyu.Core`, `Iyu.Data*`, `Iyu.UBoard.MainServer`, `Iyu.UBoard.IronHive`.
 
 JSON property names are camelCase throughout.
@@ -115,6 +115,37 @@ A caller who may view it but not its draft (`viewDraft` false) gets `revision` a
 | `Screen()` | `GET` | `ui`, `ui/boards/{id}`, `ui/view/{id}`, `ui/assets/{path}`, `ui/third-party-notices.txt` | `200`; `503` in a build without the screen |
 
 See [Keeping boards](../README.md#keeping-boards-and-their-history-iyuuboard).
+
+## Conversations (`Iyu.AI.Conversations`)
+
+Mapped by `MapIyuAIConversations(prefix = "/ai/conversations")`. Every route needs a signed-in caller (or
+`ConversationsOptions.Policy`) who carries the owner claim, is same-origin only and `Cache-Control: no-store`. A conversation that is
+someone else's, or deleted, is `404` like one that never was. `{id}` and `{turnId}` are UUIDs the page makes.
+
+| Method | Path | Body in | Success |
+|---|---|---|---|
+| `GET` | `/?search=&skip=&take=` | — | `200` `{ items: [{ id, title, lastAskedAt }], more }`, the last asked first; `take` is 30 unless given, at most 100 |
+| `GET` | `/{id}` | — | `200` `{ id, title, lastAskedAt, turns: [turn] }`, the turns as they were asked |
+| `DELETE` | `/{id}` | — | `204`; a turn that runs is stopped |
+| `POST` | `/{id}/turns` | `{ id, question }` — `id` is the turn's | `200` `text/event-stream`; makes the conversation when there is none |
+| `POST` | `/{id}/turns/{turnId}/stop` | — | `204`, also for a turn that has ended |
+
+A turn is `{ id, question, askedAt, state, text, kind, data, outcome, endedAt }`. `state` is `running`, `completed`, `stopped` or
+`failed`; `data` is the engine's structured part, whose shape `kind` names; `outcome` is the engine's word for how it went, or why the
+turn failed ([errors.md](errors.md#conversations-iyuaiconversations)).
+
+The stream's events, each with one line of JSON as its data:
+
+| Event | Data | When |
+|---|---|---|
+| `stage` | `{ name, detail }` | the engine came to a step |
+| `delta` | `{ text }` | a piece of the answer's text |
+| `answer` | the turn | last: the turn completed, or was stopped |
+| `error` | the turn | last: the turn failed |
+
+A stream that ends without `answer` or `error` was cut off, and its turn goes on: send the same request again to follow it. It is told from its beginning, so start its text over. A line that
+starts with `:` is sent while there is nothing to say, so that a proxy keeps the connection. See
+[Conversations with an AI](../README.md#conversations-with-an-ai-iyuaiconversations).
 
 ## Reports and chat (`Iyu.VaultAI`)
 

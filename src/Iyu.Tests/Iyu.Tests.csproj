@@ -38,6 +38,8 @@
     <ProjectReference Include="..\Iyu.ML.EntityFrameworkCore\Iyu.ML.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\Iyu.AI\Iyu.AI.csproj" />
     <ProjectReference Include="..\Iyu.AI.IronHive\Iyu.AI.IronHive.csproj" />
+    <ProjectReference Include="..\Iyu.AI.Conversations\Iyu.AI.Conversations.csproj" />
+    <ProjectReference Include="..\Iyu.AI.Conversations.EntityFrameworkCore\Iyu.AI.Conversations.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\Iyu.DataQuery\Iyu.DataQuery.csproj" />
     <ProjectReference Include="..\Iyu.DataQuery.PostgreSql\Iyu.DataQuery.PostgreSql.csproj" />
     <ProjectReference Include="..\Iyu.DocumentQuery\Iyu.DocumentQuery.csproj" />

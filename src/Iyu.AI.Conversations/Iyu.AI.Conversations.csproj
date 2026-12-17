@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>A signed-in person's conversations with an AI: conversations and their turns kept in the application's own store and shown to nobody but their owner, a question answered by an engine of the host's choice and streamed as it is made, a turn that finishes whether or not the page is still there, and the routes that do it. It depends on neither Entity Framework Core nor Iyu.Core.</Description>
+    <PackageTags>iyu;ai;llm;chat;conversation</PackageTags>
+    <RootNamespace>Iyu.AI.Conversations</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The conversation routes are ASP.NET Core routes. The shared framework also brings the dependency-injection, options and
+         hosting abstractions that registration, the start-up check and the running turns use. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Iyu.AI\Iyu.AI.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The rule for a request started by another site, shared as source by every package that refuses one. -->
+    <Compile Include="..\Shared\RequestOrigin.cs" Link="Shared\RequestOrigin.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Iyu.Tests" />
+  </ItemGroup>
+
+</Project>

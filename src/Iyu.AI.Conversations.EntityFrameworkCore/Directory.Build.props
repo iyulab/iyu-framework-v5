@@ -1,0 +1,7 @@
+<Project>
+
+  <!-- Same version line as Iyu.AI.Conversations, which this adapter belongs to: one `conversations-v` tag publishes them together, and one
+       changelog (src/Iyu.AI.Conversations/CHANGELOG.md) describes both. Everything is imported from that file, so they cannot disagree. -->
+  <Import Project="$(MSBuildThisFileDirectory)../Iyu.AI.Conversations/Directory.Build.props" />
+
+</Project>

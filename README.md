@@ -245,6 +245,8 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.BulkImport.EntityFrameworkCore` | `AddIyuBulkImport<TContext>` — jobs, staged rows and the record of what a commit changed in tables the library ships (`ApplyIyuBulkImportTables`, or `UseIyuBulkImportTables` for a generated context), and commit and revert through the application's own `DbContext` in one transaction. Reference it only if the import lives in your `DbContext` |
 | `Iyu.AI` | `AddIyuAI` — the host's one model connection, which its AI features share: an `IChatClient` registered once under a key, every call run under the host's output limit, reasoning effort and time limit, and an empty or cut-off answer turned into an `AIAnswerException` naming the call's purpose; a scripted model for tests. Depends only on the `Microsoft.Extensions.AI` abstractions (see «Connecting a model») |
 | `Iyu.AI.IronHive` | `UseIronHive` — the model provider for `Iyu.AI` over IronProw and IronHive: any OpenAI-compatible service the host names, with its own address, key and model, and FluxGuard on requests and answers when the host turns it on |
+| `Iyu.AI.Conversations` | `AddIyuAIConversations` / `MapIyuAIConversations` — a person's conversations with an AI: kept, listed, opened and deleted by their owner only, each question answered by an engine you name and streamed as it is made, a turn that finishes whether or not the page is still there; assumes no storage technology |
+| `Iyu.AI.Conversations.EntityFrameworkCore` | `AddIyuAIConversations<TContext, TConversation, TTurn>` — the conversations and their turns over two tables of the application's own `DbContext` |
 | `Iyu.DataQuery` | `PostgreSqlGuard`, `AnswerEvidence`, `CodeBlock` — questions about the application's data answered from what the caller may see: a guard for the SQL a model writes, a check that an answer states only what its result holds, the code block out of a model's reply, and `AddIyuDataQuery` — the flow that joins them over the host's model connection and an engine adapter's read-only executor (see «Questions about data») |
 | `Iyu.DataQuery.PostgreSql` | `AddIyuDataQueryPostgreSql` — the PostgreSQL executor: a statement runs as a read role that can read only the registered views, in a read-only transaction with a time limit, with the caller's scope where the views read it and the statement cannot reach it; the role's bounds are checked on every run. Same line as `Iyu.DataQuery` |
 | `Iyu.DocumentQuery` | `AddIyuDocumentQuery<TSource>` — questions answered from the application's own documents: an index that follows the document table, search only over the caller's scopes, and every citation checked against the document as it is now |
@@ -3022,6 +3024,75 @@ var outside = services.GetRequiredKeyedService<IChatClient>(IyuAI.KeyFor("extern
 - **Keeping the row is yours** — its permissions, its audit, and sealing the key (ASP.NET Core Data Protection, as above). The
   connection holds the value in memory only.
 
+## Conversations with an AI (`Iyu.AI.Conversations`)
+
+Every application that lets a person talk to an AI builds the same things around the answer: a list of earlier conversations,
+questions and answers that are kept, text that appears as it is written, a stop button, an answer that is not lost because the page
+was closed — and the care that nobody reads anyone else's. `Iyu.AI.Conversations` is that part. What answers is an engine you name:
+one that talks through the host's model connection, or one of your own over your data or documents.
+
+```csharp
+builder.Services.AddIyuAI().UseIronHive(m => { /* «Connecting a model» */ });
+builder.Services
+    .AddIyuAIConversations<AppDbContext, Conversation, ConversationTurn>()      // Iyu.AI.Conversations.EntityFrameworkCore
+    .AddChatEngine(o => o.Instructions = "You help the people of a warehouse.");   // or .AddEngine<MyEngine>()
+
+app.MapIyuAIConversations();                                                       // under /ai/conversations
+```
+
+The two entities are the application's own and implement `IConversationRow` (`Id`, `OwnerId`, `Title`, `LastAskedAt`, `DeletedAt`) and
+`IConversationTurnRow` (`Id`, `ConversationId`, `Question`, `AskedAt`, `State`, and the nullable `Engine`, `Text`, `Kind`, `Data`,
+`Outcome`, `Diagnostics`, `EndedAt`); a generated entity with those fields does it in a partial class. `Text`, `Data` and
+`Diagnostics` need columns without a length limit. Index the conversations over (`OwnerId`, `LastAskedAt`) and the turns over
+(`ConversationId`, `AskedAt`). An owner kept as a `Guid`, `int` or `long` implements the string member explicitly, as the interface's
+documentation shows. The host does not start when the context does not map them, or when there is not exactly one engine.
+
+**An engine of your own** answers a question and says how far it is:
+
+```csharp
+public sealed class OrdersEngine(OrderAnswers answers) : IConversationEngine
+{
+    public string Name => "orders";
+
+    public async Task<ConversationAnswer> AnswerAsync(
+        ConversationQuestion question, IConversationProgress progress, CancellationToken cancellationToken)
+    {
+        progress.Stage("searching");
+        var found = await answers.FindAsync(question.Text, question.Caller, cancellationToken);
+        return new ConversationAnswer(found.Sentence)
+        {
+            Kind = "orders",                                           // how the page shows Data
+            Data = JsonSerializer.SerializeToElement(found.Rows),      // given to the page as it is
+            Diagnostics = JsonSerializer.SerializeToElement(found.Sql), // stored, never given to the person who asked
+        };
+    }
+}
+```
+
+- **A conversation is its owner's.** The owner is the caller's subject (`ClaimTypes.NameIdentifier` or `sub`; `OwnerClaimType` names
+  another claim), and a caller without it is refused. Someone else's conversation, a deleted one and one that never was answer the same
+  404.
+  <!-- pinned-by: ConversationRoutesTests.Someone_elses_a_deleted_and_an_unknown_conversation_answer_alike, ConversationRoutesTests.A_caller_who_is_nobody_in_particular_is_refused_and_so_is_another_site -->
+- **The page makes the ids** (UUIDs) of the conversation and of each turn. The first question makes its conversation, titled by the
+  question. The same turn sent again — after a lost connection — is not answered twice: it is followed from its beginning while it runs,
+  and told as it ended afterwards.
+- **The stream** is server-sent events: `stage` and `delta` on the way, then one last event with the whole turn as it is stored —
+  `answer`, or `error` for a turn that failed. Its text replaces what was streamed. The paths and members are in
+  [docs/http-api.md](docs/http-api.md#conversations-iyuaiconversations).
+- **A turn runs apart from the request.** Closing the page stops nothing; the stop route does, and keeps the text written so far. The
+  engine is resolved in a scope of the turn's own and has no `HttpContext`: who asks is `ConversationQuestion.Caller`.
+- **Every turn ends**: `completed`, `stopped` or `failed` — by its engine, by `TurnTimeout` (default 5 minutes), or as `interrupted`
+  when the host stops. One whose process was lost reads as `interrupted` once the limit has passed. A failed turn keeps no text: what
+  had been streamed may be what a guard then refused.
+- **The engine is given the turns before** that completed, the last `HistoryTurns` (default 10).
+- **Deleting** takes a conversation out of its owner's sight at once and out of the tables after `KeepDeleted` (default 30 days; zero
+  removes it at once).
+- **More than one process of the host** may serve the same conversations: a turn runs in the one that was asked, and another follows its
+  end and stops it through the tables. It does not show the text on the way, and a stop takes up to a second to reach the turn.
+- **How often a person may ask** is the host's to say: `MapIyuAIConversations()` returns the route group, for `RequireRateLimiting`.
+- **SQLite** cannot order a `DateTimeOffset` column in SQL, which the list does: map those columns as a number
+  (`DateTimeOffsetToBinaryConverter`) in a context that runs on SQLite.
+
 ## Questions about data (`Iyu.DataQuery`)
 
 A question in words about an application's data — «spending by category last month», «projects running late» — becomes SQL a model
@@ -3398,7 +3469,7 @@ actually touched — are in
 [CHANGELOG.md](https://github.com/iyulab/iyu-framework-v5/blob/main/CHANGELOG.md), a copy
 of which ships inside every package.
 
-All `Iyu.*` packages except `Iyu.Lowline`, `Iyu.Notifications`, `Iyu.UBoard`, `Iyu.BulkImport` and `Iyu.AI` (each on its own line, with its changelog shipped inside it) share one version, so a new number does not by itself mean the
+All `Iyu.*` packages except `Iyu.Lowline`, `Iyu.Notifications`, `Iyu.UBoard`, `Iyu.BulkImport`, `Iyu.AI`, `Iyu.AI.Conversations`, `Iyu.DataQuery` and `Iyu.DocumentQuery` (each on its own line with its adapters, its changelog shipped inside it) share one version, so a new number does not by itself mean the
 code you depend on moved. Each release entry opens with **Packages affected**; if yours is
 not listed, the upgrade is a version bump and nothing else. When skipping releases, read
 every entry between your current version and the target — each one states its own breaking

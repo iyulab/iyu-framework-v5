@@ -119,6 +119,26 @@ The assistant turn route answers:
 | `503` | the build carries no assistant instructions | ProblemDetails |
 | `499` | the client closed the request | none |
 
+### Conversations (`Iyu.AI.Conversations`)
+
+A refusal is ProblemDetails with a `code`:
+
+| Status | `code` | When |
+|---|---|---|
+| `400` | `invalid_body` | the body is not `{ id, question }` with a UUID and a text |
+| `400` | `question_too_long` | the question is longer than `MaxQuestionLength` |
+| `403` | `no_owner` | the caller carries no claim that says whose conversations these are |
+| `404` | `not_found` | no such conversation or turn — or it is someone else's, or deleted |
+| `409` | `turn_running` | the conversation's last question is still being answered |
+| `409` | `turn_id_used` | the turn id was used for another question |
+| `409` | `conversation_full` | the conversation holds `MaxTurns` turns |
+
+A cross-site request is a body-less `403`, a question that is not JSON a body-less `415`.
+
+Once a question is taken the answer is `200`, and a failure is the stream's last event, `error`, and the turn's `outcome`: the
+`AIAnswerException` codes, `timed_out` also for a turn over `TurnTimeout`, `interrupted` when the host stopped or was lost, and `error`
+for anything else — what happened is in the host's log.
+
 ### Reports and chat (`Iyu.VaultAI`)
 
 `POST …/generate` answers a failure as `{"error":"<message>","code":"<code>"}`: `409 report_busy` (a report of
@@ -130,6 +150,6 @@ when it is not configured. See [Scheduled reports](../README.md#scheduled-report
 
 ### Packages without an HTTP surface
 
-`Iyu.AI`, `Iyu.BulkImport`, `Iyu.Core`, `Iyu.DataQuery`, `Iyu.DocConvert`, `Iyu.DocumentQuery`,
+`Iyu.AI`, `Iyu.AI.IronHive`, `Iyu.BulkImport`, `Iyu.Core`, `Iyu.DataQuery`, `Iyu.DocConvert`, `Iyu.DocumentQuery`,
 `Iyu.Notifications` and `Iyu.Report` (with their provider packages) map no endpoints; their failures reach you
 as the exceptions above.

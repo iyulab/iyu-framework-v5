@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>The Entity Framework Core store behind Iyu.AI.Conversations: conversations and their turns in two tables of the application's own DbContext, whose entities implement two row interfaces.</Description>
+    <PackageTags>iyu;ai;llm;chat;conversation;entityframeworkcore</PackageTags>
+    <RootNamespace>Iyu.AI.Conversations.EntityFrameworkCore</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The store reads and writes through the application's own DbContext, so the application already references Entity Framework
+         Core; this package states the floor it was built against. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Iyu.AI.Conversations\Iyu.AI.Conversations.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\RowKeys.cs" Link="Shared\RowKeys.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Iyu.Tests" />
+  </ItemGroup>
+
+</Project>

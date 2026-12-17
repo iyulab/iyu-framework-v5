@@ -47,6 +47,7 @@ public class ConsumerRegistrationPrecedenceTests
         [typeof(Iyu.Notifications.INotificationInbox)] = "what the Entity Framework AddIyuNotifications is for — the host's own tables",
         [typeof(Iyu.Notifications.INotificationUnreachedLog)] = "what the Entity Framework AddIyuNotifications is for — the host's own tables",
         [typeof(Iyu.Notifications.INotificationTargetSource)] = "what the Entity Framework AddIyuNotifications is for — the host's own tables",
+        [typeof(Iyu.AI.Conversations.IConversationStore)] = "what the Entity Framework AddIyuAIConversations is for — the host's own tables",
         [typeof(Iyu.Lowline.ILowlineRecordIndex)] = "what the Entity Framework AddIyuLowline is for — the host's own tables",
         [typeof(Iyu.Lowline.EntityFrameworkCore.EFLowlineStore<Iyu.Tests.Lowline.LowlineTestDb, Iyu.Tests.Lowline.LowlineTestRecord, Iyu.Tests.Lowline.LowlineTestTuning>)] =
             "the Entity Framework AddIyuLowline's own store, by its concrete type",
@@ -118,6 +119,8 @@ public class ConsumerRegistrationPrecedenceTests
             ["AddIyuAI"] = s => Iyu.AI.IyuAIServiceCollectionExtensions.AddIyuAI(s).UseScripted(_ => "ok"),
             ["AddIyuAI (IronHive)"] = s => Iyu.AI.IronHive.IyuAIIronHiveExtensions.UseIronHive(Iyu.AI.IyuAIServiceCollectionExtensions.AddIyuAI(s),
                 o => { o.BaseUrl = "https://models.example.test/v1"; o.Model = "m"; }),
+            ["AddIyuAIConversations (Entity Framework)"] = s => Iyu.AI.Conversations.EntityFrameworkCore.IyuAIConversationsEntityFrameworkCoreExtensions
+                .AddIyuAIConversations<Iyu.Tests.AI.ConversationDb, Iyu.Tests.AI.ConversationEntity, Iyu.Tests.AI.ConversationTurnEntity>(s),
             ["AddIyuDataQuery"] = s => Iyu.DataQuery.IyuDataQueryServiceCollectionExtensions.AddIyuDataQuery(s),
             ["AddIyuDataQueryPostgreSql"] = s => Iyu.DataQuery.PostgreSql.IyuDataQueryPostgreSqlServiceCollectionExtensions.AddIyuDataQueryPostgreSql(s,
                 new Iyu.DataQuery.PostgreSqlGuardOptions(), o => { o.ConnectionString = "Host=localhost"; o.ReaderPassword = "p"; }),
