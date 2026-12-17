@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-17
+
 ### Changed
 
 - **Breaking** (index adapters): `IDocumentIndex` has `SwitchModelAsync`, and `IndexState` has `ModelChanged` (made by
