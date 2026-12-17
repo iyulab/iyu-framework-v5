@@ -29,7 +29,7 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ### Changed
 
-- The engine is `Lowline` 0.15.0 (from 0.14.0), which raises `LowlineRefusedException` — still an `ArgumentException` —
+- The engine is `Lowline` 0.16.0 (from 0.14.0), which raises `LowlineRefusedException` — still an `ArgumentException` —
   for a refusal about one field.
 
 ## [0.53.1] - 2026-12-12
