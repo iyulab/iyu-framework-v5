@@ -38,17 +38,6 @@ public sealed class IronHiveEndpointOptions
     /// </summary>
     public ISet<string> AllowHttpHosts { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>The guard the gateway runs on every request and answer; <see langword="null"/> (the default) runs none. Set it with <see cref="UseGuard"/>.</summary>
-    public IronHiveGuardOptions? Guard { get; private set; }
-
-    /// <summary>The same guard <see cref="IronHiveModelOptions.UseGuard"/> runs, for this connection.</summary>
-    public IronHiveEndpointOptions UseGuard(Action<IronHiveGuardOptions>? configure = null)
-    {
-        Guard ??= new IronHiveGuardOptions();
-        configure?.Invoke(Guard);
-        return this;
-    }
-
     /// <summary>
     /// Why <paramref name="endpoint"/> cannot be used by this connection, or <see langword="null"/> when it can: the preset's own rules
     /// (<see cref="ByoPresets.Validate"/>), then the address rule — <c>https</c>, or <c>http</c> on this machine or on a host in
@@ -138,14 +127,14 @@ internal sealed class IronHiveEndpointChatClient(IServiceScopeFactory scopes, st
     public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? chatOptions = null, CancellationToken cancellationToken = default)
     {
         var client = await ClientAsync(cancellationToken).ConfigureAwait(false);
-        return await IronHiveGateway.Answer(client, messages, chatOptions, cancellationToken).ConfigureAwait(false);
+        return await client.GetResponseAsync(messages, chatOptions, cancellationToken).ConfigureAwait(false);
     }
 
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? chatOptions = null,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var client = await ClientAsync(cancellationToken).ConfigureAwait(false);
-        await foreach (var update in IronHiveGateway.Stream(client, messages, chatOptions, cancellationToken).ConfigureAwait(false))
+        await foreach (var update in client.GetStreamingResponseAsync(messages, chatOptions, cancellationToken).ConfigureAwait(false))
             yield return update;
     }
 
@@ -163,7 +152,7 @@ internal sealed class IronHiveEndpointChatClient(IServiceScopeFactory scopes, st
             if (_current is { } current && Same(current.Endpoint, endpoint))
                 return current.Client;
             // A replaced gateway may still be answering a call that began before the change, so it is disposed with the connection.
-            var models = IronHiveGateway.Build(options.Guard, gateway => gateway.AddIronHiveByo("endpoint", 10, endpoint.Model, WithUserAgent(endpoint.Endpoint)));
+            var models = IronHiveGateway.Build(gateway => gateway.AddIronHiveByo("endpoint", 10, endpoint.Model, WithUserAgent(endpoint.Endpoint)));
             _built.Add(models);
             var client = models.GetRequiredService<IChatClient>();
             _current = (endpoint, client);

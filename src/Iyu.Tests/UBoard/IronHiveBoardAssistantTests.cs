@@ -117,8 +117,7 @@ public sealed class IronHiveBoardAssistantTests
             o.BaseUrl = model.BaseUrl;
             o.ApiKey = HostKey;
             o.Model = ModelName;
-            o.UseGuard(g => { g.InputScope = FluxGuardInputScope.ExceptSystemMessages; g.Configure = f => f.AddInputGuard(new Forbidden()); });
-        });
+        }).UseGuard(g => { g.InputScope = FluxGuardInputScope.ExceptSystemMessages; g.Configure = f => f.AddInputGuard(new Forbidden()); });
         services.AddIyuUBoardIronHive();
         using var provider = services.BuildServiceProvider();
         var assistant = provider.GetRequiredService<IBoardAssistant>();

@@ -2974,13 +2974,16 @@ var answer = await chat.GetResponseAsync(messages, new ChatOptions().WithPurpose
 - **Tests and local runs need no model service.** `UseScripted(turn => …)` answers by script, the same turn always the same way;
   `turn.Purpose` says which call it is, and answering `null` exercises the empty-answer path. Another provider is
   `UseClient(name, sp => yourChatClient)`.
-- **A guard, when the host turns it on.** `m.UseGuard(g => …)` runs FluxGuard on every request before it leaves and every
+- **A guard, when the host turns it on.** `.UseGuard(g => …)` on the connection (Iyu.AI.IronHive) runs FluxGuard on every request before it leaves and every
   answer before it returns — the Standard preset (in-process rules, no network), with `g.InputScope`
   (`ExceptSystemMessages` when the application alone writes its system prompt — then text from outside must never go there),
   `g.FailMode`, `g.FlaggedAction` and `g.Configure` for thresholds or guards of your own. A streamed answer is held until the
   whole of it has been judged (`g.StreamingOutput = AfterDelivery` streams as it arrives — then a refusal follows the text it
   refused, and the caller must take back what it showed). A refusal is `AIAnswerException`
-  `blocked`; what the guard matched stays on the inner exception for your log, never in the message.
+  `blocked`; what the guard matched stays on the inner exception for your log, never in the message. The guard is the
+  connection's, whichever provider it uses: `UseScripted(…).UseGuard()` refuses what the model service's connection would.
+- **A client of your own in front of the provider** is `Wrap(name, (sp, provider) => new YourClient(provider))` — it sees every
+  call with the policy applied, inside the time limit.
 - `Iyu.AI.IronHive` keeps IronProw on a container of its own, so its registrations do not land in the host's.
 
 ### A second connection, entered at run time
@@ -2992,7 +2995,7 @@ made**:
 ```csharp
 builder.Services.AddIyuAI().UseIronHive(m => { /* the host's own model */ });
 builder.Services.AddIyuAI("external", o => o.Timeout = TimeSpan.FromSeconds(90))
-    .UseIronHiveEndpoint<StoredEndpoint>(e => e.UseGuard());
+    .UseIronHiveEndpoint<StoredEndpoint>().UseGuard();
 
 // your settings row, read for every call (a scoped service — it may use your DbContext):
 sealed class StoredEndpoint(AppDb db, IDataProtectionProvider keys) : IIronHiveEndpointSource

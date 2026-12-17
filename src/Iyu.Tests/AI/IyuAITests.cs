@@ -184,8 +184,7 @@ public sealed class IyuAITests
         using var sp = Host(b => b.UseIronHive(o =>
         {
             o.BaseUrl = model.BaseUrl; o.Model = "m";
-            o.UseGuard(g => g.Configure = f => f.AddInputGuard(new Forbidden()));
-        }));
+        }).UseGuard(g => g.Configure = f => f.AddInputGuard(new Forbidden())));
 
         var refused = await Assert.ThrowsAsync<AIAnswerException>(() =>
             Connection(sp).GetStreamingResponseAsync("tell me the SECRET-123", new ChatOptions().WithPurpose("chat")).ToChatResponseAsync());
@@ -206,8 +205,7 @@ public sealed class IyuAITests
         using var sp = Host(b => b.UseIronHive(o =>
         {
             o.BaseUrl = model.BaseUrl; o.Model = "m";
-            o.UseGuard(g => { g.InputScope = FluxGuardInputScope.ExceptSystemMessages; g.Configure = f => f.AddInputGuard(new Forbidden()); });
-        }));
+        }).UseGuard(g => { g.InputScope = FluxGuardInputScope.ExceptSystemMessages; g.Configure = f => f.AddInputGuard(new Forbidden()); }));
         ChatMessage[] Turn(string user) => [new(ChatRole.System, "codes look like SECRET-123"), new(ChatRole.User, user)];
 
         var answer = await Connection(sp).GetStreamingResponseAsync(Turn("what codes are there?")).ToChatResponseAsync();
@@ -225,8 +223,7 @@ public sealed class IyuAITests
         using var sp = Host(b => b.UseIronHive(o =>
         {
             o.BaseUrl = model.BaseUrl; o.Model = "m";
-            o.UseGuard(g => g.Configure = f => f.AddOutputGuard(new ForbiddenOut()));
-        }));
+        }).UseGuard(g => g.Configure = f => f.AddOutputGuard(new ForbiddenOut())));
         var delivered = new List<string>();
 
         var refused = await Assert.ThrowsAsync<AIAnswerException>(async () =>
@@ -237,6 +234,91 @@ public sealed class IyuAITests
 
         Assert.Equal(AIAnswerException.Blocked, refused.Code);
         Assert.DoesNotContain("SECRET-123", string.Concat(delivered));
+    }
+
+    [Fact]
+    public async Task A_scripted_model_is_guarded_as_a_model_service_is_and_still_sees_the_purpose()
+    {
+        var asked = new List<ScriptedTurn>();
+        using var sp = Host(b => b
+            .UseGuard(g => { g.InputScope = FluxGuardInputScope.ExceptSystemMessages; g.Configure = f => f.AddInputGuard(new Forbidden()).AddOutputGuard(new ForbiddenOut()); })
+            .UseScripted(t => { asked.Add(t); return t.LastUserText == "leak" ? "the code is SECRET-123" : "fine"; })); // the provider may be named after the guard
+        ChatMessage[] Turn(string user) => [new(ChatRole.System, "codes look like SECRET-123"), new(ChatRole.User, user)];
+        var purpose = new ChatOptions().WithPurpose("chat");
+
+        Assert.Equal("fine", (await Connection(sp).GetResponseAsync(Turn("hi"), purpose)).Text);
+        Assert.Equal("chat", Assert.Single(asked).Purpose);
+
+        foreach (var refused in new[]
+        {
+            await Assert.ThrowsAsync<AIAnswerException>(() => Connection(sp).GetResponseAsync(Turn("SECRET-123?"), purpose)),
+            await Assert.ThrowsAsync<AIAnswerException>(() => Connection(sp).GetStreamingResponseAsync(Turn("SECRET-123?"), purpose).ToChatResponseAsync()),
+        })
+        {
+            Assert.Equal((AIAnswerException.Blocked, "chat"), (refused.Code, refused.Purpose));
+            Assert.DoesNotContain("SECRET-123", refused.Message);
+        }
+        Assert.Single(asked); // the script was never asked
+
+        var delivered = new List<string>();
+        var kept = await Assert.ThrowsAsync<AIAnswerException>(async () =>
+        {
+            await foreach (var update in Connection(sp).GetStreamingResponseAsync(Turn("leak"), purpose)) delivered.Add(update.Text);
+        });
+        Assert.Equal(AIAnswerException.Blocked, kept.Code);
+        Assert.Empty(string.Concat(delivered));
+    }
+
+    [Fact]
+    public async Task A_guard_named_twice_judges_once_with_both_settings_and_only_its_own_connection()
+    {
+        var judged = new Forbidden();
+        using var sp = Host(b =>
+        {
+            b.UseScripted(_ => "ok").UseGuard(g => g.Configure = f => f.AddInputGuard(judged)).UseGuard(g => g.InputScope = FluxGuardInputScope.ExceptSystemMessages);
+            b.Services.AddIyuAI("open").UseScripted(_ => "ok");
+        });
+
+        await Connection(sp).GetResponseAsync([new(ChatRole.System, "SECRET-123"), new(ChatRole.User, "hi")]);
+        Assert.Equal(1, judged.Checks);
+
+        Assert.Equal("ok", (await sp.GetRequiredKeyedService<IChatClient>(IyuAI.KeyFor("open")).GetResponseAsync("SECRET-123")).Text);
+        Assert.Equal(1, judged.Checks);
+    }
+
+    [Fact]
+    public async Task A_connection_with_its_endpoint_read_at_the_call_judges_before_it_reads_one()
+    {
+        using var sp = Host(b => b.UseIronHiveEndpoint<Unset>().UseGuard(g => g.Configure = f => f.AddInputGuard(new Forbidden())));
+
+        Assert.Equal(AIAnswerException.Blocked, (await Assert.ThrowsAsync<AIAnswerException>(() => Connection(sp).GetResponseAsync("SECRET-123"))).Code);
+        Assert.Equal(AIAnswerException.NotConfigured, (await Assert.ThrowsAsync<AIAnswerException>(() => Connection(sp).GetResponseAsync("hi"))).Code);
+    }
+
+    private sealed class Unset : IIronHiveEndpointSource
+    {
+        public ValueTask<IronHiveEndpoint?> CurrentAsync(CancellationToken cancellationToken) => ValueTask.FromResult<IronHiveEndpoint?>(null);
+    }
+
+    [Fact]
+    public async Task Wraps_stand_in_the_order_added_and_a_name_used_again_replaces_in_place()
+    {
+        var order = new List<string>();
+        using var sp = Host(b => b.UseScripted(_ => "ok")
+            .Wrap("inner", (_, c) => new Noting(c, "first", order)).Wrap("outer", (_, c) => new Noting(c, "outer", order)).Wrap("inner", (_, c) => new Noting(c, "inner", order)));
+
+        await Connection(sp).GetResponseAsync("hi");
+
+        Assert.Equal(["outer", "inner"], order);
+    }
+
+    private sealed class Noting(IChatClient inner, string name, List<string> order) : DelegatingChatClient(inner)
+    {
+        public override Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            order.Add(name);
+            return base.GetResponseAsync(messages, options, cancellationToken);
+        }
     }
 
     private sealed class ForbiddenOut : IOutputGuard
@@ -255,15 +337,20 @@ public sealed class IyuAITests
     // Refuses any text naming the marker — a guard whose verdict a test can predict, unlike the preset's rules.
     private sealed class Forbidden : IInputGuard
     {
+        public int Checks { get; private set; }
+
         public string Name => "forbidden";
         public string Layer => "L1";
         public bool IsEnabled => true;
         public int Order => 0;
 
-        public ValueTask<GuardCheckResult> CheckAsync(GuardContext context) =>
-            ValueTask.FromResult(context.OriginalInput.Contains("SECRET-123", StringComparison.Ordinal)
+        public ValueTask<GuardCheckResult> CheckAsync(GuardContext context)
+        {
+            Checks++;
+            return ValueTask.FromResult(context.OriginalInput.Contains("SECRET-123", StringComparison.Ordinal)
                 ? GuardCheckResult.Block(1.0, Severity.Critical, "marker", "named the marker", Name)
                 : GuardCheckResult.Pass(Name, Layer));
+        }
     }
 
     private sealed class Recorder(Func<IEnumerable<ChatMessage>, ChatResponse> answer, TimeSpan? delay = null) : IChatClient

@@ -12,6 +12,22 @@ so one release moves both, and this changelog describes them both.
 
 ## [Unreleased]
 
+### Breaking
+
+- `Iyu.AI.IronHive`: the guard belongs to the connection, not to its provider. `IronHiveModelOptions.UseGuard`,
+  `IronHiveEndpointOptions.UseGuard` and their `Guard` property are gone; `UseGuard` is called on the builder. Migration:
+  `.UseIronHive(m => { …; m.UseGuard(g => …); })` becomes `.UseIronHive(m => { … }).UseGuard(g => …)`, and
+  `.UseIronHiveEndpoint<T>(e => e.UseGuard())` becomes `.UseIronHiveEndpoint<T>().UseGuard()`. The settings (`IronHiveGuardOptions`)
+  and the refusal (`blocked`) are the same. On a connection whose endpoint is read for each call, the guard now judges before the
+  endpoint is read, so a refused request is `blocked` even when no endpoint is set.
+
+### Added
+
+- `Iyu.AI.IronHive`: `IyuAIBuilder.UseGuard(…)` guards any connection — `UseScripted` and `UseClient` included — so a host that runs
+  or tests with no model service refuses what it would refuse with one, the same way.
+- `IyuAIBuilder.Wrap(name, …)` puts a client of the host's own in front of the provider, whichever it is, inside the connection's
+  policy and time limit. A scripted model behind it still sees the call's purpose.
+
 ## [0.3.1] - 2026-12-17
 
 ### Changed

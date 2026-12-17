@@ -26,23 +26,9 @@ public sealed class IronHiveModelOptions
 
     /// <summary>Further headers sent to the service with every request.</summary>
     public IDictionary<string, string> Headers { get; } = new Dictionary<string, string>();
-
-    /// <summary>The guard the gateway runs on every request and answer; <see langword="null"/> (the default) runs none. Set it with <see cref="UseGuard"/>.</summary>
-    public IronHiveGuardOptions? Guard { get; private set; }
-
-    /// <summary>
-    /// Runs FluxGuard on every request before it leaves and on every answer before it returns — the Standard preset (in-process
-    /// pattern rules, no network), adjusted by <paramref name="configure"/>. A refusal is <c>AIAnswerException</c> <c>blocked</c>.
-    /// </summary>
-    public IronHiveModelOptions UseGuard(Action<IronHiveGuardOptions>? configure = null)
-    {
-        Guard ??= new IronHiveGuardOptions();
-        configure?.Invoke(Guard);
-        return this;
-    }
 }
 
-/// <summary>How the gateway's guard judges. The defaults are FluxGuard's own.</summary>
+/// <summary>How the guard of a connection (<see cref="IyuAIGuardExtensions.UseGuard"/>) judges. The defaults are FluxGuard's own.</summary>
 public sealed class IronHiveGuardOptions
 {
     /// <summary>

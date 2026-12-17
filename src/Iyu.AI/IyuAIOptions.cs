@@ -26,6 +26,9 @@ public sealed class IyuAIOptions
     internal Func<IServiceProvider, IChatClient>? Client { get; set; }
 
     internal string? ClientName { get; set; }
+
+    // Set by IyuAIBuilder.Wrap: what stands in front of the provider, the first nearest to it.
+    internal List<(string Name, Func<IServiceProvider, IChatClient, IChatClient> Wrap)> Wraps { get; } = [];
 }
 
 internal sealed class IyuAIOptionsValidator : IValidateOptions<IyuAIOptions>

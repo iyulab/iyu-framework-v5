@@ -8,7 +8,7 @@ namespace Iyu.AI;
 /// reasoning effort), gives every call the same time limit, takes the purpose mark off before the provider sees it, and turns an
 /// answer nobody can use into an <see cref="AIAnswerException"/>.
 /// </summary>
-internal sealed class IyuAIChatClient(IChatClient provider, IyuAIOptions options) : DelegatingChatClient(provider)
+internal sealed class IyuAIChatClient(IChatClient provider, IyuAIOptions options, bool keepPurpose) : DelegatingChatClient(provider)
 {
     public override async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? chatOptions = null, CancellationToken cancellationToken = default)
     {
@@ -77,7 +77,7 @@ internal sealed class IyuAIChatClient(IChatClient provider, IyuAIOptions options
         if (applied.Reasoning is null && options.ReasoningEffort is { } effort)
             applied.Reasoning = new ReasoningOptions { Effort = effort };
         // The scripted client is the one provider that reads the mark (it answers by purpose); no model service is sent it.
-        if (InnerClient is not ScriptedChatClient && applied.AdditionalProperties is { } extra && extra.Remove(IyuAI.PurposeKey) && extra.Count == 0)
+        if (!keepPurpose && applied.AdditionalProperties is { } extra && extra.Remove(IyuAI.PurposeKey) && extra.Count == 0)
             applied.AdditionalProperties = null;
         return applied;
     }

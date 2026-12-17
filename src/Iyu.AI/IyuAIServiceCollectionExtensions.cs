@@ -45,7 +45,9 @@ public static class IyuAIServiceCollectionExtensions
         {
             var options = sp.GetRequiredService<IOptionsMonitor<IyuAIOptions>>().Get(name);
             var provider = options.Client ?? throw new InvalidOperationException("AddIyuAI needs a model provider.");
-            return new IyuAIChatClient(provider(sp), options);
+            var reached = provider(sp);
+            var client = options.Wraps.Aggregate(reached, (inner, w) => w.Wrap(sp, inner));
+            return new IyuAIChatClient(client, options, keepPurpose: reached is ScriptedChatClient);
         });
         if (name == Options.DefaultName)
             services.TryAddSingleton<IChatClient>(sp => new HostAlias(sp.GetRequiredKeyedService<IChatClient>(IyuAI.ServiceKey)));
@@ -96,6 +98,27 @@ public sealed class IyuAIBuilder
         {
             o.Client = client;
             o.ClientName = name;
+        });
+        return this;
+    }
+
+    /// <summary>
+    /// Puts a client in front of the provider, whichever it is — a guard, a log of your own. It sees every call after the connection's
+    /// policy is applied and inside its time limit, and may throw <see cref="AIAnswerException"/> to refuse one. Wraps stand in the order
+    /// they are added, the first nearest the provider; a name used again replaces the wrap that had it, where it stood.
+    /// </summary>
+    /// <param name="name">The wrap's name.</param>
+    /// <param name="wrap">Builds the client around the one it is given, once, when the connection is first resolved. It passes
+    /// disposal on to that client (<see cref="DelegatingChatClient"/> does).</param>
+    public IyuAIBuilder Wrap(string name, Func<IServiceProvider, IChatClient, IChatClient> wrap)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(wrap);
+        Services.Configure<IyuAIOptions>(Name, o =>
+        {
+            var at = o.Wraps.FindIndex(w => w.Name == name);
+            if (at < 0) o.Wraps.Add((name, wrap));
+            else o.Wraps[at] = (name, wrap);
         });
         return this;
     }
