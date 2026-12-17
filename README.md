@@ -3043,9 +3043,9 @@ app.MapIyuAIConversations();                                                    
 
 The two entities are the application's own and implement `IConversationRow` (`Id`, `OwnerId`, `Title`, `LastAskedAt`, `DeletedAt`) and
 `IConversationTurnRow` (`Id`, `ConversationId`, `Question`, `AskedAt`, `State`, and the nullable `ReadAs`, `Engine`, `Text`, `Kind`, `Data`,
-`Outcome`, `Diagnostics`, `EndedAt`); a generated entity with those fields does it in a partial class. `Text`, `Data` and
+`Outcome`, `Diagnostics`, `EndedAt`, `Rating`, `RatingReason`); a generated entity with those fields does it in a partial class. `Text`, `Data` and
 `Diagnostics` need columns without a length limit. Index the conversations over (`OwnerId`, `LastAskedAt`) and the turns over
-(`ConversationId`, `AskedAt`). An owner kept as a `Guid`, `int` or `long` implements the string member explicitly, as the interface's
+(`ConversationId`, `AskedAt`) — and over `AskedAt` alone when the operator's routes are open. An owner kept as a `Guid`, `int` or `long` implements the string member explicitly, as the interface's
 documentation shows. The host does not start when the context does not map them, or when there is not exactly one engine.
 
 **An engine of your own** answers a question and says how far it is:
@@ -3114,6 +3114,19 @@ Whatever engine answers:
 - **The engine is given the turns before** that completed, the last `HistoryTurns` (default 10).
 - **Deleting** takes a conversation out of its owner's sight at once and out of the tables after `KeepDeleted` (default 30 days; zero
   removes it at once).
+- **The person who asked rates the answer**: `good` or `bad`, with a reason if they give one (at most `MaxRatingReasonLength`
+  characters, default 1000). One rating a turn — a second replaces the first, and it can be taken back. A turn is rated once it has
+  ended, however it ended: no answer is something to say `bad` about too.
+  <!-- pinned-by: ConversationRoutesTests.The_person_who_asked_rates_an_answer_with_one_rating_and_may_take_it_back, ConversationRoutesTests.A_turn_is_rated_once_it_has_ended_however_it_ended -->
+- **An operator reads every owner's turns only when you say who that is.** `OperatorPolicy` names the authorization policy; unset —
+  the default — the operator's routes are not mapped, since what people asked may be personal. With it, a list of turns (by time,
+  owner, engine, state, outcome, rating) shows what was asked, by whom, how it went, how long it took and how it was rated, and one
+  turn opened shows its answer and its diagnostics: what ran to make it. Nothing else gives the diagnostics to anybody, the person who
+  asked included. A conversation its owner deleted stays in the list, marked so, until `KeepDeleted` has passed.
+  <!-- pinned-by: ConversationRoutesTests.The_operators_routes_are_not_there_until_the_host_names_who_may_read, ConversationRoutesTests.An_operator_reads_every_owners_turns_and_nobody_else_what_ran_to_answer_them -->
+  ```csharp
+  builder.Services.AddIyuAIConversations<AppDbContext, Conversation, ConversationTurn>(o => o.OperatorPolicy = "ai-operator");
+  ```
 - **More than one process of the host** may serve the same conversations: a turn runs in the one that was asked, and another follows its
   end and stops it through the tables. It does not show the text on the way, and a stop takes up to a second to reach the turn.
 - **How often a person may ask** is the host's to say: `MapIyuAIConversations()` returns the route group, for `RequireRateLimiting`.

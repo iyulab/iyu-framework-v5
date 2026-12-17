@@ -11,8 +11,19 @@ other `Iyu.*` packages. Format: [Keep a Changelog](https://keepachangelog.com/en
   answer's `kind` is `data-query`, and its `data` holds the rows, the period and what to ask next. The statement is in the turn's diagnostics only.
 - `RewriteFollowUps()`: a question that leans on the ones before it is made to stand on its own before the engine is asked. The engine is
   given it as `ConversationQuestion.ReadAs`, the page as the turn's `readAs`. `AddDataQueryEngine()` turns it on.
+- Ratings: `PUT` and `DELETE /{id}/turns/{turnId}/rating`. The person who asked says `good` or `bad` of an answer, with a reason if
+  they like, once the turn has ended; one rating a turn. A turn carries `rating` and `ratingReason`.
+- An operator's view: `GET /operator/turns` (every owner's turns, by time, owner, engine, state, outcome and rating) and
+  `GET /operator/turns/{turnId}` (one turn with its answer and its diagnostics). They are mapped only when
+  `ConversationsOptions.OperatorPolicy` names the policy that opens them.
 
 ### Changed
+
+- **Breaking**: `IConversationTurnRow` has `Rating` (nullable text, at most 8 characters) and `RatingReason` (nullable text, as long as
+  `MaxRatingReasonLength`, 1000 unless changed). The turns' table needs the two columns; the host does not start without them. A host
+  that opens the operator's routes wants an index over the turns' `AskedAt` as well.
+- **Breaking**: `IConversationStore` has `RateAsync`, `LogAsync` and `FindLogEntryAsync`. A store of your own implements them; the
+  Entity Framework one does.
 
 - **Breaking**: `IConversationTurnRow` has `ReadAs` (nullable text, as long as a question may be). The turns' table needs the column; the
   host does not start without it.

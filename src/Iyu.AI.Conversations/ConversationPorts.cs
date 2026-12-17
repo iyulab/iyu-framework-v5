@@ -59,6 +59,21 @@ public interface IConversationStore
     /// </summary>
     Task RequestStopAsync(Guid conversationId, Guid turnId, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Writes what the person who asked thinks of an answer, or takes it back (<paramref name="rating"/> <see langword="null"/>), only if
+    /// the turn has ended. Answers whether it was written. The caller has found the conversation first, as its owner's.
+    /// </summary>
+    Task<bool> RateAsync(Guid conversationId, Guid turnId, string? rating, string? reason, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The turns of every owner that <paramref name="filter"/> lets through, the last asked first — those of conversations their owners
+    /// deleted included, until they are removed. For an operator: the routes give it only under <see cref="ConversationsOptions.OperatorPolicy"/>.
+    /// </summary>
+    Task<IReadOnlyList<ConversationLogEntry>> LogAsync(ConversationLogFilter filter, int skip, int take, CancellationToken cancellationToken = default);
+
+    /// <summary>One turn as an operator sees it, whoever asked; <see langword="null"/> when there is none.</summary>
+    Task<ConversationLogEntry?> FindLogEntryAsync(Guid turnId, CancellationToken cancellationToken = default);
+
     /// <summary>Marks the conversation deleted; <see langword="false"/> when there is none, it already is, or it is someone else's.</summary>
     Task<bool> DeleteAsync(Guid id, string ownerId, DateTimeOffset at, CancellationToken cancellationToken = default);
 

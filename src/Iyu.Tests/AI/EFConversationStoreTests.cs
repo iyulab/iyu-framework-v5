@@ -167,6 +167,58 @@ public sealed class EFConversationStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task The_log_reads_every_owners_turns_past_the_applications_filter_whatever_type_keeps_the_owner()
+    {
+        await using var db = Open();
+        var store = Store(db);
+        var (ada, eve) = (Guid.NewGuid(), Guid.NewGuid());
+        var (hers, his) = (Guid.NewGuid(), Guid.NewGuid());
+        var now = DateTimeOffset.UtcNow;
+        var (first, second) = (Turn(hers) with { AskedAt = now.AddMinutes(-2) }, Turn(his) with { AskedAt = now.AddMinutes(-1) });
+        await store.BeginAsync(new(hers, ada.ToString(), "t", first.AskedAt), isNew: true, first);
+        await store.BeginAsync(new(his, eve.ToString(), "t", second.AskedAt), isNew: true, second);
+        await store.EndAsync(first with { State = ConversationTurnState.Completed, Text = "a", Engine = "e", EndedAt = now });
+        await store.RequestStopAsync(his, second.Id);
+        await store.DeleteAsync(his, eve.ToString(), now);
+
+        var all = await store.LogAsync(new(), 0, 10);
+        Assert.Equal([second.Id, first.Id], all.Select(e => e.Turn.Id));
+        Assert.Equal((eve.ToString("N"), true), (all[0].OwnerId, all[0].Deleted));
+        Assert.Equal((ada.ToString("N"), false), (all[1].OwnerId, all[1].Deleted));
+
+        Assert.Equal([first.Id], (await store.LogAsync(new() { OwnerId = ada.ToString("D").ToUpperInvariant() }, 0, 10)).Select(e => e.Turn.Id));
+        Assert.Empty(await store.LogAsync(new() { OwnerId = "ada" }, 0, 10));
+        // A turn told to stop by another process is still under way.
+        Assert.Equal([second.Id], (await store.LogAsync(new() { State = ConversationTurnState.Running }, 0, 10)).Select(e => e.Turn.Id));
+        Assert.Equal([first.Id], (await store.LogAsync(new() { From = now.AddMinutes(-3), To = now.AddMinutes(-1) }, 0, 10)).Select(e => e.Turn.Id));
+        Assert.Equal([first.Id], (await store.LogAsync(new(), 1, 10)).Select(e => e.Turn.Id));
+
+        Assert.True((await store.FindLogEntryAsync(second.Id))!.Deleted);
+        Assert.Null(await store.FindLogEntryAsync(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task A_rating_is_written_to_a_turn_that_has_ended_and_to_no_other()
+    {
+        await using var db = Open();
+        var store = Store(db);
+        var (id, other) = (Guid.NewGuid(), Guid.NewGuid());
+        var turn = Turn(id);
+        await store.BeginAsync(new(id, Guid.NewGuid().ToString(), "t", DateTimeOffset.UtcNow), isNew: true, turn);
+
+        Assert.False(await store.RateAsync(id, turn.Id, ConversationRating.Good, null));
+        await store.EndAsync(turn with { State = ConversationTurnState.Completed, Text = "a" });
+        Assert.False(await store.RateAsync(other, turn.Id, ConversationRating.Good, null));
+        Assert.True(await store.RateAsync(id, turn.Id, ConversationRating.Bad, "why"));
+
+        var rated = await store.FindTurnAsync(id, turn.Id);
+        Assert.Equal((ConversationRating.Bad, "why"), (rated?.Rating, rated?.RatingReason));
+        Assert.Equal([turn.Id], (await store.LogAsync(new() { Rating = ConversationLogFilter.AnyRating }, 0, 10)).Select(e => e.Turn.Id));
+        Assert.True(await store.RateAsync(id, turn.Id, null, null));
+        Assert.Equal([turn.Id], (await store.LogAsync(new() { Rating = ConversationLogFilter.NoRating }, 0, 10)).Select(e => e.Turn.Id));
+    }
+
+    [Fact]
     public async Task The_host_does_not_start_on_a_context_that_does_not_map_the_tables()
     {
         var builder = Host.CreateApplicationBuilder();

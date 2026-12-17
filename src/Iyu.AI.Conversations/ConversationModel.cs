@@ -81,4 +81,59 @@ public sealed record ConversationTurn(Guid Id, Guid ConversationId, string Quest
 
     /// <summary>When the turn ended; <see langword="null"/> while it runs.</summary>
     public DateTimeOffset? EndedAt { get; init; }
+
+    /// <summary>What the person who asked thought of the answer: one of <see cref="ConversationRating"/>, or <see langword="null"/> when they did not say.</summary>
+    public string? Rating { get; init; }
+
+    /// <summary>Why they rated it so, in their words.</summary>
+    public string? RatingReason { get; init; }
 }
+
+/// <summary>What a person may think of an answer.</summary>
+public static class ConversationRating
+{
+    /// <summary>The answer was of use.</summary>
+    public const string Good = "good";
+
+    /// <summary>It was not.</summary>
+    public const string Bad = "bad";
+
+    internal static bool IsOne(string? value) => value is Good or Bad;
+}
+
+/// <summary>Which turns an operator asks to see. A member left <see langword="null"/> narrows nothing.</summary>
+public sealed record ConversationLogFilter
+{
+    /// <summary>In <see cref="Rating"/>: the turns that have a rating, whichever.</summary>
+    public const string AnyRating = "any";
+
+    /// <summary>In <see cref="Rating"/>: the turns nobody rated.</summary>
+    public const string NoRating = "none";
+
+    /// <summary>Asked at or after this.</summary>
+    public DateTimeOffset? From { get; init; }
+
+    /// <summary>Asked before this.</summary>
+    public DateTimeOffset? To { get; init; }
+
+    /// <summary>Asked by this owner.</summary>
+    public string? OwnerId { get; init; }
+
+    /// <summary>Answered by the engine of this name.</summary>
+    public string? Engine { get; init; }
+
+    /// <summary>In this state (<see cref="ConversationTurnState"/>); <see cref="ConversationTurnState.Running"/> finds the turns under way.</summary>
+    public string? State { get; init; }
+
+    /// <summary>With this outcome: the engine's word, or why the turn failed.</summary>
+    public string? Outcome { get; init; }
+
+    /// <summary>Rated so (<see cref="ConversationRating"/>), rated at all (<see cref="AnyRating"/>) or not rated (<see cref="NoRating"/>).</summary>
+    public string? Rating { get; init; }
+}
+
+/// <summary>One turn as an operator sees it: with whose it is, and whether its owner has deleted the conversation since.</summary>
+/// <param name="Turn">The turn, its diagnostics included.</param>
+/// <param name="OwnerId">Who asked.</param>
+/// <param name="Deleted">The owner deleted the conversation; it is kept until <see cref="ConversationsOptions.KeepDeleted"/> has passed.</param>
+public sealed record ConversationLogEntry(ConversationTurn Turn, string OwnerId, bool Deleted);

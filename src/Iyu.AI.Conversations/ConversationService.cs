@@ -92,6 +92,34 @@ internal sealed class ConversationService(IConversationStore store, Conversation
         return true;
     }
 
+    /// <summary>
+    /// Rates the answer of a turn, or takes the rating back (<paramref name="rating"/> null). Answers the turn as it then stands;
+    /// <see cref="AskRefusal.NotFound"/> when there is no such turn of the caller's, <see cref="AskRefusal.TurnRunning"/> while it has no answer.
+    /// </summary>
+    internal async Task<(ConversationTurn? Turn, AskRefusal? Refused)> RateAsync(
+        string owner, Guid conversationId, Guid turnId, string? rating, string? reason, CancellationToken ct)
+    {
+        if (await store.FindAsync(conversationId, owner, ct) is null) return (null, AskRefusal.NotFound);
+        if (await store.FindTurnAsync(conversationId, turnId, ct) is not { } found) return (null, AskRefusal.NotFound);
+        var turn = await AsItStandsAsync(found, ct);
+        if (ConversationTurnState.IsUnderWay(turn.State)) return (null, AskRefusal.TurnRunning);
+        // Not written: the conversation was removed meanwhile.
+        if (!await store.RateAsync(conversationId, turnId, rating, reason, ct)) return (null, AskRefusal.NotFound);
+        return (turn with { Rating = rating, RatingReason = reason }, null);
+    }
+
+    /// <summary>The turns of every owner an operator asked for, the last asked first.</summary>
+    internal async Task<(IReadOnlyList<ConversationLogEntry> Items, bool More)> LogAsync(ConversationLogFilter filter, int skip, int take, CancellationToken ct)
+    {
+        var found = await store.LogAsync(filter, skip, take + 1, ct);
+        var items = new List<ConversationLogEntry>();
+        foreach (var entry in found.Take(take)) items.Add(entry with { Turn = await AsItStandsAsync(entry.Turn, ct) });
+        return (items, found.Count > take);
+    }
+
+    internal async Task<ConversationLogEntry?> LogEntryAsync(Guid turnId, CancellationToken ct) =>
+        await store.FindLogEntryAsync(turnId, ct) is { } entry ? entry with { Turn = await AsItStandsAsync(entry.Turn, ct) } : null;
+
     /// <summary>Here, if it runs here; otherwise the process that runs it is left word.</summary>
     private async Task StopAsync(ConversationTurn turn, CancellationToken ct)
     {

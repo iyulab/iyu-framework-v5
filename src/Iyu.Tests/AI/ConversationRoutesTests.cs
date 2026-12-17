@@ -67,7 +67,7 @@ public sealed class ConversationRoutesTests
         Assert.Equal("""{"name":"searching","detail":"orders"}""", events[0].Data.ToJsonString());
         Assert.Equal("""{"text":"Twelve "}""", events[1].Data.ToJsonString());
         var answer = events[3].Data;
-        Assert.Equal(["id", "question", "readAs", "askedAt", "state", "text", "kind", "data", "outcome", "endedAt"], Members(answer));
+        Assert.Equal(["id", "question", "readAs", "askedAt", "state", "text", "kind", "data", "outcome", "endedAt", "rating", "ratingReason"], Members(answer));
         Assert.Equal("completed", (string?)answer["state"]);
         Assert.Equal("""{"rows":[12]}""", answer["data"]!.ToJsonString());
 
@@ -546,6 +546,212 @@ public sealed class ConversationRoutesTests
         await ConversationTestHost.EventsAsync(response);
 
         Assert.Equal("ask", (await host.DbAsync(db => db.Conversations.SingleAsync())).OwnerId);
+    }
+
+    [Fact]
+    public async Task The_person_who_asked_rates_an_answer_with_one_rating_and_may_take_it_back()
+    {
+        await using var host = await ConversationTestHost.StartAsync(o => o.MaxRatingReasonLength = 20);
+        host.Engine.Answer = (_, _, _) => Task.FromResult(new ConversationAnswer("a") { Diagnostics = Json(new { sql = "select 1" }) });
+        var (conversation, turn) = (Guid.NewGuid(), Guid.NewGuid());
+        using (var asked = await host.AskAsync(conversation, turn, "q")) await ConversationTestHost.EventsAsync(asked);
+        var path = $"/{conversation}/turns/{turn}/rating";
+
+        using (var bad = await host.SendAsync(HttpMethod.Put, path, new { rating = "bad", reason = "  wrong month " }))
+        {
+            Assert.Equal(HttpStatusCode.OK, bad.StatusCode);
+            var body = await bad.Content.ReadAsStringAsync();
+            var rated = JsonNode.Parse(body)!;
+            Assert.Equal(("bad", "wrong month", "a"), ((string?)rated["rating"], (string?)rated["ratingReason"], (string?)rated["text"]));
+            Assert.DoesNotContain("select 1", body);
+        }
+
+        // A second rating replaces the first, reason and all.
+        using (var good = await host.SendAsync(HttpMethod.Put, path, new { rating = "good" })) Assert.Equal(HttpStatusCode.OK, good.StatusCode);
+        var opened = (await host.GetAsync($"/{conversation}"))["turns"]![0]!;
+        Assert.Equal("good", (string?)opened["rating"]);
+        Assert.Null(opened["ratingReason"]);
+
+        using (var back = await host.SendAsync(HttpMethod.Delete, path)) Assert.Equal(HttpStatusCode.OK, back.StatusCode);
+        Assert.Null((await host.GetAsync($"/{conversation}"))["turns"]![0]!["rating"]);
+
+        foreach (var (body, type, status, code) in new (object, string, HttpStatusCode, string?)[]
+                 {
+                     (new { rating = "meh" }, "application/json", HttpStatusCode.BadRequest, "invalid_body"),
+                     (new { reason = "no rating" }, "application/json", HttpStatusCode.BadRequest, "invalid_body"),
+                     ("{", "application/json", HttpStatusCode.BadRequest, "invalid_body"),
+                     (new { rating = "bad", reason = new string('x', 21) }, "application/json", HttpStatusCode.BadRequest, "reason_too_long"),
+                     ("rating=bad", "application/x-www-form-urlencoded", HttpStatusCode.UnsupportedMediaType, null),
+                 })
+        {
+            using var refused = await host.SendAsync(HttpMethod.Put, path, body, contentType: type);
+            Assert.Equal(status, refused.StatusCode);
+            if (code is not null) Assert.Equal(code, await Code(refused));
+        }
+
+        // Nobody rates another person's answer, one that never was, or one of a conversation that is deleted.
+        using (var notTheirs = await host.SendAsync(HttpMethod.Put, path, new { rating = "bad" }, "eve")) Assert.Equal(HttpStatusCode.NotFound, notTheirs.StatusCode);
+        using (var notTheirsBack = await host.SendAsync(HttpMethod.Delete, path, user: "eve")) Assert.Equal(HttpStatusCode.NotFound, notTheirsBack.StatusCode);
+        using (var unknown = await host.SendAsync(HttpMethod.Put, $"/{conversation}/turns/{Guid.NewGuid()}/rating", new { rating = "bad" }))
+            Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.Null((await host.DbAsync(db => db.Turns.AsNoTracking().SingleAsync())).Rating);
+        using (var delete = await host.SendAsync(HttpMethod.Delete, $"/{conversation}")) Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
+        using var gone = await host.SendAsync(HttpMethod.Put, path, new { rating = "bad" });
+        Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_turn_is_rated_once_it_has_ended_however_it_ended()
+    {
+        await using var host = await ConversationTestHost.StartAsync();
+        host.Engine.Answer = async (question, _, ct) =>
+        {
+            if (question.Text == "boom") throw new InvalidOperationException("no");
+            await Task.Delay(Timeout.Infinite, ct);
+            return new ConversationAnswer("never");
+        };
+        var (conversation, turn) = (Guid.NewGuid(), Guid.NewGuid());
+        using var response = await host.AskAsync(conversation, turn, "q");
+
+        using (var early = await host.SendAsync(HttpMethod.Put, $"/{conversation}/turns/{turn}/rating", new { rating = "bad" }))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, early.StatusCode);
+            Assert.Equal("turn_running", await Code(early));
+        }
+        using (var stop = await host.SendAsync(HttpMethod.Post, $"/{conversation}/turns/{turn}/stop")) Assert.Equal(HttpStatusCode.NoContent, stop.StatusCode);
+        await Ended(host, turn);
+        using (var stopped = await host.SendAsync(HttpMethod.Put, $"/{conversation}/turns/{turn}/rating", new { rating = "bad", reason = "too slow" }))
+            Assert.Equal(HttpStatusCode.OK, stopped.StatusCode);
+
+        // No answer is something to say «bad» about too.
+        var failed = Guid.NewGuid();
+        using (var boom = await host.AskAsync(conversation, failed, "boom")) await ConversationTestHost.EventsAsync(boom);
+        using var rated = await host.SendAsync(HttpMethod.Put, $"/{conversation}/turns/{failed}/rating", new { rating = "bad" });
+        Assert.Equal(HttpStatusCode.OK, rated.StatusCode);
+        Assert.Equal(2, await host.DbAsync(db => db.Turns.CountAsync(t => t.Rating == "bad")));
+    }
+
+    [Fact]
+    public async Task The_operators_routes_are_not_there_until_the_host_names_who_may_read()
+    {
+        await using var host = await ConversationTestHost.StartAsync();
+        var turn = Guid.NewGuid();
+        using (var asked = await host.AskAsync(Guid.NewGuid(), turn, "q")) await ConversationTestHost.EventsAsync(asked);
+
+        foreach (var path in new[] { "/operator/turns", $"/operator/turns/{turn}" })
+        {
+            using var response = await host.SendAsync(HttpMethod.Get, path, perm: "operate");
+            // No route answers: the path has the shape of «ask a question», which is not read with GET, or of nothing at all.
+            Assert.Contains(response.StatusCode, new[] { HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed });
+            Assert.DoesNotContain(turn.ToString(), await response.Content.ReadAsStringAsync());
+        }
+    }
+
+    [Fact]
+    public async Task An_operator_reads_every_owners_turns_and_nobody_else_what_ran_to_answer_them()
+    {
+        await using var host = await ConversationTestHost.StartAsync(o => o.OperatorPolicy = "operate");
+        host.Engine.Answer = (question, _, _) => question.Text == "boom"
+            ? throw new InvalidOperationException("no")
+            : Task.FromResult(new ConversationAnswer("re: " + question.Text) { Outcome = "answered", Diagnostics = Json(new { sql = "select " + question.Text }) });
+        var (hers, his) = (Guid.NewGuid(), Guid.NewGuid());
+        var (one, two, boom) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        using (var a = await host.AskAsync(hers, one, "one")) await ConversationTestHost.EventsAsync(a);
+        using (var b = await host.AskAsync(his, two, "two", "eve")) await ConversationTestHost.EventsAsync(b);
+        using (var c = await host.AskAsync(his, boom, "boom", "eve")) await ConversationTestHost.EventsAsync(c);
+        using (var rate = await host.SendAsync(HttpMethod.Put, $"/{hers}/turns/{one}/rating", new { rating = "bad", reason = "why" }))
+            Assert.Equal(HttpStatusCode.OK, rate.StatusCode);
+        using (var delete = await host.SendAsync(HttpMethod.Delete, $"/{his}", user: "eve")) Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
+
+        // The policy is all that opens them: one who may ask may not read, and an operator need not be anybody who asks.
+        using (var asker = await host.SendAsync(HttpMethod.Get, "/operator/turns")) Assert.Equal(HttpStatusCode.Forbidden, asker.StatusCode);
+        using (var other = await host.SendAsync(HttpMethod.Get, $"/operator/turns/{one}", perm: "ask")) Assert.Equal(HttpStatusCode.Forbidden, other.StatusCode);
+        using (var nobody = await host.SendAsync(HttpMethod.Get, "/operator/turns", user: null)) Assert.Equal(HttpStatusCode.Unauthorized, nobody.StatusCode);
+        using (var foreign = new HttpRequestMessage(HttpMethod.Get, "/ai/conversations/operator/turns"))
+        {
+            foreign.Headers.Add("X-Test-Perm", "operate");
+            foreign.Headers.Add("Sec-Fetch-Site", "cross-site");
+            using var refused = await host.Client.SendAsync(foreign);
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        }
+
+        async Task<JsonNode> Read(string query)
+        {
+            using var response = await host.SendAsync(HttpMethod.Get, "/operator/turns" + query, user: null, perm: "operate");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+            return JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        }
+        async Task<Guid[]> Ids(string query) => [.. (await Read(query))["items"]!.AsArray().Select(i => (Guid)i!["id"]!)];
+
+        // The last asked first, the deleted conversation's turns among them; a line carries neither the answer nor what ran.
+        var all = await Read("");
+        Assert.Equal([boom, two, one], all["items"]!.AsArray().Select(i => (Guid)i!["id"]!));
+        Assert.False((bool)all["more"]!);
+        var line = all["items"]![2]!;
+        Assert.Equal(
+            ["id", "conversationId", "ownerId", "deleted", "question", "readAs", "askedAt", "state", "engine", "outcome", "durationMs", "rating", "ratingReason"],
+            Members(line));
+        Assert.Equal(("ada", false, "one", "completed", "scripted", "answered", "bad", "why"),
+            ((string?)line["ownerId"], (bool)line["deleted"]!, (string?)line["question"], (string?)line["state"], (string?)line["engine"],
+                (string?)line["outcome"], (string?)line["rating"], (string?)line["ratingReason"]));
+        Assert.True((long)line["durationMs"]! >= 0);
+        Assert.Equal(("eve", true, "failed", "error"),
+            ((string?)all["items"]![0]!["ownerId"], (bool)all["items"]![0]!["deleted"]!, (string?)all["items"]![0]!["state"], (string?)all["items"]![0]!["outcome"]));
+        Assert.DoesNotContain("select", all.ToJsonString());
+
+        Assert.Equal([one], await Ids("?owner=ada"));
+        Assert.Equal([boom, two], await Ids("?owner=eve"));
+        Assert.Equal([one], await Ids("?rating=bad"));
+        Assert.Equal([one], await Ids("?rating=any"));
+        Assert.Equal([boom, two], await Ids("?rating=none"));
+        Assert.Empty(await Ids("?rating=good"));
+        Assert.Equal([boom], await Ids("?state=failed"));
+        Assert.Empty(await Ids("?state=running"));
+        Assert.Equal([two, one], await Ids("?outcome=answered"));
+        Assert.Equal([two], await Ids("?outcome=answered&owner=eve"));
+        Assert.Empty(await Ids("?engine=another"));
+        var tomorrowElsewhere = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddDays(1).ToOffset(TimeSpan.FromHours(9)).ToString("O"));
+        Assert.Empty(await Ids("?from=" + tomorrowElsewhere));
+        Assert.Equal(3, (await Ids("?to=" + tomorrowElsewhere)).Length);
+        var first = await Read("?take=2");
+        Assert.Equal((2, true), (first["items"]!.AsArray().Count, (bool)first["more"]!));
+        Assert.Equal([one], await Ids("?take=2&skip=2"));
+        foreach (var query in new[] { "?state=sleeping", "?rating=meh" })
+        {
+            using var invalid = await host.SendAsync(HttpMethod.Get, "/operator/turns" + query, user: null, perm: "operate");
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+            Assert.Equal("invalid_filter", await Code(invalid));
+        }
+
+        // The one turn, opened, is where what ran is shown — and nowhere else, not even to the person who asked.
+        using (var whole = await host.SendAsync(HttpMethod.Get, $"/operator/turns/{one}", user: null, perm: "operate"))
+        {
+            var opened = JsonNode.Parse(await whole.Content.ReadAsStringAsync())!;
+            Assert.Equal(("re: one", "select one", "bad"), ((string?)opened["text"], (string?)opened["diagnostics"]!["sql"], (string?)opened["rating"]));
+        }
+        using (var unknown = await host.SendAsync(HttpMethod.Get, $"/operator/turns/{Guid.NewGuid()}", user: null, perm: "operate"))
+            Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.DoesNotContain("select", (await host.GetAsync($"/{hers}")).ToJsonString());
+    }
+
+    [Fact]
+    public async Task An_operator_is_not_shown_a_turn_as_running_whose_host_was_lost()
+    {
+        await using var host = await ConversationTestHost.StartAsync(o => o.OperatorPolicy = "operate");
+        var (conversation, turn) = (Guid.NewGuid(), Guid.NewGuid());
+        await host.DbAsync(async db =>
+        {
+            var longAgo = DateTimeOffset.UtcNow.AddHours(-1);
+            db.Add(new ConversationEntity { Id = conversation, OwnerId = "ada", Title = "q", LastAskedAt = longAgo });
+            db.Add(new ConversationTurnEntity { Id = turn, ConversationId = conversation, Question = "q", AskedAt = longAgo, State = "running" });
+            return await db.SaveChangesAsync();
+        });
+
+        using var response = await host.SendAsync(HttpMethod.Get, "/operator/turns", user: null, perm: "operate");
+        var line = JsonNode.Parse(await response.Content.ReadAsStringAsync())!["items"]![0]!;
+
+        Assert.Equal(("failed", "interrupted"), ((string?)line["state"], (string?)line["outcome"]));
     }
 
     [Fact]
