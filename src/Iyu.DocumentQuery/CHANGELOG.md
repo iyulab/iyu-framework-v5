@@ -5,6 +5,22 @@
 
 ## [Unreleased]
 
+### Added
+
+- **The reconcile pass removes what the index still holds of a document that is gone or not in use** (🔇 no build-time signal) — one
+  whose delete failed, or that was deleted past the application. Before, its passages stayed until `DeleteAsync(id)`; search never returned
+  them. `DocumentReconcileResult.Removed` counts them, and one that could not be removed counts in `Failed`. `IDocumentSource.GetAsync`
+  has to answer for every document it is asked about: one it leaves out is taken for deleted. Documents that something else wrote to the
+  same store are left alone.
+
+### Changed
+
+- **Breaking** (index adapters): `IDocumentIndex` has `GetDocumentIdsAsync`, the ids of the documents the index holds. An adapter of
+  your own adds the method.
+- `DocumentReconcileResult` has a new trailing parameter, `Removed`: code that deconstructs it must be rebuilt with one more variable.
+- `Iyu.DocumentQuery.FluxIndex` depends on FluxIndex 0.113.0 (was 0.112.0). It creates its tables on the caller's own connection, so the
+  index no longer makes the first calls on a new database wait for each other.
+
 ## [0.2.0] - 2026-12-17
 
 ### Changed

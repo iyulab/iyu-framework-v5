@@ -10,13 +10,14 @@ public sealed record DocumentCitation(string DocumentId, string Title, string Sc
 /// <summary>What a reconcile pass did.</summary>
 /// <param name="Checked">Documents in use that were compared with the index.</param>
 /// <param name="Repaired">Documents whose passages were written again.</param>
-/// <param name="Failed">Documents that could not be repaired; the next pass tries again.</param>
+/// <param name="Failed">Documents that could not be repaired or removed; the next pass tries again.</param>
 /// <param name="Skipped">True when the pass did not run: another process held the lock, or the index is closed.</param>
 /// <param name="Reason">Why the pass did not run.</param>
 /// <param name="Reembedded">
 /// Passages embedded again because the configured embedding model changed (see <see cref="IDocumentIndex.SwitchModelAsync"/>); 0 otherwise.
 /// </param>
-public sealed record DocumentReconcileResult(int Checked, int Repaired, int Failed, bool Skipped = false, string? Reason = null, int Reembedded = 0);
+/// <param name="Removed">Documents whose passages were taken out because the application no longer has them, or no longer uses them.</param>
+public sealed record DocumentReconcileResult(int Checked, int Repaired, int Failed, bool Skipped = false, string? Reason = null, int Reembedded = 0, int Removed = 0);
 
 /// <summary>Options of <see cref="DocumentQueryService"/>.</summary>
 public sealed class DocumentQueryOptions
@@ -110,7 +111,8 @@ public sealed class DocumentQueryService(
     }
 
     /// <summary>
-    /// Compares every document in use with the index and writes again the ones that differ. One process at a time runs it (the index's
+    /// Compares every document in use with the index and writes again the ones that differ, then takes out what the index holds of
+    /// documents that are gone or not in use. One process at a time runs it (the index's
     /// lock); a failing document does not stop the others. When the configured embedding model has changed it first moves the index to
     /// it (<see cref="IDocumentIndex.SwitchModelAsync"/>) — search stays closed until that is done, and an unfinished move is continued by
     /// the next pass.
@@ -161,7 +163,37 @@ public sealed class DocumentQueryService(
                 }
             }
         }
-        return new DocumentReconcileResult(@checked, repaired, failed, Reembedded: reembedded);
+        var (removed, notRemoved) = await RemoveLeftoversAsync(cancellationToken);
+        return new DocumentReconcileResult(@checked, repaired, failed + notRemoved, Reembedded: reembedded, Removed: removed);
+    }
+
+    /// <summary>
+    /// The index is read first and the documents after it, so a document saved and indexed meanwhile is found among the documents.
+    /// </summary>
+    private async Task<(int Removed, int Failed)> RemoveLeftoversAsync(CancellationToken cancellationToken)
+    {
+        int removed = 0, failed = 0;
+        await foreach (var ids in index.GetDocumentIdsAsync(cancellationToken).Chunk(Math.Max(1, _options.ReconcileBatchSize)).WithCancellation(cancellationToken))
+        {
+            var inUse = (await source.GetAsync(ids, cancellationToken)).Where(d => d.Active).Select(d => d.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (var id in ids.Where(id => !inUse.Contains(id)))
+            {
+                try
+                {
+                    // The store may hold documents another use of it wrote; only what this module wrote is its to remove.
+                    var passages = await index.GetPassageIdsAsync(id, cancellationToken);
+                    if (passages.Count == 0 || !passages.All(p => p.StartsWith(id + ":", StringComparison.Ordinal))) continue;
+                    await index.DeleteAsync(id, cancellationToken);
+                    removed++;
+                }
+                catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    failed++;
+                    _log.LogWarning(e, "The passages of document {DocumentId}, which is gone or not in use, could not be removed; the next reconcile tries again", id);
+                }
+            }
+        }
+        return (removed, failed);
     }
 
     /// <summary>

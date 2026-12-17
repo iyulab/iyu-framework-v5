@@ -85,9 +85,10 @@ internal sealed class DocumentReconcileWorker : BackgroundService
                 await using var scope = _scopes.CreateAsyncScope();
                 var result = await scope.ServiceProvider.GetRequiredService<DocumentQueryService>().ReconcileAsync(stoppingToken);
                 if (result.Skipped) _log.LogInformation("Document reconcile skipped: {Reason}", result.Reason);
-                else if (result.Repaired + result.Failed > 0)
+                else if (result.Repaired + result.Removed + result.Failed > 0)
                     _log.Log(result.Failed > 0 ? LogLevel.Warning : LogLevel.Information,
-                        "Document reconcile: {Checked} checked, {Repaired} indexed again, {Failed} failed", result.Checked, result.Repaired, result.Failed);
+                        "Document reconcile: {Checked} checked, {Repaired} indexed again, {Removed} removed, {Failed} failed",
+                        result.Checked, result.Repaired, result.Removed, result.Failed);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

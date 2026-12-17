@@ -23,6 +23,9 @@ public interface IDocumentSource
     /// </summary>
     Task<IReadOnlyList<string>> ListActiveIdsAsync(string? after, int limit, CancellationToken cancellationToken);
 
-    /// <summary>The documents with these ids as they are now. An id with no document is left out.</summary>
+    /// <summary>
+    /// The documents with these ids as they are now. An id with no document is left out — and the reconcile pass takes its passages out of the
+    /// index, so this does not filter by who asks.
+    /// </summary>
     Task<IReadOnlyList<SourceDocument>> GetAsync(IReadOnlyCollection<string> ids, CancellationToken cancellationToken);
 }

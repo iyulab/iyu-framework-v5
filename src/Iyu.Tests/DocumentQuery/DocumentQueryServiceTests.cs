@@ -10,6 +10,8 @@ namespace Iyu.Tests.DocumentQuery;
 internal sealed class MemoryDocumentSource : IDocumentSource
 {
     public Dictionary<string, SourceDocument> Documents { get; } = new(StringComparer.Ordinal);
+    /// <summary>The application's store cannot be read.</summary>
+    public bool Down { get; set; }
 
     public void Put(SourceDocument document) => Documents[document.Id] = document;
 
@@ -18,6 +20,7 @@ internal sealed class MemoryDocumentSource : IDocumentSource
             .Where(id => after is null || string.CompareOrdinal(id, after) > 0).Order(StringComparer.Ordinal).Take(limit)]);
 
     public Task<IReadOnlyList<SourceDocument>> GetAsync(IReadOnlyCollection<string> ids, CancellationToken cancellationToken) =>
+        Down ? Task.FromException<IReadOnlyList<SourceDocument>>(new InvalidOperationException("the store is down")) :
         Task.FromResult<IReadOnlyList<SourceDocument>>([.. ids.Where(Documents.ContainsKey).Select(id => Documents[id])]);
 }
 
@@ -49,8 +52,19 @@ internal sealed class MemoryDocumentIndex : IDocumentIndex
         return Task.CompletedTask;
     }
 
+    public async IAsyncEnumerable<string> GetDocumentIdsAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        foreach (var id in Passages.Values.Select(p => p.DocumentId).Distinct().ToList())
+        {
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return id;
+        }
+    }
+
     public Task DeleteAsync(string documentId, CancellationToken cancellationToken)
     {
+        if (FailFor.Contains(documentId)) throw new IOException("index unavailable");
         foreach (var id in Passages.Values.Where(p => p.DocumentId == documentId).Select(p => p.Id).ToList()) Passages.Remove(id);
         return Task.CompletedTask;
     }
@@ -288,6 +302,25 @@ public sealed class DocumentQueryServiceTests
     }
 
     [Fact]
+    public async Task Reconcile_removes_what_is_left_of_documents_that_are_gone_or_not_in_use()
+    {
+        for (var i = 0; i < 7; i++) _source.Put(new SourceDocument($"d{i}", $"Doc {i}", "hr", $"text {i}"));
+        var service = Service(o => o.ReconcileBatchSize = 2);
+        Assert.Equal(new DocumentReconcileResult(7, 7, 0), await service.ReconcileAsync());
+        foreach (var gone in new[] { "d0", "d3", "d4" }) _source.Documents.Remove(gone);   // deleted, and the index was never told
+        _source.Put(_source.Documents["d6"] with { Active = false });
+        _index.FailFor.Add("d3");
+        _index.Passages["77"] = new IndexPassage("77", "theirs", 1, null, "another use of the store", "", "", "");
+
+        Assert.Equal(new DocumentReconcileResult(3, 0, 1, Removed: 3), await service.ReconcileAsync());
+        Assert.Equal(["d1", "d2", "d3", "d5", "theirs"], _index.Passages.Values.Select(p => p.DocumentId).Order());
+
+        _index.FailFor.Clear();
+        Assert.Equal(new DocumentReconcileResult(3, 0, 0, Removed: 1), await service.ReconcileAsync());
+        Assert.Equal(new DocumentReconcileResult(3, 0, 0), await service.ReconcileAsync());
+    }
+
+    [Fact]
     public async Task Reconcile_is_skipped_while_another_process_holds_the_lock_or_the_index_is_closed()
     {
         _source.Put(Travel());
@@ -298,6 +331,19 @@ public sealed class DocumentQueryServiceTests
         Assert.Equal("pgvector too old", (await Service().ReconcileAsync()).Reason);
         Assert.Empty(_index.Passages);
         Assert.Equal(0, _index.Switches);                     // a closed index that is not a model change is not moved
+    }
+
+    [Fact]
+    public async Task A_source_that_cannot_be_read_is_not_taken_for_one_whose_documents_are_gone()
+    {
+        for (var i = 0; i < 3; i++) _source.Put(new SourceDocument($"d{i}", $"Doc {i}", "hr", $"text {i}"));
+        var service = Service();
+        await service.ReconcileAsync();
+        _source.Down = true;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ReconcileAsync());
+
+        Assert.Equal(["d0", "d1", "d2"], _index.Passages.Values.Select(p => p.DocumentId).Distinct().Order());
     }
 
     [Fact]

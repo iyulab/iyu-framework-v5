@@ -184,18 +184,48 @@ public sealed class FluxIndexDocumentIndexTests(VectorDatabase db) : IClassFixtu
     }
 
     [PostgreSqlFact]
-    public async Task Overlapping_first_calls_on_a_new_database_do_not_exhaust_the_default_pool()
+    public Task Overlapping_first_calls_on_a_new_database_do_not_exhaust_the_default_pool() => FirstCallsOverlap(2);
+
+    [PostgreSqlFact]
+    public Task Overlapping_first_calls_on_a_new_database_do_not_exhaust_a_pool_of_one() => FirstCallsOverlap(1);
+
+    private static async Task FirstCallsOverlap(int pool)
     {
         var own = new VectorDatabase();
         await own.InitializeAsync();
         try
         {
-            await using var index = own.Index();
-            var check = index.CheckAsync(default);
-            var read = index.GetPassageIdsAsync("x", default);
-            var state = await check;
-            Assert.True(state.Open, state.Reason);
-            Assert.Empty(await read);
+            await using var index = own.Index(configure: o => o.MaxPoolSize = pool);
+            var checks = Enumerable.Range(0, 4).Select(_ => Task.Run(() => index.CheckAsync(default))).ToList();
+            var reads = Enumerable.Range(0, 4).Select(i => Task.Run(() => index.GetPassageIdsAsync($"x{i}", default))).ToList();
+            foreach (var state in await Task.WhenAll(checks)) Assert.True(state.Open, state.Reason);
+            Assert.All(await Task.WhenAll(reads), Assert.Empty);
+        }
+        finally
+        {
+            await own.DisposeAsync();
+        }
+    }
+
+    [PostgreSqlFact]
+    public async Task Reconcile_removes_documents_deleted_past_the_application_within_the_default_pool()
+    {
+        var own = new VectorDatabase();
+        await own.InitializeAsync();
+        try
+        {
+            await using var index = own.Index();     // the reconcile lock holds one of its two connections
+            var source = new MemoryDocumentSource();
+            for (var i = 0; i < 9; i++) source.Put(new SourceDocument($"d{i}", $"Doc {i}", "hr", $"# One\nText {i}.\n# Two\nMore {i}."));
+            var options = new DocumentQueryOptions { ReconcileBatchSize = 2 };
+            var service = new DocumentQueryService(source, index, new DocumentChunker(options.Chunking), Options.Create(options));
+            Assert.Equal(new DocumentReconcileResult(9, 9, 0), await service.ReconcileAsync());
+            foreach (var gone in new[] { "d0", "d1", "d4", "d8" }) source.Documents.Remove(gone);
+
+            Assert.Equal(new DocumentReconcileResult(5, 0, 0, Removed: 4), await service.ReconcileAsync());
+            var left = new List<string>();
+            await foreach (var id in index.GetDocumentIdsAsync(default)) left.Add(id);
+            Assert.Equal(["d2", "d3", "d5", "d6", "d7"], left.Order());
         }
         finally
         {

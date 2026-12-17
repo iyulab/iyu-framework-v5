@@ -38,6 +38,12 @@ public interface IDocumentIndex
     /// </summary>
     Task ReplaceAsync(string documentId, IReadOnlyList<IndexPassage> passages, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The ids of the documents the index holds passages of, each once, in any order. The reconcile pass reads it to find the documents the
+    /// application no longer has, and deletes them while it reads.
+    /// </summary>
+    IAsyncEnumerable<string> GetDocumentIdsAsync(CancellationToken cancellationToken);
+
     /// <summary>Removes every passage of a document.</summary>
     Task DeleteAsync(string documentId, CancellationToken cancellationToken);
 

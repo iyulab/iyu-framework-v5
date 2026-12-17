@@ -3240,10 +3240,12 @@ var citations = await documentQuery.SearchAsync(question, scopesOfThisCaller);
   instruction on the query side only.
 - **The index catches up by itself.** A save whose `SyncAsync` failed is saved all the same; only its evidence is late. A background
   reconcile runs once the host has started (never during start-up) and then every `ReconcileInterval` (default 10 minutes; zero runs
-  the first pass only; `BackgroundReconcile = false` turns it off), pages the documents in use and repairs what differs. One process
-  reconciles at a time (a PostgreSQL advisory lock); a document that fails is counted and tried again next time.
-  `ReconcileAsync()` runs a pass on demand and says what it did. The passages of a document deleted while its delete failed stay in
-  the index until `DeleteAsync(id)` removes them; search never returns them.
+  the first pass only; `BackgroundReconcile = false` turns it off), pages the documents in use and repairs what differs, then removes
+  what the index still holds of a document that is gone or not in use (a delete that failed, or one made past the application);
+  documents another use of the same store wrote are left alone.
+  One process reconciles at a time (a PostgreSQL advisory lock); a document that fails is counted and tried again next time.
+  `ReconcileAsync()` runs a pass on demand and says what it did. `IDocumentSource.GetAsync` must answer for every document,
+  whoever asks: one it leaves out is taken for deleted, and its passages go until it is listed again.
 - **Search closes rather than answer wrongly** (`Iyu.DocumentQuery.FluxIndex`). When the database's pgvector is older than 0.8 (a
   filtered search could return fewer passages than asked), search returns nothing and reconcile does not run, with the reason logged.
 - **Changing the embedding model moves the index.** When the stored vectors were made by another embedding model than the configured

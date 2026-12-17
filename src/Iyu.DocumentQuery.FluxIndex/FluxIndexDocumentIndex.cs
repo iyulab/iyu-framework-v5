@@ -52,7 +52,7 @@ public sealed class FluxIndexDocumentIndex : IDocumentIndex, IAsyncDisposable
     private readonly FluxIndexDocumentQueryOptions _options;
     private readonly string _connectionString;
     private readonly ILogger _log;
-    private readonly SemaphoreSlim _firstUse = new(1, 1);
+    private readonly Lock _building = new();
     private IFluxIndexContext? _context;
 
     public FluxIndexDocumentIndex(FluxIndexDocumentQueryOptions options, ILoggerFactory? logs = null)
@@ -92,36 +92,17 @@ public sealed class FluxIndexDocumentIndex : IDocumentIndex, IAsyncDisposable
         return builder.AddPostgreSQLStorage().SuppressStartupMessages().Build();
     }
 
-    /// <summary>
-    /// The context, built on first use and then shared. The first use runs alone: it builds the context and reads the store's recorded
-    /// model once, while no other call holds a connection of the pool.
-    /// TODO(upstream): FluxIndex 0.112.0 provisions its schema on a second pooled connection while the caller already holds one, so
-    /// overlapping first calls on a new database exhaust a small pool. Drop the gate once a FluxIndex release runs that provisioning on the
-    /// caller's own connection.
-    /// </summary>
-    private async Task<IFluxIndexContext> ContextAsync(CancellationToken cancellationToken)
+    /// <summary>The context, built on first use and then shared. A build that failed is tried again by the next call.</summary>
+    private IFluxIndexContext Context
     {
-        if (Volatile.Read(ref _context) is { } ready) return ready;
-        await _firstUse.WaitAsync(cancellationToken);
-        try
+        get
         {
-            if (_context is { } built) return built;
-            var context = Build();
-            try
+            if (Volatile.Read(ref _context) is { } ready) return ready;
+            lock (_building)
             {
-                await StoreOf(context).GetRecordedIdentityAsync(cancellationToken);
+                if (_context is null) Volatile.Write(ref _context, Build());
+                return _context!;
             }
-            catch
-            {
-                await DisposeContextAsync(context);
-                throw;
-            }
-            Volatile.Write(ref _context, context);
-            return context;
-        }
-        finally
-        {
-            _firstUse.Release();
         }
     }
 
@@ -131,7 +112,7 @@ public sealed class FluxIndexDocumentIndex : IDocumentIndex, IAsyncDisposable
         (IEmbeddingService)context.ServiceProvider.GetService(typeof(IEmbeddingService))!;
 
     public async Task<IReadOnlySet<string>> GetPassageIdsAsync(string documentId, CancellationToken cancellationToken) =>
-        (await StoreOf(await ContextAsync(cancellationToken)).GetChunkIdsByDocumentIdAsync(documentId, cancellationToken)).ToHashSet(StringComparer.Ordinal);
+        (await StoreOf(Context).GetChunkIdsByDocumentIdAsync(documentId, cancellationToken)).ToHashSet(StringComparer.Ordinal);
 
     public async Task ReplaceAsync(string documentId, IReadOnlyList<IndexPassage> passages, CancellationToken cancellationToken)
     {
@@ -152,19 +133,21 @@ public sealed class FluxIndexDocumentIndex : IDocumentIndex, IAsyncDisposable
                 [ScopeKey] = p.Scope, [StampKey] = p.Stamp, [SeqKey] = p.Seq, [HeadingKey] = p.Heading ?? "", [ContentKey] = p.Content,
             },
         }).ToList();
-        await (await ContextAsync(cancellationToken)).Indexer.IndexChunksAsync(chunks, documentId, new Dictionary<string, object> { [ScopeKey] = passages[0].Scope }, cancellationToken);
+        await Context.Indexer.IndexChunksAsync(chunks, documentId, new Dictionary<string, object> { [ScopeKey] = passages[0].Scope }, cancellationToken);
         // Indexing a document replaces its chunks, so the passages of its previous version go with it. Whatever a failure leaves behind,
         // search drops by its stamp and the next reconcile writes again.
     }
 
+    public IAsyncEnumerable<string> GetDocumentIdsAsync(CancellationToken cancellationToken) => StoreOf(Context).GetDocumentIdsAsync(cancellationToken);
+
     public async Task DeleteAsync(string documentId, CancellationToken cancellationToken) =>
-        await (await ContextAsync(cancellationToken)).Indexer.DeleteByDocumentIdAsync(documentId, cancellationToken);
+        await Context.Indexer.DeleteByDocumentIdAsync(documentId, cancellationToken);
 
     public async Task<IReadOnlyList<IndexHit>> SearchAsync(string query, IReadOnlyCollection<string> scopes, int top, double? minScore, CancellationToken cancellationToken)
     {
         if (scopes.Count == 0) return [];   // never an unfiltered search
         // The vector-only overload: the scope filter (any of the values) is applied by the store, the floor by FluxIndex.
-        var found = await (await ContextAsync(cancellationToken)).Retriever.SearchAsync(query, top, minScore is { } floor ? (float)floor : null,
+        var found = await Context.Retriever.SearchAsync(query, top, minScore is { } floor ? (float)floor : null,
             new Dictionary<string, object> { [ScopeKey] = scopes.ToArray() }, cancellationToken);
         var hits = new List<IndexHit>();
         foreach (var r in found)
@@ -189,7 +172,7 @@ public sealed class FluxIndexDocumentIndex : IDocumentIndex, IAsyncDisposable
             var version = await PgvectorVersionAsync(cancellationToken);
             if (version is null) return IndexState.Closed("the pgvector extension is not installed");
             if (version < MinimumPgvector) return IndexState.Closed($"pgvector {version} has no iterative scan (0.8 or later needed)");
-            var context = await ContextAsync(cancellationToken);
+            var context = Context;
             var current = EmbeddingOf(context).GetIdentity();
             var store = StoreOf(context);
             if (await store.GetRecordedIdentityAsync(cancellationToken) is { } recorded && !recorded.Equals(current))
@@ -215,7 +198,7 @@ public sealed class FluxIndexDocumentIndex : IDocumentIndex, IAsyncDisposable
 
     public async Task<int> SwitchModelAsync(CancellationToken cancellationToken)
     {
-        var context = await ContextAsync(cancellationToken);
+        var context = Context;
         var previous = await StoreOf(context).GetRecordedIdentityAsync(cancellationToken);
         // FluxIndex builds the configured model's space beside the active one, checks it, then makes it active in one step.
         var result = await context.Indexer.SwitchEmbeddingAsync(EmbeddingOf(context), new EmbeddingSwitchOptions(), cancellationToken);
@@ -277,7 +260,6 @@ public sealed class FluxIndexDocumentIndex : IDocumentIndex, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _context, null) is { } context) await DisposeContextAsync(context);
-        _firstUse.Dispose();
     }
 
     private static async ValueTask DisposeContextAsync(IFluxIndexContext context)
