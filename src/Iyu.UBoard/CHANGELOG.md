@@ -6,6 +6,8 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-17
+
 ### Fixed
 
 - **A board read written with percent-escapes is no longer refused before it is saved.** The checks the screen runs before a save
