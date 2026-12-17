@@ -71,6 +71,9 @@
       the failure it exists to catch: the two disagree, the suite still passes, and the
       consumer is the one who finds out.
     -->
+    <None Include="..\..\docs\recipes\*.md" Link="guidance\recipes\%(Filename)%(Extension)">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Include="..\..\README.md" Link="guidance\README.md">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
