@@ -4,7 +4,10 @@ using Microsoft.AspNetCore.OData.Abstracts;
 using Microsoft.AspNetCore.OData.Edm;
 using Microsoft.AspNetCore.OData.Query;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Net.Http.Headers;
+using Microsoft.OData;
 using Microsoft.OData.Edm;
 
 namespace Iyu.Server.OData;
@@ -13,7 +16,11 @@ namespace Iyu.Server.OData;
 /// <param name="Failed">The tag names no version of the row as it is now — answer 412 and write nothing.</param>
 /// <param name="Conditional">The tag was honoured, so a concurrent change found at save time is the same
 /// failure (<see cref="IfMatchPrecondition.SaveAsync"/> returns <see langword="false"/>), not a conflict.</param>
-public readonly record struct Precondition(bool Failed, bool Conditional);
+public readonly record struct Precondition(bool Failed, bool Conditional)
+{
+    /// <summary>The entry whose version the tag named — what <see cref="IfMatchPrecondition.SaveAsync"/> makes the save check.</summary>
+    internal EntityEntry? Guarded { get; init; }
+}
 
 /// <summary>
 /// The optimistic-concurrency check the OData write endpoints run, for writes that do not go through them: a
@@ -31,6 +38,11 @@ public readonly record struct Precondition(bool Failed, bool Conditional);
 /// <para>
 /// A set whose read type has no concurrency property has no version: the header is ignored and the write is
 /// unconditional, as on the OData endpoints.
+/// </para>
+/// <para>
+/// An entity that is not served through OData needs no read type: <see cref="VersionOf{TWrite}"/> gives its version from
+/// Entity Framework's concurrency token and <see cref="Evaluate{TWrite}(HttpRequest, DbContext, TWrite)"/> checks it. For a
+/// served pair whose two types give the token the same name, that string is the row's <c>@odata.etag</c>.
 /// </para>
 /// </remarks>
 public sealed class IfMatchPrecondition
@@ -103,6 +115,127 @@ public sealed class IfMatchPrecondition
     }
 
     /// <summary>
+    /// The version of <paramref name="write"/> from its Entity Framework concurrency tokens, written the way OData writes
+    /// an ETag — for an entity with no OData set. Return it with what the client reads, and again after a save (the
+    /// database's new version is on the entity by then). <see langword="null"/> when the entity has no concurrency token.
+    /// </summary>
+    /// <param name="db">The context that maps <typeparamref name="TWrite"/>.</param>
+    /// <param name="write">The entity, tracked or not.</param>
+    public string? VersionOf<TWrite>(DbContext db, TWrite write) where TWrite : class
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(write);
+        var tokens = TokensOf(db.Entry(write));
+        if (tokens.Count == 0) return null;
+        return etags.CreateETag(tokens.ToDictionary(p => p.Metadata.Name, p => p.CurrentValue)!, timeZone)?.ToString();
+    }
+
+    /// <summary>
+    /// Checks the request's <c>If-Match</c> against the version <paramref name="write"/> was loaded with, for an entity with
+    /// no OData set. Call it before changing <paramref name="write"/>, which must be tracked by <paramref name="db"/>; save
+    /// with <see cref="SaveAsync"/>, which finds a change that landed after the load.
+    /// </summary>
+    /// <returns>No header or <c>*</c>, or an entity with no concurrency token: unconditional. Otherwise
+    /// <see cref="Precondition.Failed"/> when no tag names the loaded version.</returns>
+    public Precondition Evaluate<TWrite>(HttpRequest request, DbContext db, TWrite write) where TWrite : class
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return Evaluate(request.GetTypedHeaders().IfMatch, db, write);
+    }
+
+    /// <summary>
+    /// The same check for a version that did not arrive as <c>If-Match</c> — a worker's message, a field of a form.
+    /// <paramref name="version"/> is what <see cref="VersionOf{TWrite}"/> gave; <see langword="null"/> or empty is unconditional.
+    /// </summary>
+    public Precondition Evaluate<TWrite>(DbContext db, TWrite write, string? version) where TWrite : class
+    {
+        if (string.IsNullOrWhiteSpace(version)) return default;
+        // Text that is not an entity tag names no version: the same 412 a stale one gets.
+        if (!EntityTagHeaderValue.TryParse(version, out var tag)) return new Precondition(Failed: true, Conditional: true);
+        return Evaluate([tag], db, write);
+    }
+
+    private Precondition Evaluate<TWrite>(IList<EntityTagHeaderValue>? ifMatch, DbContext db, TWrite write) where TWrite : class
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(write);
+        if (ifMatch is not { Count: > 0 }) return default;
+        var entry = Tracked(db.Entry(write));
+        var tokens = TokensOf(entry);
+        if (tokens.Count == 0 || ifMatch.Any(t => t.Equals(EntityTagHeaderValue.Any))) return default;
+
+        // The loaded version is already the save's original value, so a tag that names it needs nothing set; a row that
+        // changed since the load loses at the save.
+        return ifMatch.Any(tag => Names(tag, tokens))
+            ? new Precondition(Failed: false, Conditional: true) { Guarded = entry }
+            : new Precondition(Failed: true, Conditional: true);
+    }
+
+    private bool Names(EntityTagHeaderValue tag, IReadOnlyList<PropertyEntry> tokens)
+    {
+        var values = ValuesOf(tag);
+        if (values.Count != tokens.Count) return false;
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var property = tokens[i].Metadata;
+            object? value;
+            try
+            {
+                value = values[i] is { } given ? ToClrType(given, property.ClrType) : null;
+            }
+            catch (Exception ex) when (ex is OverflowException or FormatException or InvalidCastException)
+            {
+                return false; // not a version this property can hold
+            }
+            if (value is not null && !(Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType).IsInstanceOfType(value))
+                return false;
+            if (!property.GetValueComparer().Equals(value, tokens[i].OriginalValue)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Makes the next save write <paramref name="entity"/>'s row although none of its own values changed, so its version
+    /// advances and is checked — for a document whose lines changed and whose head row did not. Call it on every such
+    /// write, with or without <c>If-Match</c>: otherwise a client holding the old version does not see that the lines moved.
+    /// </summary>
+    /// <remarks>
+    /// The row is written with the values it has (for an <see cref="IyuEntity"/>, with a new <see cref="IyuEntity.UpdatedAt"/>).
+    /// An entity that is already added, changed or removed is left as it is.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The entity is not tracked, or has no column a save may write.</exception>
+    public static void Touch(DbContext db, object entity)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(entity);
+        Touch(Tracked(db.Entry(entity)));
+    }
+
+    private static void Touch(EntityEntry entry)
+    {
+        if (entry.State != EntityState.Unchanged) return;
+        var writable = entry.Properties
+            .Where(p => !p.Metadata.IsKey() && !p.Metadata.IsConcurrencyToken
+                && (p.Metadata.ValueGenerated & ValueGenerated.OnUpdate) == 0
+                && p.Metadata.GetAfterSaveBehavior() == PropertySaveBehavior.Save)
+            .ToList();
+        var property = writable.Find(p => p.Metadata.Name == nameof(IyuEntity.UpdatedAt)) ?? writable.FirstOrDefault()
+            ?? throw new InvalidOperationException(
+                $"{entry.Metadata.ClrType.Name} has no column a save may write, so its version cannot be advanced.");
+        property.IsModified = true;
+    }
+
+    private static EntityEntry Tracked(EntityEntry entry)
+        => entry.State != EntityState.Detached
+            ? entry
+            : throw new InvalidOperationException(
+                $"{entry.Metadata.ClrType.Name} is not tracked by this context; load it through the context that saves it.");
+
+    // Ordered by name: the order OData writes the values into an ETag and reads them back in.
+    private static List<PropertyEntry> TokensOf(EntityEntry entry)
+        => entry.Properties.Where(p => p.Metadata.IsConcurrencyToken).OrderBy(p => p.Metadata.Name).ToList();
+
+    /// <summary>
     /// The 412 for a failed precondition, as the server's other errors outside OData are written: a problem
     /// details body whose <c>code</c> is <see cref="ODataErrorCodes.PreconditionFailed"/> — the code the OData
     /// endpoints answer with, so a client handles both the same way.
@@ -166,7 +299,7 @@ public sealed class IfMatchPrecondition
                 var value = etag[property.Metadata.Name];
                 if (value is not null) property.OriginalValue = ToClrType(value, property.Metadata.ClrType);
             }
-            return new Precondition(Failed: false, Conditional: true);
+            return new Precondition(Failed: false, Conditional: true) { Guarded = entry };
         }
         return new Precondition(Failed: true, Conditional: true);
     }
@@ -175,10 +308,13 @@ public sealed class IfMatchPrecondition
     /// <remarks>
     /// A conditional save that finds the row changed since the version the tag named returns <see langword="false"/> — answer it
     /// with <see cref="PreconditionFailed"/>. An unconditional save's <see cref="DbUpdateConcurrencyException"/> is thrown as before.
+    /// A conditional save that changes other rows but not the one the tag named writes that row too (<see cref="Touch(DbContext, object)"/>):
+    /// Entity Framework checks a version only on a row it writes, so the save would otherwise honour the tag without checking it.
     /// </remarks>
     public static async Task<bool> SaveAsync(DbContext db, Precondition precondition, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(db);
+        if (precondition is { Conditional: true, Guarded: { } guarded } && db.ChangeTracker.HasChanges()) Touch(guarded);
         try
         {
             await db.SaveChangesAsync(ct);
@@ -196,12 +332,28 @@ public sealed class IfMatchPrecondition
     /// </summary>
     private ETag<TRead> Parse<TRead>(EntityTagHeaderValue tag, IReadOnlyList<IEdmStructuralProperty> concurrency)
     {
-        var values = etags.ParseETag(tag);
+        var values = ValuesOf(tag);
         var etag = new ETag<TRead> { IsWellFormed = values.Count == concurrency.Count };
         if (!etag.IsWellFormed) return etag;
         var i = 0;
-        foreach (var value in values.Values) etag[concurrency[i++].Name] = value;
+        foreach (var value in values) etag[concurrency[i++].Name] = value;
         return etag;
+    }
+
+    /// <summary>
+    /// The values a tag carries, in order. The tag is the client's text: one that is an entity tag but not an ETag OData
+    /// writes (not base64, not literals) carries none, so it names no version — a 412, not the server's failure.
+    /// </summary>
+    private List<object> ValuesOf(EntityTagHeaderValue tag)
+    {
+        try
+        {
+            return [.. etags.ParseETag(tag).Values];
+        }
+        catch (Exception ex) when (ex is FormatException or ODataException)
+        {
+            return [];
+        }
     }
 
     /// <summary>

@@ -31,7 +31,16 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.UBoard` (its `THIRD-PARTY-NOTICES.txt` carries the notice files of the packages it ships) · `Iyu.VaultAI` (the report viewer is built from source; generation starts with a POST; cross-site report changes are refused; the chart and diagram blocks a generated report is asked for and checked against) · `Iyu.UBoard.IronHive` (IronHive.Agent 0.95.0: a tool call whose arguments do not convert is refused before it runs).
+**Packages affected:** `Iyu.UBoard` (its `THIRD-PARTY-NOTICES.txt` carries the notice files of the packages it ships) · `Iyu.VaultAI` (the report viewer is built from source; generation starts with a POST; cross-site report changes are refused; the chart and diagram blocks a generated report is asked for and checked against) · `Iyu.UBoard.IronHive` (IronHive.Agent 0.95.0: a tool call whose arguments do not convert is refused before it runs) · `Iyu.Server.OData` (the version check for entities OData does not serve; a malformed `If-Match` is a `412`).
+
+### Added
+
+- **`Iyu.Server.OData`: `IfMatchPrecondition` checks entities no OData set serves.** `VersionOf(db, entity)` gives the
+  version from the entity's Entity Framework concurrency token, `Evaluate(request, db, entity)` — or
+  `Evaluate(db, entity, version)` — checks it, and `SaveAsync` saves as before. No read type and no OData set is needed.
+  The string is the one OData writes, so for a served pair it is the row's `@odata.etag`.
+- **`IfMatchPrecondition.Touch(db, entity)`** makes the next save write a document whose lines changed and whose own row
+  did not, so its version advances.
 
 ### Breaking
 
@@ -47,6 +56,15 @@ onward; earlier entries state the same consequence in prose where it applies.
   (the declaration itself as the body), the blocks of the current `@iyulab/chat-components`, instead of `view-json` with
   `u-chart-view` / `u-declart-view`. The content check that retries or demotes a broken block checks the new forms. Reports already
   written in the old form are still drawn: the viewer reads them in the new form and leaves the files as they are.
+
+### Fixed
+
+- **A save under an honoured `If-Match` always checks the version** (🔇 no build-time signal). `IfMatchPrecondition.SaveAsync`
+  on a save that changed other rows but not the one the tag named — a document's lines only — returned `true` without
+  checking anything, because Entity Framework checks a version only on a row it writes. It now writes that row too: a stale
+  version fails the save, the version advances, and the row's `UpdatedAt` moves.
+- **An `If-Match` that is an entity tag but not one this server wrote is `412`, not `500`** (🔇 no build-time signal) — a tag
+  that is not base64, or an empty one — on the OData write endpoints and in `IfMatchPrecondition`.
 
 ### Changed
 

@@ -1690,6 +1690,41 @@ app.MapPost("/orders/{id:guid}/close", async (Guid id, HttpRequest request, AppD
 - **`ETagOf(row)`** gives a read row's version as OData would — to return in an `ETag` header after a write, so the
   client need not read the row again.
 
+**An entity that no OData set serves** — one whose rules live in its own endpoints — needs no read type. Its version
+comes from its Entity Framework concurrency token (a generated `rowversion` field is one):
+
+```csharp
+app.MapGet("/claims/{id:guid}", async (Guid id, AppDbContext db, IfMatchPrecondition ifMatch, CancellationToken ct) =>
+    await db.Claims.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id, ct) is { } claim
+        ? Results.Ok(new { claim.Title, version = ifMatch.VersionOf(db, claim) })
+        : Results.NotFound());
+
+app.MapPut("/claims/{id:guid}/lines", async (Guid id, LineInput[] lines, HttpRequest request, AppDbContext db,
+    IfMatchPrecondition ifMatch, CancellationToken ct) =>
+{
+    var claim = await db.Claims.Include(c => c.Lines).FirstOrDefaultAsync(c => c.Id == id, ct);
+    if (claim is null) return Results.NotFound();
+
+    var precondition = ifMatch.Evaluate(request, db, claim); // before changing it
+    if (precondition.Failed) return IfMatchPrecondition.PreconditionFailed();
+
+    claim.ReplaceLines(lines);
+    IfMatchPrecondition.Touch(db, claim); // only its lines changed: advance the claim's version too
+    if (!await IfMatchPrecondition.SaveAsync(db, precondition, ct)) return IfMatchPrecondition.PreconditionFailed();
+    return Results.Ok(new { version = ifMatch.VersionOf(db, claim) }); // the version just written
+});
+```
+
+- **`Evaluate` compares with the version the entity was loaded with**, and the save finds a change that landed since.
+  `Evaluate(db, claim, version)` takes the string itself — from a worker's message or a form field.
+- **A document whose lines changed and whose own row did not** is a row Entity Framework neither writes nor checks. A
+  save that honours an `If-Match` writes it anyway, so the version is always checked. `Touch` does the same for a write
+  that came without one — call it on every write that changes only the lines, or a client holding the old version is not
+  told they moved.
+- **The string is the one OData would give**: for a served pair whose two types name the token alike, `VersionOf` of the
+  write row is the read row's `@odata.etag`.
+- **An entity with no concurrency token has no version**: `VersionOf` is `null` and the header is ignored.
+
 ### The namespace the model is published under
 
 `$metadata`, each payload's `@odata.type` and any type-cast segment name types under one EDM

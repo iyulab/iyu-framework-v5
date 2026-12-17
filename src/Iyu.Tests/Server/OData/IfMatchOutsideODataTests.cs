@@ -196,6 +196,25 @@ public class IfMatchOutsideODataTests
         Assert.Equal("theirs", await StoredMemoAsync(host));
     }
 
+    [Theory]
+    [InlineData("W/\"%%\"")] // not base64
+    [InlineData("\"\"")]     // an entity tag with nothing in it
+    public async Task A_tag_OData_never_wrote_is_a_412_on_both_routes(string ifMatch)
+    {
+        await using var host = await StartAsync();
+        using var patch = new HttpRequestMessage(HttpMethod.Patch, $"/$data/GuardedNotes({NoteId})")
+        {
+            Content = new StringContent("{\"Memo\":\"mine\"}", System.Text.Encoding.UTF8, "application/json"),
+        };
+        patch.Headers.TryAddWithoutValidation("If-Match", ifMatch);
+
+        using var dedicated = await host.Http.SendAsync(SetMemo("mine", ifMatch));
+        using var odata = await host.Http.SendAsync(patch);
+
+        Assert.Equal(HttpStatusCode.PreconditionFailed, dedicated.StatusCode);
+        Assert.Equal(HttpStatusCode.PreconditionFailed, odata.StatusCode);
+    }
+
     [Fact]
     public async Task A_change_between_the_check_and_the_save_loses_with_the_same_412()
     {
@@ -242,6 +261,8 @@ public class IfMatchOutsideODataTests
         var row = await host.WithDbAsync(db => db.NotesExt.AsNoTracking().SingleAsync(n => n.Id == NoteId));
 
         Assert.Equal(odata, host.IfMatch.ETagOf(row));
+        // The write type's own version is the same string where the pair names the token alike.
+        Assert.Equal(odata, await host.WithDbAsync(async db => host.IfMatch.VersionOf(db, await db.Notes.SingleAsync(n => n.Id == NoteId))));
     }
 
     [Fact]
@@ -342,5 +363,8 @@ public class IfMatchOutsideODataBinaryVersionTests
         var etag = app.Services.GetRequiredService<IfMatchPrecondition>().ETagOf(row);
 
         Assert.Equal(body.GetProperty("@odata.etag").GetString(), etag);
+        using var read = app.Services.CreateScope();
+        var context = read.ServiceProvider.GetRequiredService<StampedOrderContext>();
+        Assert.Equal(etag, app.Services.GetRequiredService<IfMatchPrecondition>().VersionOf(context, await context.Orders.SingleAsync()));
     }
 }
