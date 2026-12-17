@@ -27,7 +27,7 @@ internal static class IyuUBoardRequestRules
     /// A person arriving at a page of the screen from another site — a link in a mail, or the identity provider sending them back after sign-in — is
     /// a top-level navigation the browser marks <c>Sec-Fetch-Site: cross-site</c>. Only that, only for a page route (<see cref="ScreenPageMetadata"/>),
     /// only a GET that is a navigation to a document (so not a frame, a script or a fetch), is let through: the page has no state to change, it is
-    /// framed by nobody (its policy), and what it asks of the host afterwards is same-origin like every other request.
+    /// framed by nobody but a page of its own origin (its policy), and what it asks of the host afterwards is same-origin like every other request.
     /// </summary>
     private static bool IsPageNavigation(HttpContext http) =>
         HttpMethods.IsGet(http.Request.Method)

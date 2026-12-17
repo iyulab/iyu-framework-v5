@@ -117,8 +117,9 @@ internal static class IyuUBoardScreenRoutes
 
     /// <summary>
     /// The reader's page, <c>{prefix}/ui/view/{id}</c>: the same policy, except that a page of the same origin may frame it — an application puts
-    /// the published board inside a page of its own with one <c>&lt;iframe&gt;</c>. Another site may not (here, and the request rules refuse a frame's
-    /// request from another site before the page is made). The management pages stay framed by nobody.
+    /// the published board inside a page of its own with one <c>&lt;iframe&gt;</c>. Another site may not: it is this policy that says so —
+    /// a browser holds every ancestor to <c>frame-ancestors</c>, so a page of this origin framed by another site cannot pass the board on —
+    /// and the request rules also refuse a frame's request that comes straight from another site. The management pages stay framed by nobody.
     /// </summary>
     internal const string ViewContentSecurityPolicy =
         "default-src 'none'; script-src 'self'; style-src 'self' 'sha256-Cg1lRYiYyYNdlp9/4ezti1dNZAPDJQ1rQ6FvBH3NZ6c='; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; object-src 'none'";

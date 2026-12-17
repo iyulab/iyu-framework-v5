@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Claims;
 
 namespace BoardChat;
@@ -16,18 +17,21 @@ public static class SamplePages
 
     public static void Map(WebApplication app)
     {
-        app.MapGet("/", (ClaimsPrincipal user) => Results.Content(Start(user.Identity?.Name ?? "analyst"), "text/html; charset=utf-8"));
+        // The name is the header's when one is sent, so it is written into the page encoded.
+        app.MapGet("/", (ClaimsPrincipal user) => Results.Content(Start(WebUtility.HtmlEncode(user.Identity?.Name ?? "analyst")), "text/html; charset=utf-8"));
 
-        // Becomes someone, then goes where the link said — only to a page of this host.
+        // Becomes someone, then goes where the link said — only to a page of this host. A stand-in: any link can switch the sample's person,
+        // which a real sign-in never allows.
         app.MapGet("/as/{name}", (string name, string? then, HttpContext http) =>
         {
             if (!Users.Contains(name)) return Results.NotFound();
             http.Response.Cookies.Append(UserCookie, name, new CookieOptions { HttpOnly = true, SameSite = SameSiteMode.Lax, Path = "/" });
-            return Results.Redirect(then is { Length: > 1 } && then[0] == '/' && then[1] != '/' && then[1] != '\\' ? then : "/");
+            // The framework's own test of «a page of this host»: it refuses //host, /\host and the forms a browser reads as another host.
+            return Results.LocalRedirect(then is not null && Microsoft.AspNetCore.Http.HttpResults.RedirectHttpResult.IsLocalUrl(then) ? then : "/");
         });
 
         // A page of the application with the board in it: the frame is the whole embedding.
-        app.MapGet("/app/sales", (ClaimsPrincipal user) => Results.Content(Embedding(user.Identity?.Name ?? "analyst"), "text/html; charset=utf-8"));
+        app.MapGet("/app/sales", (ClaimsPrincipal user) => Results.Content(Embedding(WebUtility.HtmlEncode(user.Identity?.Name ?? "analyst")), "text/html; charset=utf-8"));
     }
 
     private const string Style = """

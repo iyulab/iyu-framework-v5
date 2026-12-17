@@ -32,7 +32,7 @@ public static class IyuUBoardEndpoints
     /// must be same-origin: a browser's <c>Sec-Fetch-Site</c> other than <c>same-origin</c> (or <c>none</c>), or an <c>Origin</c> that is not this
     /// host, is refused with 403, so a page on another site cannot act with the caller's cookie. The one exception is a person arriving
     /// at a page of the screen from another site (a link, or the identity provider sending them back): a top-level GET navigation to a
-    /// document is let through for the screen's two pages and nothing else. A request with neither header is let through. Answers carry
+    /// document is let through for the screen's pages and nothing else. A request with neither header is let through. Answers carry
     /// <c>Cache-Control: no-store</c> unless the route sets its own.
     /// </para>
     /// </remarks>
