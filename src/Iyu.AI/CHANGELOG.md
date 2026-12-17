@@ -12,6 +12,8 @@ so one release moves both, and this changelog describes them both.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
 ### Breaking
 
 - `Iyu.AI.IronHive`: the guard belongs to the connection, not to its provider. `IronHiveModelOptions.UseGuard`,
