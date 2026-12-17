@@ -117,6 +117,11 @@ jobs:
       - name: Pack
         run: dotnet pack IyuFramework.slnx -c Release --no-build -p:IyuPackLine=${{ steps.version.outputs.line }} -o ./artifacts
 
+      # The packages are built against this tree's source of the other lines; a consumer gets the published versions their nuspecs
+      # name. What one line needs of another must be published first, and this fails when it is not.
+      - name: The packages work on the dependencies they declare
+        run: bash .github/scripts/package-closure.sh ./artifacts
+
       # The push itself runs in the organization's central publish workflow, which holds the
       # only NuGet trust policy; this repository holds no NuGet credential. Only the packed
       # files go up, and they are kept for one day.

@@ -31,13 +31,20 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.UBoard.MainServer` · `Iyu.Notifications.EntityFrameworkCore` (a source file moved; nothing it does changed).
+**Packages affected:** `Iyu.UBoard.MainServer` · `Iyu.Notifications.EntityFrameworkCore` (a source file moved; nothing it does changed) · `Iyu.Lowline.EntityFrameworkCore` (the version of `Iyu.Lowline` it needs).
 
 ### Added
 
 - `Iyu.UBoard.MainServer`: the source catalog carries what the read type's `[Display]` says — the label and description of an entity
   (on the class) and of a property, and the labels of an enum's values — so the board's assistant finds a field by what people call it.
   What a caller may not read carries none. The OData surface and `$metadata` are unchanged. It needs `Iyu.UBoard` 0.3.0.
+
+### Fixed
+
+- **`Iyu.Lowline.EntityFrameworkCore` needs `Iyu.Lowline` 0.54.0 and now says so.** 0.58.0 to 0.62.0 were built against a newer
+  engine than the `Iyu.Lowline` 0.53.1 they declare brings, so a host restored and compiled, and `AddIyuLowline` threw
+  `FileNotFoundException` for the `Lowline` assembly. A host that stays on one of those versions references `Iyu.Lowline` 0.54.0
+  itself.
 
 ## [0.62.0] - 2026-12-17
 

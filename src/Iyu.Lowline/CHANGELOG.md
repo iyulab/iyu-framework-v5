@@ -30,7 +30,8 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 ### Changed
 
 - The engine is `Lowline` 0.16.0 (from 0.14.0), which raises `LowlineRefusedException` — still an `ArgumentException` —
-  for a refusal about one field.
+  for a refusal about one field. `Iyu.Lowline.EntityFrameworkCore` 0.58.0 to 0.62.0 were built against this engine (0.58.0 to 0.61.0
+  against 0.15.0) but declare `Iyu.Lowline` 0.53.1, on which they fail at start with `FileNotFoundException`; with this version they work.
 
 ## [0.53.1] - 2026-12-12
 
