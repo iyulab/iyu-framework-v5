@@ -67,6 +67,17 @@ function parseExpand(text) {
   });
 }
 
+// A query-string part as the host reads it before OData parses it: a plus is a space, an escape is its character. A path the
+// model wrote with escapes is read like one written without them; a broken escape is left as written, as the host would refuse it.
+function queryText(part) {
+  const spaced = part.replace(/\+/g, ' ');
+  try {
+    return decodeURIComponent(spaced);
+  } catch {
+    return part;
+  }
+}
+
 /** A path as a board's data read holds it (`/$data/Orders?$top=50&$count=true`) back into a query. Undefined for a path that
  *  is not a read of the host's data. */
 export function parseODataUrl(path, root = DATA_ROOT) {
@@ -77,13 +88,14 @@ export function parseODataUrl(path, root = DATA_ROOT) {
   for (const pair of rest.join('?').split('&')) {
     if (!pair) continue;
     const at = pair.indexOf('=');
-    const name = at < 0 ? pair : pair.slice(0, at);
-    options[name] = at < 0 ? '' : pair.slice(at + 1);
+    const name = queryText(at < 0 ? pair : pair.slice(0, at));
+    options[name] = at < 0 ? '' : queryText(pair.slice(at + 1));
   }
   const number = name => (options[name] === undefined || /\{\{/.test(options[name]) ? undefined : Number(options[name]));
   return {
     entity,
     ...(options.$apply !== undefined && { apply: options.$apply }),
+    ...(options.$compute !== undefined && { compute: options.$compute }),
     ...(options.$filter !== undefined && { filter: options.$filter }),
     ...(options.$select !== undefined && { select: splitTop(options.$select) }),
     ...(options.$expand !== undefined && { expand: parseExpand(options.$expand) }),
@@ -174,7 +186,7 @@ const FUNCTIONS_TOLD =
 /** Undefined when the expressions of a read call only what OData has; otherwise what to tell the model. Not a permission stop:
  *  the model wrote something the server does not have, and can write it again. */
 export function expressionProblem(query) {
-  for (const expression of [query.apply, query.filter, query.orderby]) {
+  for (const expression of [query.apply, query.compute, query.filter, query.orderby]) {
     if (typeof expression !== 'string') continue;
     const text = stripLiterals(expression);
     const date = /\byear\(\s*([A-Za-z_][A-Za-z0-9_/]*)\s*\)/.exec(text)?.[1] ?? 'Date';
@@ -239,11 +251,12 @@ export function permissionProblem(catalog, query) {
     };
   const paths = [
     ...(query.apply ? fieldPaths(query.apply) : []),
+    ...(query.compute ? fieldPaths(query.compute) : []),
     ...(query.filter ? fieldPaths(query.filter) : []),
     ...(query.orderby ? fieldPaths(query.orderby) : []),
     ...(query.select ?? []),
   ];
-  const aliases = new Set([...(query.apply ?? '').matchAll(/\bas\s+([A-Za-z_][A-Za-z0-9_]*)/g)].map(match => match[1]));
+  const aliases = new Set([...`${query.apply ?? ''} ${query.compute ?? ''}`.matchAll(/\bas\s+([A-Za-z_][A-Za-z0-9_]*)/g)].map(match => match[1]));
   for (const path of paths) {
     if (aliases.has(path)) continue;
     const problem = unreadable(catalog, entity, path);

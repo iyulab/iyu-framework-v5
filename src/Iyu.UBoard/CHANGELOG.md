@@ -6,6 +6,14 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A board read written with percent-escapes is no longer refused before it is saved.** The checks the screen runs before a save
+  read a read's path without decoding its query string, so a path such as `$apply=compute(year(Date)%20mul%20100%20add%20month(Date)%20as%20YM)`
+  — which the host answers — was refused with "Orders.YM is not a field you can read": the alias went unseen. The path is now read
+  the way the host reads it (a `+` is a space, an escape is its character; a broken escape is left as written), and a field the
+  `$compute` query option gives is a name the read may use, as one given inside `$apply` already was.
+
 ## [0.2.0] - 2026-12-14
 
 **Upgrade `Iyu.UBoard.IronHive` with it** (the release of the shared `Iyu.*` number that follows this one): the adapter published

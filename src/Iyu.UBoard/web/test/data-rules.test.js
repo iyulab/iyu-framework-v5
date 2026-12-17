@@ -169,6 +169,28 @@ test('arguments of query_data are checked: unknown names, a $top that is not a n
 
 // ---------------------------------------------------------------- reads written down and read back
 
+test('a field the $compute option gives is a name the read may use; what it computes from is still checked', () => {
+  // The host takes $compute as a query option of its own as well as inside $apply.
+  const query = parseODataUrl('/$data/Orders?$compute=year(OrderedAt) mul 100 add month(OrderedAt) as YM&$select=YM,Quantity&$orderby=YM&$top=5');
+  assert.equal(query.compute, 'year(OrderedAt) mul 100 add month(OrderedAt) as YM');
+  assert.equal(permissionProblem(WIDE, query), undefined);
+  assert.equal(permissionProblem(WIDE, parseODataUrl('/$data/Orders?$compute=year(Shipped) as Y&$select=Y&$top=5')).field, 'Orders.Shipped');
+});
+
+test('a board path written with percent-escapes is read the way the host reads it: an alias stays an alias', () => {
+  // The host decodes the query string before OData parses it, so a model that escapes the spaces still gets its rows. The checks
+  // before a save have to read the same expression, or they refuse a read the host answers.
+  const written = '/$data/Orders?%24apply=compute(year(OrderedAt)%20mul%20100%20add%20month(OrderedAt)%20as%20YM)/groupby((YM),aggregate(Quantity%20with%20sum%20as%20Total))&$orderby=YM+desc&$filter=CustomerName%20eq%20%27A%26B%27';
+  const query = parseODataUrl(written);
+  assert.equal(query.apply, 'compute(year(OrderedAt) mul 100 add month(OrderedAt) as YM)/groupby((YM),aggregate(Quantity with sum as Total))');
+  assert.equal(query.orderby, 'YM desc', 'a plus in a query string is a space, as the host reads it');
+  assert.equal(query.filter, "CustomerName eq 'A&B'");
+  assert.equal(permissionProblem(WIDE, query), undefined);
+  assert.equal(parseODataUrl('/$data/Orders?$filter=Name%20eq%20%ZZ').filter, 'Name%20eq%20%ZZ', 'a broken escape is left as written');
+  const built = buildODataUrl({ entity: 'Orders', filter: "Name eq 'A&B' and Total gt 1+1" });
+  assert.equal(parseODataUrl(built).filter, "Name eq 'A&B' and Total gt 1+1", 'what buildODataUrl escapes comes back as it was');
+});
+
 test('a read built from arguments and the same read parsed from a board path are one query', () => {
   const query = { entity: 'Orders', apply: 'groupby((Region/Name),aggregate(Total with sum as Revenue))', orderby: 'Revenue desc', top: 5, count: true };
   const url = buildODataUrl(query);
