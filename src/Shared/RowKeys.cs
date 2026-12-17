@@ -2,12 +2,12 @@ using System.Globalization;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 
-namespace Iyu.Notifications.EntityFrameworkCore;
+namespace Iyu.Shared;
 
 /// <summary>
 /// Compares a row's key member with a value in the type the context maps it as. The row contracts are in strings, but an
 /// application's generated entities may keep <c>Guid</c> (or integer) keys and implement the string members over them; a
-/// comparison through the string member would reach the database as a string compared with that column, and match nothing.
+/// comparison through the string member would reach the database as a string compared with that column, and match nothing. Compiled as source into each package that stores rows over an application's own tables.
 /// </summary>
 internal static class RowKeys
 {
