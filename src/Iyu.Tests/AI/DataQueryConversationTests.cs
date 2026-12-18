@@ -26,6 +26,7 @@ public sealed class DataQueryConversationTests
     private Func<string, string> _engine = _ => "{\"engine\": \"chat\"}";
     private string _sql = $"```sql\n{Sql}\n```";
     private string _answer = "Travel came to 1350000.";
+    private readonly Queue<string> _answers = new();
     private string _split = "{\"questions\": []}";
     private string _fromDocuments = "{\"answered\": false}";
     private DataQueryResult _result = new(["category", "total"], [new Dictionary<string, object?> { ["category"] = "TRV", ["total"] = 1_350_000m }], Truncated: false);
@@ -63,6 +64,7 @@ public sealed class DataQueryConversationTests
             DataQueryService.SqlPurpose => _sql,
             DataQueryService.SplitPurpose => _split,
             Iyu.AI.Conversations.DocumentQuery.DocumentQueryConversationEngine.Purpose => _fromDocuments,
+            DataQueryService.AnswerPurpose when _answers.Count > 0 => _answers.Dequeue(),
             _ => _answer,
         };
     }
@@ -330,6 +332,22 @@ public sealed class DataQueryConversationTests
         var turn = (await AskAsync(host, conversation, "And last month?"))[^1].Data;
 
         Assert.Equal(("completed", null), ((string?)turn["state"], (string?)turn["readAs"]));
+    }
+
+    [Fact]
+    public async Task An_answer_written_a_second_time_is_the_one_shown_and_the_page_sees_it_being_written()
+    {
+        _answers.Enqueue("Travel came to 999 more than the rest.");
+        _answers.Enqueue("Travel came to 1350000.");
+        await using var host = await StartAsync();
+
+        var events = await AskAsync(host, Guid.NewGuid(), "Spending by category?");
+
+        // The page is not told why: it sees the answer being written and checked a second time.
+        Assert.Equal(["sql", "guard", "run", "answer", "check", "answer", "check", "answer"], events.Select(e => e.Name == "stage" ? (string?)e.Data["name"] : e.Name));
+        var turn = events[^1].Data;
+        Assert.Equal(("completed", "answered", "Travel came to 1350000."), ((string?)turn["state"], (string?)turn["outcome"], (string?)turn["text"]));
+        Assert.DoesNotContain("999", turn.ToJsonString());
     }
 
     [Fact]

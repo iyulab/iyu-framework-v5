@@ -130,6 +130,47 @@ public sealed class DataQueryServiceTests
         Assert.Null(answer.Text);
         Assert.Equal(["2,550,000"], answer.Unknown);
         Assert.Equal("unverified", stages[^1].Detail);
+        // Not asked for again: told the number, the model could keep «OPS spent the most» and nothing would read it.
+        Assert.Equal(1, h.Turns.Count(t => t.Purpose == DataQueryService.AnswerPurpose));
+    }
+
+    [Fact]
+    public async Task An_answer_that_states_what_the_result_does_not_hold_is_asked_for_once_more_and_checked_again()
+    {
+        var h = new Harness();
+        h.SqlReplies.Enqueue("SELECT category, sum(amount) AS total FROM q_invoice GROUP BY category");
+        h.Results.Enqueue(Rows(TwoCategories));
+        // The model worked out a difference; told so, it states the two figures as they are.
+        h.AnswerReplies.Enqueue("Travel was 1,400,000 more than the rest.");
+        h.AnswerReplies.Enqueue("Travel was 1,350,000.");
+        var stages = new List<DataQueryStage>();
+
+        var answer = await h.Build().AskAsync("Spending by category?", Caller, new SyncProgress(stages));
+
+        Assert.Equal((DataQueryOutcome.Answered, "Travel was 1,350,000."), (answer.Outcome, answer.Text));
+        Assert.Empty(answer.Unknown);
+        Assert.Equal([("check", "rewrite"), ("answer", null), ("check", "ok")], stages.TakeLast(3).Select(s => (s.Name, s.Detail)));
+        var again = h.Turns[^1];
+        Assert.Equal(DataQueryService.AnswerPurpose, again.Purpose);
+        // It is told what was not in the result, after its own answer, and is given the result once: nothing new reaches it.
+        Assert.StartsWith("That answer states numbers the result does not hold: 1400000.", again.LastUserText);
+        Assert.Contains("Travel was 1,400,000 more than the rest.", string.Join("\n", again.Messages.Select(m => m.Text)));
+    }
+
+    [Fact]
+    public async Task An_answer_that_is_wrong_again_is_withheld_and_one_that_may_not_be_rewritten_is_withheld_at_once()
+    {
+        var h = new Harness { AnswerReply = "Travel was 1,400,000." };
+        h.SqlReplies.Enqueue("SELECT category, sum(amount) AS total FROM q_invoice GROUP BY category");
+        h.Results.Enqueue(Rows(TwoCategories));
+        var twice = await h.Build().AskAsync("Spending by category?", Caller);
+        Assert.Equal((DataQueryOutcome.Unverified, 2), (twice.Outcome, h.Turns.Count(t => t.Purpose == DataQueryService.AnswerPurpose)));
+
+        var off = new Harness { AnswerReply = "Travel was 1,400,000." };
+        off.SqlReplies.Enqueue("SELECT category, sum(amount) AS total FROM q_invoice GROUP BY category");
+        off.Results.Enqueue(Rows(TwoCategories));
+        var once = await off.Build(o => o.AnswerRewrites = 0).AskAsync("Spending by category?", Caller);
+        Assert.Equal((DataQueryOutcome.Unverified, 1), (once.Outcome, off.Turns.Count(t => t.Purpose == DataQueryService.AnswerPurpose)));
     }
 
     [Fact]

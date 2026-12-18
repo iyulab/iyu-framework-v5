@@ -3226,8 +3226,14 @@ var answer = await dataQuery.AskAsync("Spending by category last month?", user, 
   from the result (purpose `data-query-answer`) → the evidence check. One rewrite (`Rewrites`) when the guard caught a slip — a
   made-up view, something unreadable, a function off the list — or the database rejected the statement; a reach for a table, a view
   outside the caller's set or a write ends the question with no second try. No rows is said without the model. An answer that states
-  something its result does not hold is withheld as `Unverified`, and the rows are there to show instead. So is one that gives the
-  total of all rows to one of them («meetings came to 605,000», where that is what every category spent together). A result the executor cut
+  a number its result does not hold is first asked for once more (`AnswerRewrites`, default 1; zero turns it off): the model is told
+  which numbers and writes the answer again, which is checked like the first — most often it had worked out a difference or a subtotal
+  next to figures that were right. An answer that still does not hold is withheld as `Unverified`, and the rows are there to show
+  instead. Measured through the flow on two models, 15 questions five times each: of the answers that reached the check (74 and 65),
+  6 and 5 were written a second time, and all eleven then stated the figures as they are and left the arithmetic out. What the check
+  reads is numbers, so a second answer is no surer in its words than a first. So is one that gives the
+  total of all rows to one of them («meetings came to 605,000», where that is what every category spent together) — at once, with no
+  second try: told the number, a model could keep the claim and drop the figure. A result the executor cut
   off gives the model no totals, and its sums, counts and row count are not accepted from the answer — they would be of the first
   rows, not the whole.
 - **Which model sees the data.** Both halves go to the host's connection unless told otherwise. `o.StatementConnection = "external"`

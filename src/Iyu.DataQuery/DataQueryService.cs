@@ -95,6 +95,11 @@ public sealed class DataQueryOptions
     /// rejected it. Default 1.</summary>
     public int Rewrites { get; set; } = 1;
 
+    /// <summary>How many times the model is asked to write its answer again after the answer stated a number the result does not hold — a
+    /// difference it worked out, a subtotal. The new answer is checked like the first. An answer that gives a number to the wrong row is
+    /// withheld without a second try. Default 1; zero withholds at once.</summary>
+    public int AnswerRewrites { get; set; } = 1;
+
     /// <summary>The most rows the answer prompt carries. Default 50.</summary>
     public int RowsInAnswerPrompt { get; set; } = 50;
 
@@ -361,26 +366,38 @@ public sealed class DataQueryService(
             new(ChatRole.System, periodIgnored ? prompts.AnswerInstructions(context) + "\n" + prompts.PeriodNotApplied(context) : prompts.AnswerInstructions(context)),
             new(ChatRole.User, prompts.AnswerPrompt(context, result, Math.Max(1, settings.RowsInAnswerPrompt), shownTotals)),
         ];
-        var reply = await _answers.GetResponseAsync(messages, new ChatOptions().WithPurpose(AnswerPurpose), cancellationToken).ConfigureAwait(false);
-        progress?.Report(new DataQueryStage("answer", null));
-
         // The question's own period may be restated; its days are not the result's, but they are not invented either.
         var period = context.Period is { } p ? new { from = p.From.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), to = p.To.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) } : null;
         object evidence = result.Truncated
             ? new { question = context.Question, period, rows = new PartialList(result.Rows) }
             : new { question = context.Question, period, rows = result.Rows, count = result.Rows.Count, totals, counted = AnswerEvidence.CountsOf(result.Rows) };
-        var verdict = AnswerEvidence.Check(reply.Text, evidence, settings.Language);
-        // A number the result holds may still be said of the wrong thing: the total of all rows as the value of one, or one row's
-        // value as another's.
-        IReadOnlyList<string> unknown = result.Truncated
-            ? verdict.Unknown
-            : [.. verdict.Unknown
-                .Concat(AnswerEvidence.TotalsGivenToOneRow(reply.Text, result.Rows, settings.Language))
-                .Concat(AnswerEvidence.ValuesGivenToAnotherRow(reply.Text, result.Rows, settings.Language)).Distinct()];
-        progress?.Report(new DataQueryStage("check", unknown.Count == 0 ? "ok" : "unverified"));
-        return unknown.Count == 0
-            ? new DataQueryAnswer(DataQueryOutcome.Answered, reply.Text, sql, read, result, null, [])
-            : new DataQueryAnswer(DataQueryOutcome.Unverified, null, sql, read, result, null, unknown);
+        for (var rewrites = 0; ; rewrites++)
+        {
+            var reply = await _answers.GetResponseAsync(messages, new ChatOptions().WithPurpose(AnswerPurpose), cancellationToken).ConfigureAwait(false);
+            progress?.Report(new DataQueryStage("answer", null));
+            var notHeld = AnswerEvidence.Check(reply.Text, evidence, settings.Language).Unknown;
+            // A number the result holds may still be said of the wrong thing: the total of all rows as the value of one, or one row's
+            // value as another's.
+            IReadOnlyList<string> misplaced = result.Truncated
+                ? []
+                : [.. AnswerEvidence.TotalsGivenToOneRow(reply.Text, result.Rows, settings.Language)
+                    .Concat(AnswerEvidence.ValuesGivenToAnotherRow(reply.Text, result.Rows, settings.Language))];
+            // A number the result does not hold is most often arithmetic beside figures that are right, and the model can leave it out.
+            // A number said of the wrong row is not asked for again: told which one, the model could keep the claim and drop the number,
+            // and nothing here reads a claim without one.
+            if (notHeld.Count > 0 && misplaced.Count == 0 && rewrites < settings.AnswerRewrites)
+            {
+                progress?.Report(new DataQueryStage("check", "rewrite"));
+                messages.AddRange(reply.Messages);
+                messages.Add(new ChatMessage(ChatRole.User, prompts.AnswerRewrite(notHeld)));
+                continue;
+            }
+            IReadOnlyList<string> unknown = [.. notHeld.Concat(misplaced).Distinct()];
+            progress?.Report(new DataQueryStage("check", unknown.Count == 0 ? "ok" : "unverified"));
+            return unknown.Count == 0
+                ? new DataQueryAnswer(DataQueryOutcome.Answered, reply.Text, sql, read, result, null, [])
+                : new DataQueryAnswer(DataQueryOutcome.Unverified, null, sql, read, result, null, unknown);
+        }
     }
 
     private static bool SameConnection(DataQueryOptions settings) =>
