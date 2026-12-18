@@ -370,10 +370,13 @@ public sealed class DataQueryService(
             ? new { question = context.Question, period, rows = new PartialList(result.Rows) }
             : new { question = context.Question, period, rows = result.Rows, count = result.Rows.Count, totals, counted = AnswerEvidence.CountsOf(result.Rows) };
         var verdict = AnswerEvidence.Check(reply.Text, evidence, settings.Language);
-        // A number the result holds may still be said of the wrong thing: the total of all rows, as the value of one.
+        // A number the result holds may still be said of the wrong thing: the total of all rows as the value of one, or one row's
+        // value as another's.
         IReadOnlyList<string> unknown = result.Truncated
             ? verdict.Unknown
-            : [.. verdict.Unknown.Concat(AnswerEvidence.TotalsGivenToOneRow(reply.Text, result.Rows, settings.Language)).Distinct()];
+            : [.. verdict.Unknown
+                .Concat(AnswerEvidence.TotalsGivenToOneRow(reply.Text, result.Rows, settings.Language))
+                .Concat(AnswerEvidence.ValuesGivenToAnotherRow(reply.Text, result.Rows, settings.Language)).Distinct()];
         progress?.Report(new DataQueryStage("check", unknown.Count == 0 ? "ok" : "unverified"));
         return unknown.Count == 0
             ? new DataQueryAnswer(DataQueryOutcome.Answered, reply.Text, sql, read, result, null, [])

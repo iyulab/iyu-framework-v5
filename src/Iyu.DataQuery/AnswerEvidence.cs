@@ -104,6 +104,9 @@ public static partial class AnswerEvidence
     [GeneratedRegex(@"[.!?。](?=\s|$)|[\n;]")]
     private static partial Regex SentenceEnds();
 
+    [GeneratedRegex(@"^[ \t]*(\d{1,2})[.)](?=\s)", RegexOptions.Multiline)]
+    private static partial Regex ListNumbers();
+
     private const int MaxDepth = 12;
 
     /// <summary>Checks <paramref name="answer"/> against <paramref name="evidence"/>.</summary>
@@ -158,10 +161,7 @@ public static partial class AnswerEvidence
         foreach (var total in TotalsOf(list).Values) AddNumber(total, totals);
         totals.Numbers.ExceptWith(held.Numbers);
 
-        var labels = list.SelectMany(r => r).Where(c => c.Value is string).GroupBy(c => c.Key, StringComparer.Ordinal)
-            .SelectMany(column => column.Select(c => ((string)c.Value!).Trim()).GroupBy(v => v, StringComparer.OrdinalIgnoreCase)
-                .Where(same => same.Count() < list.Count).Select(same => same.Key))
-            .Where(IsLabel).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var labels = LabelsOf(list);
         if (labels.Count == 0) return [];
 
         var places = Tokenize(answer, language).Places.OrderBy(p => p.Index).ToList();
@@ -173,15 +173,77 @@ public static partial class AnswerEvidence
             var isTotal = place.Unit is { } unit
                 ? totals.Values.Any(v => Rounded(v, unit.Step) == unit.Value) && !held.Values.Any(v => Rounded(v, unit.Step) == unit.Value)
                 : totals.Numbers.Contains(place.Number!);
-            if (!isTotal) continue;
-            var from = Math.Max(i > 0 ? places[i - 1].End : 0, ends.LastOrDefault(e => e <= place.Index));
-            var before = answer[from..place.Index];
-            var named = labels.Where(l => Names(before, l)).ToList();
-            // «meeting» inside «meeting room» is one mention, not two.
-            if (named.Count(l => !named.Any(other => other.Length > l.Length && other.Contains(l, StringComparison.OrdinalIgnoreCase))) == 1)
-                given.Add(place.Text);
+            if (isTotal && OneLabelBefore(answer, places, ends, i, labels) is not null) given.Add(place.Text);
         }
         return [.. given.Distinct()];
+    }
+
+    /// <summary>
+    /// The values <paramref name="answer"/> gives to another row than the one that holds them: a number that is some row's value, written
+    /// right after the one label it follows, where no row with that label holds the number («Meetings came to 420,000», where 420,000 is
+    /// what travel spent). <see cref="Check"/> lets such a sentence through, since the number is in the evidence.
+    /// </summary>
+    /// <remarks>
+    /// Labels and the words that are read are those of <see cref="TotalsGivenToOneRow"/>. A number that may also be a count, the number of
+    /// rows or a column's total is left to that check. A sentence that names one row on the way to another's value («more than
+    /// meetings: 420,000, for travel») is taken for a value given to the wrong row.
+    /// </remarks>
+    /// <param name="answer">The answer the model wrote.</param>
+    /// <param name="rows">The whole result; of a result that was cut off, a row that is not there may hold the number.</param>
+    /// <param name="language">The written forms to read besides the shared ones.</param>
+    /// <returns>The numbers, as the answer wrote them; empty when there is none.</returns>
+    public static IReadOnlyList<string> ValuesGivenToAnotherRow(string answer, IEnumerable<IReadOnlyDictionary<string, object?>> rows, EvidenceLanguage? language = null)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        language ??= EvidenceLanguage.None;
+        var list = rows.ToList();
+        if (string.IsNullOrEmpty(answer) || list.Count < 2) return [];
+        var labels = LabelsOf(list);
+        if (labels.Count == 0) return [];
+
+        var perRow = list.Select(row =>
+        {
+            var pool = new Pool();
+            foreach (var value in row.Values) Add(value, pool, MaxDepth, language);
+            return pool;
+        }).ToList();
+        // What the number may be besides one row's value.
+        var shared = new Pool();
+        shared.AddList(list.Count);
+        Add(CountsOf(list), shared, 0, language);
+        foreach (var total in TotalsOf(list).Values) AddNumber(total, shared);
+
+        var places = Tokenize(answer, language).Places.OrderBy(p => p.Index).ToList();
+        var ends = SentenceEnds().Matches(answer).Select(m => m.Index + m.Length).ToList();
+        var given = new List<string>();
+        for (var i = 0; i < places.Count; i++)
+        {
+            var place = places[i];
+            bool In(Pool pool) => place.Unit is { } unit ? pool.Values.Any(v => Rounded(v, unit.Step) == unit.Value) : pool.Numbers.Contains(place.Number!);
+            if (In(shared) || !perRow.Any(In)) continue;
+            if (OneLabelBefore(answer, places, ends, i, labels) is not { } label) continue;
+            var named = Enumerable.Range(0, list.Count)
+                .Where(r => list[r].Values.Any(v => v is string s && string.Equals(s.Trim(), label, StringComparison.OrdinalIgnoreCase))).ToList();
+            if (named.Count > 0 && !named.Any(r => In(perRow[r]))) given.Add(place.Text);
+        }
+        return [.. given.Distinct()];
+    }
+
+    private static List<string> LabelsOf(List<IReadOnlyDictionary<string, object?>> list) =>
+        list.SelectMany(r => r).Where(c => c.Value is string).GroupBy(c => c.Key, StringComparer.Ordinal)
+            .SelectMany(column => column.Select(c => ((string)c.Value!).Trim()).GroupBy(v => v, StringComparer.OrdinalIgnoreCase)
+                .Where(same => same.Count() < list.Count).Select(same => same.Key))
+            .Where(IsLabel).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>The one label named between the number at <paramref name="i"/> and the number before it in the same sentence, if it is one.</summary>
+    private static string? OneLabelBefore(string answer, List<Place> places, List<int> ends, int i, List<string> labels)
+    {
+        var from = Math.Max(i > 0 ? places[i - 1].End : 0, ends.LastOrDefault(e => e <= places[i].Index));
+        var before = answer[from..places[i].Index];
+        var named = labels.Where(l => Names(before, l)).ToList();
+        // «meeting» inside «meeting room» is one mention, not two.
+        var whole = named.Where(l => !named.Any(other => other.Length > l.Length && other.Contains(l, StringComparison.OrdinalIgnoreCase))).ToList();
+        return whole.Count == 1 ? whole[0] : null;
     }
 
     private static decimal Rounded(decimal value, decimal step) => Math.Round(value / step, MidpointRounding.AwayFromZero) * step;
@@ -301,6 +363,12 @@ public static partial class AnswerEvidence
             dates.Add(d is { } dd ? new($"YMD:{y}-{mo}-{dd}", $"{y:0000}-{mo:00}-{dd:00}", y, mo, dd) : new($"YM:{y}-{mo}", $"{y:0000}-{mo:00}", y, mo, null));
             Blank(m);
         }
+        // The numbers of a list the answer counts itself («1. … 2. … 3. …») say nothing of the result: a number at the start of a line,
+        // before a full stop or a bracket, and they count up from one, two of them at least.
+        var listed = new List<Match>();
+        foreach (Match m in ListNumbers().Matches(Current()))
+            if (int.Parse(m.Groups[1].ValueSpan, CultureInfo.InvariantCulture) == listed.Count + 1) listed.Add(m);
+        if (listed.Count >= 2) listed.ForEach(Blank);
         var ranks = new List<int>();
         var units = new List<UnitToken>();
         var places = new List<Place>();
