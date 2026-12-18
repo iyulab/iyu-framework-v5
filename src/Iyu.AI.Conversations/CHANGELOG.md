@@ -5,6 +5,8 @@ other `Iyu.*` packages. Format: [Keep a Changelog](https://keepachangelog.com/en
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-18
+
 ### Added
 
 - `Iyu.AI.Conversations.DocumentQuery`: `AddDocumentQueryEngine(o => …)` answers conversations from the application's documents through

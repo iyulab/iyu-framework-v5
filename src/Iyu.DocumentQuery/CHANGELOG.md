@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-18
+
 ### Added
 
 - **The reconcile pass removes what the index still holds of a document that is gone or not in use** (🔇 no build-time signal) — one
