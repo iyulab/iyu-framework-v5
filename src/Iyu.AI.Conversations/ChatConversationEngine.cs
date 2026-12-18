@@ -11,9 +11,16 @@ public sealed class ChatEngineOptions
 
     /// <summary>The <c>AddIyuAI(name, …)</c> connection it talks through; unset, the host's own.</summary>
     public string? Connection { get; set; }
+
+    /// <summary>
+    /// Whether the model is also given the turns another engine answered. Off unless set: in a host with several engines, another
+    /// engine's answer may hold what it read from the application's data, and this engine's connection may not be one that is to see it.
+    /// Off, the model is given the turns this engine answered, and nothing of the others — not their questions either.
+    /// </summary>
+    public bool IncludeOtherEngines { get; set; }
 }
 
-/// <summary>Talks: the conversation so far and the question go to the model, and its answer is streamed as it is written.</summary>
+/// <summary>Talks: what it has said in the conversation so far and the question go to the model, and its answer is streamed as it is written.</summary>
 internal sealed class ChatConversationEngine(IChatClient client, ChatEngineOptions options) : IConversationEngine
 {
     /// <summary>The purpose its calls are marked with (<see cref="IyuAI.WithPurpose"/>).</summary>
@@ -25,7 +32,7 @@ internal sealed class ChatConversationEngine(IChatClient client, ChatEngineOptio
     {
         var messages = new List<ChatMessage>();
         if (!string.IsNullOrWhiteSpace(options.Instructions)) messages.Add(new(ChatRole.System, options.Instructions));
-        foreach (var turn in question.Earlier)
+        foreach (var turn in question.Earlier.Where(t => options.IncludeOtherEngines || t.Engine == Name))
         {
             messages.Add(new(ChatRole.User, turn.Question));
             messages.Add(new(ChatRole.Assistant, turn.Text));

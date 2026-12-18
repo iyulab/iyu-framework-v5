@@ -9,7 +9,8 @@ namespace Iyu.AI.Conversations;
 public static class IyuAIConversationsServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers the conversation layer. Name the engine that answers on the returned builder, and register an
+    /// Registers the conversation layer. Name the engine that answers on the returned builder — or several, and what chooses among them
+    /// (<c>SelectEngine</c>) — and register an
     /// <see cref="IConversationStore"/> — <c>AddIyuAIConversations&lt;TContext, TConversation, TTurn&gt;</c> of
     /// <c>Iyu.AI.Conversations.EntityFrameworkCore</c> does that and calls this. Without either the host does not start, and the message
     /// names what is missing.
@@ -53,6 +54,29 @@ public sealed class IyuAIConversationsBuilder
     /// a model — for an engine that answers one question at a time. The engine is given it as <see cref="ConversationQuestion.ReadAs"/>, and
     /// the page is told. The first question of a conversation is never rewritten.
     /// </summary>
+    /// <summary>
+    /// Names what chooses the engine for each question, in a host with more than one engine. Without it such a host does not start.
+    /// </summary>
+    public IyuAIConversationsBuilder SelectEngine<TSelector>()
+        where TSelector : class, IConversationEngineSelector
+    {
+        Services.RemoveAll<IConversationEngineSelector>();
+        Services.AddScoped<IConversationEngineSelector, TSelector>();
+        return this;
+    }
+
+    /// <summary>
+    /// Chooses the engine for each question by a rule: <paramref name="choose"/> answers an engine's name from the question
+    /// (<see cref="ConversationQuestion.ReadAs"/> where it was rewritten, <see cref="ConversationQuestion.Caller"/> for who asks).
+    /// </summary>
+    public IyuAIConversationsBuilder SelectEngine(Func<ConversationQuestion, string> choose)
+    {
+        ArgumentNullException.ThrowIfNull(choose);
+        Services.RemoveAll<IConversationEngineSelector>();
+        Services.AddScoped<IConversationEngineSelector>(_ => new RuleSelector(choose));
+        return this;
+    }
+
     public IyuAIConversationsBuilder RewriteFollowUps(Action<FollowUpOptions>? configure = null)
     {
         var options = Services.AddOptions<FollowUpOptions>();
@@ -78,6 +102,11 @@ public sealed class IyuAIConversationsBuilder
     }
 }
 
+internal sealed class RuleSelector(Func<ConversationQuestion, string> choose) : IConversationEngineSelector
+{
+    public ValueTask<string> SelectAsync(ConversationQuestion question, IReadOnlyList<string> engines, CancellationToken cancellationToken) => new(choose(question));
+}
+
 internal sealed class ConversationsCheck(IServiceProviderIsService registered, IServiceCollection services) : IValidateOptions<ConversationsOptions>
 {
     public ValidateOptionsResult Validate(string? name, ConversationsOptions options)
@@ -87,7 +116,8 @@ internal sealed class ConversationsCheck(IServiceProviderIsService registered, I
             missing.Add($"an {nameof(IConversationStore)} (AddIyuAIConversations<TContext, TConversation, TTurn> of Iyu.AI.Conversations.EntityFrameworkCore, or your own)");
         var engines = services.Count(s => s.ServiceType == typeof(IConversationEngine));
         if (engines == 0) missing.Add("an engine that answers (AddChatEngine(...) or AddEngine<T>())");
-        if (engines > 1) missing.Add($"one engine, not {engines}");
+        if (engines > 1 && !registered.IsService(typeof(IConversationEngineSelector)))
+            missing.Add($"a way to choose among its {engines} engines (SelectEngine(...))");
         foreach (var chat in services.Select(s => s.ImplementationInstance as ChatEngineOptions).OfType<ChatEngineOptions>())
         {
             if (registered is IServiceProviderIsKeyedService keyed && keyed.IsKeyedService(typeof(IChatClient), IyuAI.KeyFor(chat.Connection))) continue;

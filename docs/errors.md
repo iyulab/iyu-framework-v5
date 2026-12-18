@@ -125,15 +125,17 @@ A refusal is ProblemDetails with a `code`:
 
 | Status | `code` | When |
 |---|---|---|
-| `400` | `invalid_body` | the body is not `{ id, question }` with a UUID and a text |
+| `400` | `invalid_body` | the body is not `{ id, question }` with a UUID and a text — or, for a rating, not `{ rating }` with `good` or `bad` |
 | `400` | `question_too_long` | the question is longer than `MaxQuestionLength` |
+| `400` | `reason_too_long` | a rating's reason is longer than `MaxRatingReasonLength` |
+| `400` | `invalid_filter` | the operator's list was asked for a `state` or a `rating` there is none of |
 | `403` | `no_owner` | the caller carries no claim that says whose conversations these are |
 | `404` | `not_found` | no such conversation or turn — or it is someone else's, or deleted |
-| `409` | `turn_running` | the conversation's last question is still being answered |
+| `409` | `turn_running` | the conversation's last question is still being answered — or the turn to rate is |
 | `409` | `turn_id_used` | the turn id was used for another question |
 | `409` | `conversation_full` | the conversation holds `MaxTurns` turns |
 
-A cross-site request is a body-less `403`, a question that is not JSON a body-less `415`.
+A cross-site request is a body-less `403`, a question or a rating that is not JSON a body-less `415`.
 
 Once a question is taken the answer is `200`, and a failure is the stream's last event, `error`, and the turn's `outcome`: the
 `AIAnswerException` codes, `timed_out` also for a turn over `TurnTimeout`, `interrupted` when the host stopped or was lost, and `error`

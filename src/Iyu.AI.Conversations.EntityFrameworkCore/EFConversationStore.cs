@@ -118,6 +118,66 @@ public sealed class EFConversationStore<TContext, TConversation, TTurn>(TContext
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.State, ConversationTurnState.Stopping), cancellationToken);
 
     /// <inheritdoc />
+    public async Task<bool> RateAsync(Guid conversationId, Guid turnId, string? rating, string? reason, CancellationToken cancellationToken = default) =>
+        await context.Set<TTurn>().IgnoreQueryFilters()
+            .Where(t => t.Id == turnId && t.ConversationId == conversationId
+                        && t.State != ConversationTurnState.Running && t.State != ConversationTurnState.Stopping)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.Rating, rating).SetProperty(t => t.RatingReason, reason), cancellationToken) > 0;
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<ConversationLogEntry>> LogAsync(ConversationLogFilter filter, int skip, int take, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        var turns = context.Set<TTurn>().AsNoTracking();
+        // Compared in one offset: a database may refuse a time written in another (PostgreSQL does).
+        if (filter.From?.ToUniversalTime() is { } from) turns = turns.Where(t => t.AskedAt >= from);
+        if (filter.To?.ToUniversalTime() is { } to) turns = turns.Where(t => t.AskedAt < to);
+        if (filter.Engine is { } engine) turns = turns.Where(t => t.Engine == engine);
+        if (filter.Outcome is { } outcome) turns = turns.Where(t => t.Outcome == outcome);
+        turns = filter.State switch
+        {
+            null => turns,
+            ConversationTurnState.Running or ConversationTurnState.Stopping =>
+                turns.Where(t => t.State == ConversationTurnState.Running || t.State == ConversationTurnState.Stopping),
+            var state => turns.Where(t => t.State == state),
+        };
+        turns = filter.Rating switch
+        {
+            null => turns,
+            ConversationLogFilter.AnyRating => turns.Where(t => t.Rating != null),
+            ConversationLogFilter.NoRating => turns.Where(t => t.Rating == null),
+            var rating => turns.Where(t => t.Rating == rating),
+        };
+        return [.. (await WithConversation(turns, filter.OwnerId).OrderByDescending(e => e.Turn.AskedAt).ThenBy(e => e.Turn.Id)
+            .Skip(skip).Take(take).ToListAsync(cancellationToken)).Select(Read)];
+    }
+
+    /// <inheritdoc />
+    public async Task<ConversationLogEntry?> FindLogEntryAsync(Guid turnId, CancellationToken cancellationToken = default) =>
+        await WithConversation(context.Set<TTurn>().AsNoTracking().Where(t => t.Id == turnId), null).FirstOrDefaultAsync(cancellationToken) is { } row ? Read(row) : null;
+
+    /// <summary>
+    /// Turns with the conversation each belongs to — joined by id, since the model need not say that one refers to the other, and past
+    /// any filter of the application's own: a conversation its owner deleted is still what was asked and answered.
+    /// </summary>
+    private IQueryable<Logged> WithConversation(IQueryable<TTurn> turns, string? ownerId)
+    {
+        var conversations = context.Set<TConversation>().AsNoTracking();
+        if (ownerId is not null) conversations = conversations.WhereKey(context, nameof(IConversationRow.OwnerId), ownerId);
+        return turns.Join(conversations, t => t.ConversationId, c => c.Id, (t, c) => new Logged { Turn = t, Conversation = c }).IgnoreQueryFilters();
+    }
+
+    // The conversation is read as the row it is: its owner may be kept in another type than the contract's text.
+    private static ConversationLogEntry Read(Logged row) => new(Read(row.Turn), row.Conversation.OwnerId, row.Conversation.DeletedAt is not null);
+
+    private sealed class Logged
+    {
+        public required TTurn Turn { get; init; }
+
+        public required TConversation Conversation { get; init; }
+    }
+
+    /// <inheritdoc />
     public async Task<bool> DeleteAsync(Guid id, string ownerId, DateTimeOffset at, CancellationToken cancellationToken = default) =>
         await Standing(ownerId).Where(c => c.Id == id).ExecuteUpdateAsync(s => s.SetProperty(c => c.DeletedAt, at), cancellationToken) > 0;
 
@@ -151,5 +211,6 @@ public sealed class EFConversationStore<TContext, TConversation, TTurn>(TContext
     private static ConversationTurn Read(TTurn row) => new(row.Id, row.ConversationId, row.Question, row.AskedAt, row.State)
     {
         ReadAs = row.ReadAs, Engine = row.Engine, Text = row.Text, Kind = row.Kind, Data = row.Data, Outcome = row.Outcome, Diagnostics = row.Diagnostics, EndedAt = row.EndedAt,
+        Rating = row.Rating, RatingReason = row.RatingReason,
     };
 }

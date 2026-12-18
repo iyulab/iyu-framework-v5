@@ -59,6 +59,10 @@ public class ConversationTurnEntity : IyuEntity, IConversationTurnRow
     public string? Diagnostics { get; set; }
 
     public DateTimeOffset? EndedAt { get; set; }
+
+    public string? Rating { get; set; }
+
+    public string? RatingReason { get; set; }
 }
 
 public class ConversationDb(DbContextOptions<ConversationDb> options) : IyuDbContext(options)
@@ -81,6 +85,15 @@ public sealed class ScriptedEngine
         (question, _, _) => Task.FromResult(new ConversationAnswer("re: " + question.Text));
 
     public List<ConversationQuestion> Asked { get; } = [];
+
+    /// <summary>A second engine, for a host that has two: it says who it is.</summary>
+    internal sealed class Other : IConversationEngine
+    {
+        public string Name => "other";
+
+        public Task<ConversationAnswer> AnswerAsync(ConversationQuestion question, IConversationProgress progress, CancellationToken cancellationToken) =>
+            Task.FromResult(new ConversationAnswer("other: " + question.Text));
+    }
 
     internal sealed class Port(ScriptedEngine script) : IConversationEngine
     {
@@ -121,7 +134,11 @@ internal sealed class ConversationTestHost : IAsyncDisposable
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
         builder.Services.AddAuthentication("Test").AddScheme<AuthenticationSchemeOptions, Caller>("Test", null);
-        builder.Services.AddAuthorization(o => o.AddPolicy("ask", p => p.RequireClaim("perm", "ask")));
+        builder.Services.AddAuthorization(o => 
+        {
+            o.AddPolicy("ask", p => p.RequireClaim("perm", "ask"));
+            o.AddPolicy("operate", p => p.RequireClaim("perm", "operate"));
+        });
         builder.Services.AddDbContext<ConversationDb>(o => o.UseSqlite(database.ConnectionString));
         // A host that writes its own API in PascalCase must not rename these routes' members.
         builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.PropertyNamingPolicy = null);
@@ -142,7 +159,8 @@ internal sealed class ConversationTestHost : IAsyncDisposable
     }
 
     public async Task<HttpResponseMessage> SendAsync(
-        HttpMethod method, string path, object? body = null, string? user = "ada", string contentType = "application/json", CancellationToken ct = default)
+        HttpMethod method, string path, object? body = null, string? user = "ada", string contentType = "application/json", CancellationToken ct = default,
+        string? perm = null)
     {
         var request = new HttpRequestMessage(method, "/ai/conversations" + path);
         if (body is not null)
@@ -151,6 +169,7 @@ internal sealed class ConversationTestHost : IAsyncDisposable
             request.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(contentType);
         }
         if (user is not null) request.Headers.Add("X-Test-Sub", user);
+        if (perm is not null) request.Headers.Add("X-Test-Perm", perm);
         return await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
     }
 

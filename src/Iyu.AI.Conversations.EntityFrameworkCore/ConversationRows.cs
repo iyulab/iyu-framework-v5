@@ -31,7 +31,9 @@ public interface IConversationRow
 
 /// <summary>
 /// One question and its answer, as the application's own table holds it. The table needs a key on <see cref="Id"/> and an index over
-/// (<see cref="ConversationId"/>, <see cref="AskedAt"/>).
+/// (<see cref="ConversationId"/>, <see cref="AskedAt"/>). A host that opens the operator's routes
+/// (<see cref="ConversationsOptions.OperatorPolicy"/>) reads the turns of every conversation by when they were asked, which an index
+/// over <see cref="AskedAt"/> alone serves.
 /// </summary>
 public interface IConversationTurnRow
 {
@@ -73,4 +75,10 @@ public interface IConversationTurnRow
 
     /// <summary>When the turn ended; null while it runs.</summary>
     DateTimeOffset? EndedAt { get; set; }
+
+    /// <summary>What the person who asked thought of the answer: one of <see cref="ConversationRating"/>, at most 8 characters; null when they did not say.</summary>
+    string? Rating { get; set; }
+
+    /// <summary>Why they rated it so; at most <see cref="ConversationsOptions.MaxRatingReasonLength"/> characters.</summary>
+    string? RatingReason { get; set; }
 }

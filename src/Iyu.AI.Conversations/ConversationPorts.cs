@@ -59,6 +59,21 @@ public interface IConversationStore
     /// </summary>
     Task RequestStopAsync(Guid conversationId, Guid turnId, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Writes what the person who asked thinks of an answer, or takes it back (<paramref name="rating"/> <see langword="null"/>), only if
+    /// the turn has ended. Answers whether it was written. The caller has found the conversation first, as its owner's.
+    /// </summary>
+    Task<bool> RateAsync(Guid conversationId, Guid turnId, string? rating, string? reason, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The turns of every owner that <paramref name="filter"/> lets through, the last asked first — those of conversations their owners
+    /// deleted included, until they are removed. For an operator: the routes give it only under <see cref="ConversationsOptions.OperatorPolicy"/>.
+    /// </summary>
+    Task<IReadOnlyList<ConversationLogEntry>> LogAsync(ConversationLogFilter filter, int skip, int take, CancellationToken cancellationToken = default);
+
+    /// <summary>One turn as an operator sees it, whoever asked; <see langword="null"/> when there is none.</summary>
+    Task<ConversationLogEntry?> FindLogEntryAsync(Guid turnId, CancellationToken cancellationToken = default);
+
     /// <summary>Marks the conversation deleted; <see langword="false"/> when there is none, it already is, or it is someone else's.</summary>
     Task<bool> DeleteAsync(Guid id, string ownerId, DateTimeOffset at, CancellationToken cancellationToken = default);
 
@@ -101,6 +116,20 @@ public sealed record ConversationAnswer(string Text)
     public JsonElement? Diagnostics { get; init; }
 }
 
+/// <summary>
+/// Says which engine answers a question, in a host that has more than one: a rule of the application's («a question about figures goes to
+/// the data»), or a call to a model. A host with one engine has no use for it and it is never asked. Resolved in the scope of the turn.
+/// </summary>
+public interface IConversationEngineSelector
+{
+    /// <summary>
+    /// Answers the name of the engine that is to answer <paramref name="question"/>: one of <paramref name="engines"/>. Any other name ends
+    /// the turn as failed with <see cref="ConversationFailure.Error"/>, as an exception does (an <see cref="AIAnswerException"/> with its
+    /// code). The question carries <see cref="ConversationQuestion.ReadAs"/> when it was rewritten: that is the one to judge.
+    /// </summary>
+    ValueTask<string> SelectAsync(ConversationQuestion question, IReadOnlyList<string> engines, CancellationToken cancellationToken);
+}
+
 /// <summary>How an engine shows its work while it answers.</summary>
 public interface IConversationProgress
 {
@@ -118,7 +147,8 @@ public interface IConversationProgress
 
 /// <summary>
 /// Answers questions. One engine answers from the application's data, another from its documents, a third just talks; the layer does
-/// not tell them apart. Resolved in a scope of the turn's own.
+/// not tell them apart. Resolved in a scope of the turn's own. A host may have several, each under a name of its own, and then says
+/// which answers a question (<see cref="IConversationEngineSelector"/>).
 /// </summary>
 public interface IConversationEngine
 {

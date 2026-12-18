@@ -129,9 +129,11 @@ someone else's, or deleted, is `404` like one that never was. `{id}` and `{turnI
 | `DELETE` | `/{id}` | — | `204`; a turn that runs is stopped |
 | `POST` | `/{id}/turns` | `{ id, question }` — `id` is the turn's | `200` `text/event-stream`; makes the conversation when there is none |
 | `POST` | `/{id}/turns/{turnId}/stop` | — | `204`, also for a turn that has ended |
+| `PUT` | `/{id}/turns/{turnId}/rating` | `{ rating, reason? }` — `rating` is `good` or `bad` | `200` the turn; replaces a rating given before |
+| `DELETE` | `/{id}/turns/{turnId}/rating` | — | `200` the turn, with no rating |
 
-A turn is `{ id, question, readAs, askedAt, state, text, kind, data, outcome, endedAt }`. `state` is `running`, `completed`, `stopped` or
-`failed`; `readAs` is the question as it was understood, when it leaned on the ones before it and was rewritten, otherwise `null`; `data` is the engine's structured part, whose shape `kind` names; `outcome` is the engine's word for how it went, or why the
+A turn is `{ id, question, readAs, askedAt, state, text, kind, data, outcome, endedAt, rating, ratingReason }`. `state` is `running`, `completed`, `stopped` or
+`failed`; `rating` is what the person who asked thought of the answer (`good`, `bad` or `null`), given once the turn has ended, however it ended; `readAs` is the question as it was understood, when it leaned on the ones before it and was rewritten, otherwise `null`; `data` is the engine's structured part, whose shape `kind` names; `outcome` is the engine's word for how it went, or why the
 turn failed ([errors.md](errors.md#conversations-iyuaiconversations)).
 
 The stream's events, each with one line of JSON as its data:
@@ -146,6 +148,19 @@ The stream's events, each with one line of JSON as its data:
 A stream that ends without `answer` or `error` was cut off, and its turn goes on: send the same request again to follow it. It is told from its beginning, so start its text over. A line that
 starts with `:` is sent while there is nothing to say, so that a proxy keeps the connection. See
 [Conversations with an AI](../README.md#conversations-with-an-ai-iyuaiconversations).
+
+**For an operator**, mapped only when `ConversationsOptions.OperatorPolicy` names a policy, which is all these two ask of a caller —
+no owner claim, and not `Policy`. Same-origin only and `Cache-Control: no-store`.
+
+| Method | Path | Success |
+|---|---|---|
+| `GET` | `/operator/turns?from=&to=&owner=&engine=&state=&outcome=&rating=&skip=&take=` | `200` `{ items: [line], more }`, every owner's turns, the last asked first; `take` is 50 unless given, at most 200 |
+| `GET` | `/operator/turns/{turnId}` | `200` the line and `endedAt`, `text`, `kind`, `data`, `diagnostics` |
+
+A line is `{ id, conversationId, ownerId, deleted, question, readAs, askedAt, state, engine, outcome, durationMs, rating, ratingReason }`.
+`from` and `to` bound when the question was asked (`to` exclusive); `rating` is `good`, `bad`, `any` (rated at all) or `none`; the others
+match exactly. `deleted` says the owner deleted the conversation since — its turns are listed until it is removed. `diagnostics` is what
+the engine kept for an operator (the statement that ran), and no other route gives it.
 
 ### An answer from data (`data-query`)
 

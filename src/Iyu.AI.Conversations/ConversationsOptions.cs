@@ -12,6 +12,15 @@ public sealed class ConversationsOptions
     /// </summary>
     public string? OwnerClaimType { get; set; }
 
+    /// <summary>
+    /// The authorization policy that opens the operator's routes — every owner's questions, answers and what ran to make them. Unset,
+    /// those routes are not mapped: what people asked may be personal, so who reads it is for the host to name.
+    /// </summary>
+    public string? OperatorPolicy { get; set; }
+
+    /// <summary>The longest reason a rating may carry, in characters.</summary>
+    public int MaxRatingReasonLength { get; set; } = 1000;
+
     /// <summary>The longest one turn may take before it ends as failed. A turn still unfinished after this was lost with its host.</summary>
     public TimeSpan TurnTimeout { get; set; } = TimeSpan.FromMinutes(5);
 
