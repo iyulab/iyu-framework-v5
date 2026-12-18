@@ -78,8 +78,9 @@ bind a section onto them itself (`services.AddOptions<T>().Bind(section)`); the 
 |---|---|
 | `Iyu.AI` | `IyuAIOptions` † |
 | `Iyu.AI.IronHive` | `IronHiveModelOptions` †, `IronHiveGuardOptions`, `IronHiveEndpointOptions` |
-| `Iyu.AI.Conversations` | `ConversationsOptions` †, `FollowUpOptions` †, `ChatEngineOptions` |
+| `Iyu.AI.Conversations` | `ConversationsOptions` †, `FollowUpOptions` †, `ChatEngineOptions`, `ModelEngineSelectorOptions` † |
 | `Iyu.AI.Conversations.DataQuery` | `DataQueryEngineOptions` |
+| `Iyu.AI.Conversations.DocumentQuery` | `DocumentQueryEngineOptions` |
 | `Iyu.BulkImport` | `IyuBulkImportOptions` † |
 | `Iyu.Data` | `IyuChangeFeedOptions` |
 | `Iyu.DataQuery` | `DataQueryOptions` †, `PostgreSqlGuardOptions` |

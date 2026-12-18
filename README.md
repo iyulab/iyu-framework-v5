@@ -247,6 +247,7 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.AI.IronHive` | `UseIronHive` — the model provider for `Iyu.AI` over IronProw and IronHive: any OpenAI-compatible service the host names, with its own address, key and model, and FluxGuard on requests and answers when the host turns it on |
 | `Iyu.AI.Conversations` | `AddIyuAIConversations` / `MapIyuAIConversations` — a person's conversations with an AI: kept, listed, opened and deleted by their owner only, each question answered by an engine you name and streamed as it is made, a turn that finishes whether or not the page is still there; assumes no storage technology |
 | `Iyu.AI.Conversations.DataQuery` | `AddDataQueryEngine` — answers those conversations from the application's data through `Iyu.DataQuery`, with follow-up questions made to stand on their own |
+| `Iyu.AI.Conversations.DocumentQuery` | `AddDocumentQueryEngine` — answers those conversations from the application's documents through `Iyu.DocumentQuery`: an answer written from the passages the person may read, citing them, and withheld when it does not keep to them |
 | `Iyu.AI.Conversations.EntityFrameworkCore` | `AddIyuAIConversations<TContext, TConversation, TTurn>` — the conversations and their turns over two tables of the application's own `DbContext` |
 | `Iyu.DataQuery` | `PostgreSqlGuard`, `AnswerEvidence`, `CodeBlock` — questions about the application's data answered from what the caller may see: a guard for the SQL a model writes, a check that an answer states only what its result holds, the code block out of a model's reply, and `AddIyuDataQuery` — the flow that joins them over the host's model connection and an engine adapter's read-only executor (see «Questions about data») |
 | `Iyu.DataQuery.PostgreSql` | `AddIyuDataQueryPostgreSql` — the PostgreSQL executor: a statement runs as a read role that can read only the registered views, in a read-only transaction with a time limit, with the caller's scope where the views read it and the statement cannot reach it; the role's bounds are checked on every run. Same line as `Iyu.DataQuery` |
@@ -3114,6 +3115,29 @@ Whatever engine answers:
 - **The engine is given the turns before** that completed, the last `HistoryTurns` (default 10).
 - **Deleting** takes a conversation out of its owner's sight at once and out of the tables after `KeepDeleted` (default 30 days; zero
   removes it at once).
+- **Answering from the application's documents** is `Iyu.AI.Conversations.DocumentQuery`, over
+  [`Iyu.DocumentQuery`](#evidence-from-documents-iyudocumentquery) set up as its section says. `Scopes` says which documents the
+  person who asks may read, and has no default: the host does not start without it.
+  ```csharp
+  .AddDocumentQueryEngine(o =>
+  {
+      o.Scopes = (caller, services, ct) => new(ScopesOf(caller));   // the keys your documents carry
+      o.Connection = "inside";                                      // the model that reads the passages; unset, the host's own
+  });
+  ```
+  The engine, named `document-query`, searches within those scopes and has a model write the answer from the passages found, each
+  statement followed by the number of its passage (`[1]`). The answer's `kind` is `document-query`; its `data` holds the passages and
+  which were cited ([docs/http-api.md](docs/http-api.md#an-answer-from-documents-document-query)). The model is sent the question
+  and the passages — the text of documents the person may read — and nothing of the turns before. An answer is withheld (`unverified`,
+  the passages shown instead) when it cites no passage, cites one it was not given, or holds a number that is in none of the passages
+  it cites: «10,000» for «10000» passes, a figure the model worked out itself does not. When nothing the person may read is close, no
+  model is asked (`no_passages`); when the model says the passages do not answer, they are shown all the same (`not_answered`). The
+  sentences of those three are `Reply`'s to say in your users' language. The scope keys and the scores are in the turn's
+  `Diagnostics` only. A follow-up question is made to stand on its own first, as for the data engine. Measured on two models over a
+  short staff handbook in Korean, the instructions as shipped: nine questions the handbook answers and six it does not, three times
+  each — all 27 answered with the figure the handbook gives, all 18 declined, on both. What is not checked: a statement without a
+  number that the passage does not make.
+  <!-- pinned-by: DocumentQueryConversationTests.An_answer_from_the_documents_cites_the_passages_it_was_written_from, DocumentQueryConversationTests.A_person_who_may_read_nothing_close_is_told_so_and_no_model_is_asked, DocumentQueryConversationTests.An_answer_that_does_not_keep_to_its_passages_is_withheld_and_the_passages_are_given, DocumentQueryConversationTests.The_sentences_that_are_not_the_models_are_the_applications_to_say, DocumentQueryConversationTests.The_host_does_not_start_without_the_documents_the_scopes_and_the_connection -->
 - **A model that chooses the engine.** `SelectEngineByModel(o => …)` is the selector that asks a model: say what each engine answers
   in your own words, and name the engine that answers when the model could not be asked, took longer than `Timeout` (10 seconds) or
   named none of them. The host does not start unless every engine is described and `Otherwise` is one of them. The model is sent the

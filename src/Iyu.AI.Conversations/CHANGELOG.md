@@ -1,11 +1,16 @@
 # Changelog — Iyu.AI.Conversations
 
-`Iyu.AI.Conversations` and its adapters (`Iyu.AI.Conversations.EntityFrameworkCore`, `Iyu.AI.Conversations.DataQuery`) are versioned on their own line, separate from the
+`Iyu.AI.Conversations` and its adapters (`Iyu.AI.Conversations.EntityFrameworkCore`, `Iyu.AI.Conversations.DataQuery`, `Iyu.AI.Conversations.DocumentQuery`) are versioned on their own line, separate from the
 other `Iyu.*` packages. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
 ### Added
+
+- `Iyu.AI.Conversations.DocumentQuery`: `AddDocumentQueryEngine(o => …)` answers conversations from the application's documents through
+  `Iyu.DocumentQuery`, within the scopes `Scopes` gives the person who asked. The answer's `kind` is `document-query`, and its `data`
+  holds the passages and which of them the answer cites. An answer that cites none, cites one it was not given or holds a number its
+  passages do not is withheld as `unverified`.
 
 - `SelectEngineByModel(o => …)`: a selector that asks a model which engine answers, from what the application says each engine
   answers. The model is sent the question and those descriptions only; a reply that names no engine, a model that cannot be asked and
