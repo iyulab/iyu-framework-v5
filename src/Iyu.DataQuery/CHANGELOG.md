@@ -5,6 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- An answer that numbers its own list («1. … 2. … 3. …») was withheld as `Unverified` when a list number was not also a number of
+  the result. The numbers of such a list, at the start of lines and counting up from one, are no longer read as the result's.
+
+### Changed
+
+- An answer that gives one row's value to another row («Meetings came to 420,000», where that is what travel spent) is withheld as
+  `Unverified`, with the number in `Unknown`. It used to pass, since the number is in the result. A sentence that names one row on the
+  way to another's value is withheld too.
+
+### Added
+
+- `AnswerEvidence.ValuesGivenToAnotherRow(answer, rows, language)`: the values an answer wrote right after the label of a row that
+  does not hold them.
+
 ## [0.4.0] - 2026-12-18
 
 ### Changed

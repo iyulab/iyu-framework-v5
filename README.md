@@ -3311,8 +3311,13 @@ var evidence = AnswerEvidence.Check(answer, new { rows, totals = AnswerEvidence.
   column's total written right after the label of one row — a text value that tells rows apart — with no other number between them. A
   total after two labels or more is the total of a list and passes. A sentence that names one row on the way to the total («with
   meetings, 605,000 in all») is caught too, and its rows are shown instead: that is the price. A label the answer writes in other
-  words than the row's (a code's meaning) is not seen.
-  <!-- pinned-by: AnswerEvidenceTests.A_total_given_to_one_row_is_named_though_every_number_is_the_results, AnswerEvidenceTests.A_sentence_that_names_one_row_on_the_way_to_the_total_is_taken_for_a_total_given_to_it -->
+  words than the row's (a code's meaning) is not seen. `AnswerEvidence.ValuesGivenToAnotherRow(answer, rows)` reads the same words for
+  one row's value written after another row's label («Meetings came to 420,000», where 420,000 is what travel spent), at the same
+  price: «more than meetings: 420,000, for travel» is caught too. A number that two rows hold passes under either, and so does one
+  that may be a count or a total. A name the result does not hold at all («dining») is not a label, and what is said of it is not
+  checked. The service asks both of every answer whose result was not cut off. The numbers of a list the answer counts itself
+  («1. … 2. … 3. …» at the start of lines) are not read as the result's.
+  <!-- pinned-by: AnswerEvidenceTests.A_total_given_to_one_row_is_named_though_every_number_is_the_results, AnswerEvidenceTests.A_sentence_that_names_one_row_on_the_way_to_the_total_is_taken_for_a_total_given_to_it, AnswerEvidenceTests.A_rows_value_given_to_another_row_is_named_though_every_number_is_the_results, AnswerEvidenceTests.A_value_said_of_its_own_row_passes, AnswerEvidenceTests.A_value_is_not_looked_for_where_the_number_may_be_something_else_or_two_rows_share_it, AnswerEvidenceTests.A_sentence_that_names_one_row_on_the_way_to_anothers_value_is_taken_for_a_value_given_to_it, AnswerEvidenceTests.The_numbers_of_a_list_the_answer_counts_itself_are_not_the_results -->
 - **`CodeBlock.Extract(reply, "sql")`** takes the one block to use out of a model's reply, whatever its fences and explanation.
 
 ## Evidence from documents (`Iyu.DocumentQuery`)

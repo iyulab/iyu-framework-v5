@@ -120,6 +120,76 @@ public sealed class AnswerEvidenceTests
         Assert.Equal(["605,000"], AnswerEvidence.TotalsGivenToOneRow("회의를 포함한 총 지출은 605,000원입니다.", rows, Ko));
     }
 
+    [Theory]
+    [InlineData("지난달에 가장 많이 쓴 분류는 회의로, 총 420,000원입니다.", "420,000")]
+    [InlineData("비품 120,000원, 회의 420,000원, 출장 65,000원입니다.", "420,000|65,000")]
+    [InlineData("회의비는 약 42만원입니다.", "42만")]
+    [InlineData("비품: 65000", "65000")]
+    public void A_rows_value_given_to_another_row_is_named_though_every_number_is_the_results(string answer, string given)
+    {
+        var rows = Rows([("category", "비품"), ("total", 120_000m)], [("category", "출장"), ("total", 420_000m)], [("category", "회의"), ("total", 65_000m)]);
+
+        Assert.True(AnswerEvidence.Check(answer, new { rows, count = rows.Count, totals = AnswerEvidence.TotalsOf(rows), counted = AnswerEvidence.CountsOf(rows) }, Ko).Ok);
+        Assert.Equal(given.Split('|'), AnswerEvidence.ValuesGivenToAnotherRow(answer, rows, Ko));
+    }
+
+    [Theory]
+    [InlineData("지난달에 가장 많이 쓴 분류는 출장으로, 총 420,000원입니다.")]
+    [InlineData("비품 120,000원, 출장 420,000원, 회의 65,000원입니다.")]
+    [InlineData("출장이 420,000원으로 가장 많고, 회의가 65,000원으로 가장 적습니다.")]
+    [InlineData("회의와 비품을 합친 것보다 많은 420,000원을 출장에 썼습니다.")]
+    [InlineData("가장 큰 금액은 420,000원입니다.")]
+    [InlineData("회의비는 6.5만원, 출장비는 42만원입니다.")]
+    [InlineData("영업 부서는 출장에 420,000원을 썼습니다.")]
+    [InlineData("회의를 포함한 3개 분류 가운데 출장이 420,000원입니다.")]
+    public void A_value_said_of_its_own_row_passes(string answer)
+    {
+        var rows = Rows(
+            [("dept", "영업"), ("category", "비품"), ("total", 120_000m)], [("dept", "영업"), ("category", "출장"), ("total", 420_000m)],
+            [("dept", "영업"), ("category", "회의"), ("total", 65_000m)]);
+
+        Assert.Empty(AnswerEvidence.ValuesGivenToAnotherRow(answer, rows, Ko));
+    }
+
+    [Fact]
+    public void A_value_is_not_looked_for_where_the_number_may_be_something_else_or_two_rows_share_it()
+    {
+        // One row; no text that tells the rows apart.
+        Assert.Empty(AnswerEvidence.ValuesGivenToAnotherRow("Meetings came to 65,000.", Rows([("category", "meeting"), ("total", 65_000m)])));
+        Assert.Empty(AnswerEvidence.ValuesGivenToAnotherRow("Day 2 came to 10.", Rows([("day", 1), ("total", 10m)], [("day", 2), ("total", 20m)])));
+        // The number is one row's value, and also the number of rows: «3» may be said of anything.
+        var counted = Rows([("kind", "open"), ("n", 1m)], [("kind", "done"), ("n", 3m)], [("kind", "late"), ("n", 2m)]);
+        Assert.Empty(AnswerEvidence.ValuesGivenToAnotherRow("Open: 3 kinds.", counted));
+        Assert.Equal(["2"], AnswerEvidence.ValuesGivenToAnotherRow("Open: 2.", counted));
+        // Two rows hold the number; the one named is one of them.
+        var same = Rows([("kind", "open"), ("n", 7m)], [("kind", "done"), ("n", 7m)], [("kind", "late"), ("n", 9m)]);
+        Assert.Empty(AnswerEvidence.ValuesGivenToAnotherRow("Done: 7.", same));
+        // A name the result does not hold is not a label: what it is said of is not known.
+        Assert.Empty(AnswerEvidence.ValuesGivenToAnotherRow("Dining came to 9.", same));
+    }
+
+    [Fact]
+    public void A_sentence_that_names_one_row_on_the_way_to_anothers_value_is_taken_for_a_value_given_to_it()
+    {
+        var rows = Rows([("category", "비품"), ("total", 120_000m)], [("category", "출장"), ("total", 420_000m)], [("category", "회의"), ("total", 65_000m)]);
+
+        // The price of the rule: the rows are shown instead of a sentence that was right.
+        Assert.Equal(["420,000"], AnswerEvidence.ValuesGivenToAnotherRow("회의보다 훨씬 많은 420,000원이 출장에 쓰였습니다.", rows, Ko));
+    }
+
+    [Fact]
+    public void The_numbers_of_a_list_the_answer_counts_itself_are_not_the_results()
+    {
+        var rows = Rows([("category", "출장"), ("total", 420_000m)], [("category", "비품"), ("total", 120_000m)], [("category", "회의"), ("total", 65_000m)], [("category", "교육"), ("total", 40_000m)]);
+        var evidence = new { rows };
+
+        Assert.True(AnswerEvidence.Check("큰 순서입니다:\n\n1. **출장** — 420,000원\n2. **비품** — 120,000원\n3. **회의** — 65,000원\n4) 교육 40,000원", evidence, Ko).Ok);
+        // A figure inside the list is still read, and so is a number that only looks like the start of one.
+        Assert.Equal(["130000"], AnswerEvidence.Check("1. 출장 420,000원\n2. 비품 130,000원", evidence, Ko).Unknown);
+        Assert.Equal(["2"], AnswerEvidence.Check("출장이 가장 많습니다.\n2. 비품 120,000원", evidence, Ko).Unknown);
+        Assert.Equal(["1", "7"], AnswerEvidence.Check("1. 출장 420,000원\n7. 비품 120,000원", evidence, Ko).Unknown);
+    }
+
     [Fact]
     public void Counts_of_a_yes_no_column_count()
     {
