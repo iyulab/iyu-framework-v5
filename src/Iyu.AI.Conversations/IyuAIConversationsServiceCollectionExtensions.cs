@@ -73,6 +73,22 @@ public sealed class IyuAIConversationsBuilder
     }
 
     /// <summary>
+    /// Chooses the engine for each question by asking a model, from what <paramref name="configure"/> says each engine answers: every
+    /// engine of the host is described, and one is named to answer when the model names none
+    /// (<see cref="ModelEngineSelectorOptions.Otherwise"/>) — the host does not start otherwise. The model is sent the question and those
+    /// descriptions only. A follow-up is judged as it was rewritten (<see cref="RewriteFollowUps"/>); without rewriting, «and last
+    /// month?» is judged by those words alone.
+    /// </summary>
+    public IyuAIConversationsBuilder SelectEngineByModel(Action<ModelEngineSelectorOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        Services.AddOptions<ModelEngineSelectorOptions>().Configure(configure).ValidateOnStart();
+        Services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<ModelEngineSelectorOptions>, ModelEngineSelectorCheck>());
+        Services.TryAddEnumerable(ServiceDescriptor.Singleton<IEngineNamesCheck, ModelEngineSelectorNames>());
+        return SelectEngine<ModelEngineSelector>();
+    }
+
+    /// <summary>
     /// Makes a question that leans on the ones before it («and last month?») stand on its own before the engine is asked, with one call to
     /// a model — for an engine that answers one question at a time. The engine is given it as <see cref="ConversationQuestion.ReadAs"/>, and
     /// the page is told. The first question of a conversation is never rewritten.

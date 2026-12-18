@@ -23,6 +23,7 @@ public sealed class DataQueryConversationTests
     private readonly List<(string Connection, string Purpose, string Said)> _calls = [];
 
     private Func<string, string> _followUp = said => said;
+    private Func<string, string> _engine = _ => "{\"engine\": \"chat\"}";
     private string _sql = $"```sql\n{Sql}\n```";
     private string _answer = "Travel came to 1350000.";
     private string _split = "{\"questions\": []}";
@@ -57,6 +58,7 @@ public sealed class DataQueryConversationTests
             FollowUpReader.Purpose => _followUp(turn.Messages[^1].Text) is var said && said.StartsWith("raw:", StringComparison.Ordinal)
                 ? said[4..]
                 : System.Text.Json.JsonSerializer.Serialize(new { question = said }),
+            ModelEngineSelector.Purpose => _engine(turn.Messages[^1].Text),
             DataQueryService.SqlPurpose => _sql,
             DataQueryService.SplitPurpose => _split,
             _ => _answer,
@@ -110,6 +112,82 @@ public sealed class DataQueryConversationTests
         Assert.Contains("Thanks, and hello\nHello to you.\nStill there?", talks[1].Said);
         Assert.All(talks, talk => Assert.Equal(include, talk.Said.Contains("1350000", StringComparison.Ordinal)));
         Assert.All(talks, talk => Assert.Equal(include, talk.Said.Contains("Spending by category?", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task A_model_asked_which_engine_answers_is_sent_the_question_and_the_descriptions_and_no_answer()
+    {
+        // No question here leans on the one before it, so none is rewritten.
+        _followUp = _ => "";
+        _engine = said => said.StartsWith("Spending", StringComparison.Ordinal) ? "Sure: {\"engine\": \"data-query\"}"
+            : said.StartsWith("Hello", StringComparison.Ordinal) ? "{\"engine\": \"chat\"}"
+            : said.StartsWith("Nobody", StringComparison.Ordinal) ? "{\"engine\": \"documents\"}"
+            : said.StartsWith("Broken", StringComparison.Ordinal) ? throw new InvalidOperationException("the model is away")
+            : "I would rather not say.";
+        await using var host = await StartAsync(layer: b => b
+            .AddChatEngine()
+            .SelectEngineByModel(o =>
+            {
+                o.Connection = "outside";
+                o.Engine("data-query", "Figures from the ledger:\nspending by category.").Engine("chat", "Greetings and small talk.");
+                o.Otherwise = "data-query";
+            }));
+        var conversation = Guid.NewGuid();
+
+        var counted = (await AskAsync(host, conversation, "Spending by category?"))[^1].Data;
+        _answer = "Hello to you.";
+        var talked = (await AskAsync(host, conversation, "Hello there"))[^1].Data;
+        _answer = "Travel came to 1350000.";
+        // A name that is no engine's, a reply that names none, and a model that cannot be asked all go to the engine named for that.
+        await AskAsync(host, conversation, "Nobody answers this");
+        await AskAsync(host, conversation, "Unclear");
+        await AskAsync(host, conversation, "Broken line");
+
+        Assert.Equal(("data-query", "Hello to you."), ((string?)counted["kind"], (string?)talked["text"]));
+        Assert.Equal(["data-query", "chat", "data-query", "data-query", "data-query"], await host.DbAsync(db => db.Turns.OrderBy(t => t.AskedAt).Select(t => t.Engine).ToListAsync()));
+        List<(string Connection, string Purpose, string Said)> asked;
+        lock (_calls) asked = [.. _calls.Where(c => c.Purpose == ModelEngineSelector.Purpose)];
+        Assert.Equal(5, asked.Count);
+        Assert.All(asked, call => Assert.Equal("outside", call.Connection));
+        Assert.Contains("- data-query: Figures from the ledger: spending by category.\n- chat: Greetings and small talk.\n", asked[1].Said);
+        Assert.EndsWith("\nHello there", asked[1].Said);
+        // The turn before was answered from the data: neither its answer nor its question goes to the model that chooses.
+        Assert.All(asked.Skip(1), call => Assert.DoesNotContain("1350000", call.Said));
+        Assert.All(asked.Skip(1), call => Assert.DoesNotContain("Spending by category?", call.Said));
+    }
+
+    [Fact]
+    public async Task A_follow_up_is_judged_by_the_model_as_it_was_rewritten()
+    {
+        _followUp = said => said.EndsWith("And travel?", StringComparison.Ordinal) ? "Spending on travel?" : "";
+        _engine = said => said == "Spending on travel?" || said == "Spending by category?" ? "{\"engine\": \"data-query\"}" : "{\"engine\": \"chat\"}";
+        await using var host = await StartAsync(layer: b => b.AddChatEngine().SelectEngineByModel(o =>
+        {
+            o.Engine("data-query", "Figures.").Engine("chat", "Talk.");
+            o.Otherwise = "chat";
+        }));
+        var conversation = Guid.NewGuid();
+
+        await AskAsync(host, conversation, "Spending by category?");
+        var second = (await AskAsync(host, conversation, "And travel?"))[^1].Data;
+
+        Assert.Equal(("Spending on travel?", "data-query"), ((string?)second["readAs"], (string?)second["kind"]));
+    }
+
+    [Fact]
+    public async Task A_host_that_asks_a_model_which_engine_answers_does_not_start_unless_every_engine_is_described()
+    {
+        async Task<string> Refusal(Action<ModelEngineSelectorOptions> configure) =>
+            (await Assert.ThrowsAnyAsync<Exception>(() => StartAsync(layer: b => b.AddChatEngine().SelectEngineByModel(configure)))).Message;
+
+        Assert.Contains("Otherwise, the engine that answers when the model names none", await Refusal(o => o.Engine("data-query", "Figures.").Engine("chat", "Talk.")));
+        Assert.Contains("what \"chat\" answers", await Refusal(o => { o.Engine("data-query", "Figures."); o.Otherwise = "chat"; }));
+        Assert.Contains("an engine of the host for \"documents\"", await Refusal(o => { o.Engine("data-query", "Figures.").Engine("chat", "Talk.").Engine("documents", "Papers."); o.Otherwise = "chat"; }));
+        Assert.Contains("as Otherwise, not \"nobody\"", await Refusal(o => { o.Engine("data-query", "Figures.").Engine("chat", "Talk."); o.Otherwise = "nobody"; }));
+        Assert.Contains("\"small\"", await Refusal(o => { o.Engine("data-query", "Figures.").Engine("chat", "Talk."); o.Otherwise = "chat"; o.Connection = "small"; }));
+
+        // A rule named after it takes its place: the host's engines are then no business of the model's.
+        await using var ruled = await StartAsync(layer: b => b.AddChatEngine().SelectEngineByModel(o => { o.Engine("chat", "Talk."); o.Otherwise = "chat"; }).SelectEngine(_ => "chat"));
     }
 
     [Fact]
