@@ -3133,19 +3133,24 @@ Whatever engine answers:
   it cites: «10,000» for «10000» passes, a figure the model worked out itself does not. When nothing the person may read is close, no
   model is asked (`no_passages`); when the model says the passages do not answer, they are shown all the same (`not_answered`). The
   sentences of those three are `Reply`'s to say in your users' language. The scope keys and the scores are in the turn's
-  `Diagnostics` only. A follow-up question is made to stand on its own first, as for the data engine. Measured on two models over a
-  short staff handbook in Korean, the instructions as shipped: nine questions the handbook answers and six it does not, three times
-  each — all 27 answered with the figure the handbook gives, all 18 declined, on both. What is not checked: a statement without a
-  number that the passage does not make.
-  <!-- pinned-by: DocumentQueryConversationTests.An_answer_from_the_documents_cites_the_passages_it_was_written_from, DocumentQueryConversationTests.A_person_who_may_read_nothing_close_is_told_so_and_no_model_is_asked, DocumentQueryConversationTests.An_answer_that_does_not_keep_to_its_passages_is_withheld_and_the_passages_are_given, DocumentQueryConversationTests.The_sentences_that_are_not_the_models_are_the_applications_to_say, DocumentQueryConversationTests.The_host_does_not_start_without_the_documents_the_scopes_and_the_connection -->
+  `Diagnostics` only. A follow-up question is made to stand on its own first, as for the data engine. A list the answer numbers itself («1. … 2. …») is
+  not taken for figures; a total the model worked out («three days of meals») is withheld, since no passage holds it. Measured is the
+  writing of the answer from passages that were given, not the search, which is your index's: on two models, over a short staff
+  handbook in Korean, the instructions as shipped, nine questions the handbook answers and six it does not, three times each — all 27
+  answered with the figure the handbook gives, all 18 declined, on both; and of eight requests for lists and summaries, three times
+  each, none was withheld but the worked-out total. What is not checked: a statement without a number that the passage does not make.
+  The passages an answer showed are kept with the turn, as they were then: a document that is later removed or moved out of the
+  person's scope stays readable in that conversation until it is deleted.
+  <!-- pinned-by: DocumentQueryConversationTests.An_answer_from_the_documents_cites_the_passages_it_was_written_from, DocumentQueryConversationTests.A_person_who_may_read_nothing_close_is_told_so_and_no_model_is_asked, DocumentQueryConversationTests.An_answer_that_does_not_keep_to_its_passages_is_withheld_and_the_passages_are_given, DocumentQueryConversationTests.The_sentences_that_are_not_the_models_are_the_applications_to_say, DocumentQueryConversationTests.The_host_does_not_start_without_the_documents_the_scopes_and_the_connection, DataQueryConversationTests.Three_engines_under_a_model_that_chooses_each_see_only_what_is_theirs -->
 - **A model that chooses the engine.** `SelectEngineByModel(o => …)` is the selector that asks a model: say what each engine answers
   in your own words, and name the engine that answers when the model could not be asked, took longer than `Timeout` (10 seconds) or
   named none of them. The host does not start unless every engine is described and `Otherwise` is one of them. The model is sent the
   question — as it was rewritten, where it was — and your descriptions, through the connection you name or the host's own: no
   earlier question, no answer, nothing an engine read from your data. Which way it errs is not all the same: a question about your
   figures that reaches an engine that only talks is answered from nothing, so make `Otherwise` the engine that checks what it says or
-  declines, and say of the talking engine that it sees none of your data. Measured on two models with three engines described in a
-  line each: 26 questions the wording was never tried on, five times each, all 130 sent to the engine meant, on both. Your
+  declines, and say of the talking engine that it sees none of your data. Measured on two models with three engines (`data-query`,
+  `document-query`, `chat`) described in a line each: 26 questions the wording was never tried on, five times each, all 130 sent to
+  the engine meant by the model's own reply, on both. Your
   descriptions decide how yours fares — an operator's list by `engine` shows where questions went. Without `RewriteFollowUps`, «and
   last month?» is judged by those words alone.
   <!-- pinned-by: DataQueryConversationTests.A_model_asked_which_engine_answers_is_sent_the_question_and_the_descriptions_and_no_answer, DataQueryConversationTests.A_follow_up_is_judged_by_the_model_as_it_was_rewritten, DataQueryConversationTests.A_host_that_asks_a_model_which_engine_answers_does_not_start_unless_every_engine_is_described -->

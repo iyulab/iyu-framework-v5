@@ -118,7 +118,7 @@ machine or a host in `AllowHttpHosts`). See [Connecting a model](../README.md#co
 
 ## Conversations (`Iyu.AI.Conversations`, `Iyu.AI.Conversations.EntityFrameworkCore`, `Iyu.AI.Conversations.DataQuery`, `Iyu.AI.Conversations.DocumentQuery`)
 
-One engine answers a question; a host with several says which, and an answer is never put together from two. A model asked to choose is sent the question alone, so without rewriting a follow-up is judged by its own words. An answer from documents is checked for the passages it cites and for its numbers, not for what it says in words. A question is at most 4,000 characters, a conversation at most 200 turns and a turn at
+One engine answers a question; a host with several says which, and an answer is never put together from two. A model asked to choose is sent the question alone, so without rewriting a follow-up is judged by its own words. An answer from documents is checked for the passages it cites and for its numbers, not for what it says in words, and a figure it worked out from them is withheld. The passages it showed are kept with the turn as they were then, also after the document is removed or the person may no longer read it. A question is at most 4,000 characters, a conversation at most 200 turns and a turn at
 most 5 minutes unless the options say otherwise. The search looks in titles only. A conversation is one person's: it cannot be shared,
 renamed or given back after it is deleted. A page served by another process than the one that answers is told the end of the turn, not
 the text on the way, and a stop it is asked for takes up to a second to arrive. While a turn runs its row is read once a second.

@@ -131,6 +131,11 @@ public sealed class DocumentQueryConversationTests
     [InlineData("""{"answered": true, "answer": "Up to 150,000 a night [1]."}""", "unverified", null)]
     [InlineData("""{"answered": true, "answer": "Up to 30,000 a night [1]."}""", "unverified", null)]
     [InlineData("It is 120,000 a night [1].", "unverified", null)]
+    // The numbers of the answer's own list are not figures; a figure inside the list still is.
+    [InlineData("""{"answered": true, "answer": "1. Lodging: up to 120,000 a night [1].\n2. Meals: up to 30,000 a day [2]."}""", "answered", "1. Lodging: up to 120,000 a night [1].\n2. Meals: up to 30,000 a day [2].")]
+    [InlineData("""{"answered": true, "answer": "1) Lodging: up to 120,000 a night [1]. 2) Meals: up to 30,000 a day [2]."}""", "answered", "1) Lodging: up to 120,000 a night [1]. 2) Meals: up to 30,000 a day [2].")]
+    [InlineData("""{"answered": true, "answer": "1. Lodging: up to 150,000 a night [1].\n2. Meals: up to 30,000 a day [2]."}""", "unverified", null)]
+    [InlineData("""{"answered": true, "answer": "Lodging is 120,000 [1]. Meals are 30,000 for 2. [2]"}""", "unverified", null)]
     [InlineData("""{"answered": true, "answer": "Up to 120000 a night [1], and meals up to 30,000 a day [2]."}""", "answered", "Up to 120000 a night [1], and meals up to 30,000 a day [2].")]
     public async Task An_answer_that_does_not_keep_to_its_passages_is_withheld_and_the_passages_are_given(string reply, string outcome, string? text)
     {
@@ -140,7 +145,7 @@ public sealed class DocumentQueryConversationTests
         var turn = await AskAsync(host, Guid.NewGuid(), "How much is paid for lodging a night and meals a day?");
 
         Assert.Equal(("completed", outcome), ((string?)turn["state"], (string?)turn["outcome"]));
-        Assert.Equal(text ?? "The answer could not be checked against the documents. The passages found are shown.", (string?)turn["text"]);
+        Assert.Equal((text ?? "The answer could not be checked against the documents. The passages found are shown.").Replace("\\n", "\n"), (string?)turn["text"]);
         Assert.Equal(2, turn["data"]!["citations"]!.AsArray().Count);
         // What the model wrote and was not let through reaches nobody but the operator's note of why.
         if (outcome == "unverified") Assert.DoesNotContain("150,000", turn.ToJsonString());

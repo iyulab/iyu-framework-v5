@@ -113,7 +113,7 @@ internal sealed partial class DocumentQueryConversationEngine(
         // A number is the part of an answer a person acts on. One that is in none of the passages the answer cites — nor in the
         // question — is the model's own.
         var known = Numbers(asked + "\n" + string.Join('\n', cited.Select(n => found[n - 1].Title + "\n" + found[n - 1].Heading + "\n" + found[n - 1].Content)));
-        string[] unknown = [.. Numbers(Marks().Replace(text, " ")).Where(n => !known.Contains(n)).Order(StringComparer.Ordinal)];
+        string[] unknown = [.. Numbers(WithoutListNumbers(Marks().Replace(text, " "))).Where(n => !known.Contains(n)).Order(StringComparer.Ordinal)];
         if (unknown.Length > 0)
         {
             logger.LogInformation("An answer from the documents held {Count} number(s) that the passages it cites do not; it is withheld.", unknown.Length);
@@ -184,6 +184,24 @@ internal sealed partial class DocumentQueryConversationEngine(
     /// <summary>The numbers of a text, as their digits: «10,000» and «10000» are one number.</summary>
     private static HashSet<string> Numbers(string text) =>
         [.. Digits().Matches(text).Select(m => m.Value.Replace(",", "", StringComparison.Ordinal).TrimEnd('.'))];
+
+    /// <summary>
+    /// The text without the numbers that only count its own list («1. … 2. … 3. …»): they say nothing about the documents. A number is
+    /// one of them when it stands before a full stop or a bracket, and they count up from one, two of them at least.
+    /// </summary>
+    private static string WithoutListNumbers(string text)
+    {
+        List<Group> counted = [];
+        foreach (Match m in ListNumbers().Matches(text))
+            if (int.Parse(m.Groups[1].ValueSpan, System.Globalization.CultureInfo.InvariantCulture) == counted.Count + 1) counted.Add(m.Groups[1]);
+        if (counted.Count < 2) return text;
+        var without = new StringBuilder(text);
+        for (var i = counted.Count - 1; i >= 0; i--) without.Remove(counted[i].Index, counted[i].Length);
+        return without.ToString();
+    }
+
+    [GeneratedRegex(@"(?<=^|\s)(\d{1,2})[.)](?=\s)", RegexOptions.Multiline)]
+    private static partial Regex ListNumbers();
 
     [GeneratedRegex(@"\[(\d{1,3})\]")]
     private static partial Regex Marks();
