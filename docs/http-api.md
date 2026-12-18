@@ -179,7 +179,8 @@ What `Iyu.AI.Conversations.DataQuery` answers. `kind` is `data-query` and `data`
 
 All of them end the turn as `completed`. Its stages are `question` (`detail`: the question as it was understood), and `split`, `branch`, `shortcut`, `sql`, `guard`,
 `period`, `rewrite`, `run` (`detail`: the number of rows), `answer` and `check`; a stage that is not listed may be added, so a page shows
-the ones it has words for.
+the ones it has words for. `answer` and `check` come a second time when the answer stated a number the result does not hold and is written
+once more.
 
 ### An answer from documents (`document-query`)
 

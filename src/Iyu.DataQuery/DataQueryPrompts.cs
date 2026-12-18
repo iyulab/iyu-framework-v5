@@ -166,6 +166,16 @@ public class DataQueryPrompts
         return [.. context.Views.Select(v => v.Label).Distinct(StringComparer.Ordinal)];
     }
 
+    /// <summary>The follow-up that asks for the answer again, because it stated numbers the result does not hold.</summary>
+    /// <param name="unknown">The numbers, as the check read them.</param>
+    public virtual string AnswerRewrite(IReadOnlyList<string> unknown)
+    {
+        ArgumentNullException.ThrowIfNull(unknown);
+        return "That answer states numbers the result does not hold: " + string.Join(", ", unknown) + ". Write it again without them: only "
+            + "numbers that appear in the result or the totals given, each said of the row it belongs to. Do not work out differences, sums, "
+            + "shares or averages; to compare, state each figure as it is.";
+    }
+
     /// <summary>The answer when the statement found no rows — said without the model.</summary>
     public virtual string EmptyAnswer(DataQueryContext context) => "No data matches the question.";
 

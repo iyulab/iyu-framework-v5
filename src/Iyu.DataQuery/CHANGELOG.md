@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- An answer that states a number the result does not hold is asked for once more before it is withheld: the model is told which
+  numbers and writes it again, and the new answer is checked like the first. One more model call for such an answer, none for the
+  others. An answer that gives a number to the wrong row is withheld at once, as before. `DataQueryOptions.AnswerRewrites = 0` keeps
+  the old behaviour. The stages `answer` and `check` are reported a second time, the first `check` with the detail `rewrite`.
+
+### Added
+
+- `DataQueryOptions.AnswerRewrites` (default 1) and `DataQueryPrompts.AnswerRewrite(unknown)`, the follow-up it sends.
+
 ## [0.5.0] - 2026-12-18
 
 ### Fixed

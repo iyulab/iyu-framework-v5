@@ -48,6 +48,7 @@ internal sealed class DataQueryRegistrationCheck(IServiceProviderIsService servi
         if (!services.IsService(typeof(IDataQueryExecutor))) missing.Add(nameof(IDataQueryExecutor) + " (an engine adapter)");
         if (!services.IsService(typeof(IDataViewAccess))) missing.Add(nameof(IDataViewAccess));
         if (options.Rewrites < 0) missing.Add("Rewrites of zero or more");
+        if (options.AnswerRewrites < 0) missing.Add("AnswerRewrites of zero or more");
         if (options.RowsInAnswerPrompt < 1) missing.Add("RowsInAnswerPrompt of one or more");
         return missing.Count == 0
             ? ValidateOptionsResult.Success
