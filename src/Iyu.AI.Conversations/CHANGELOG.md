@@ -5,6 +5,8 @@ other `Iyu.*` packages. Format: [Keep a Changelog](https://keepachangelog.com/en
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
 ### Added
 
 - `Iyu.AI.Conversations.DataQuery`: `AddDataQueryEngine()` answers conversations from the application's data through `Iyu.DataQuery`. The
