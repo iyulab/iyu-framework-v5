@@ -10,6 +10,7 @@
   <Project Path="src/Iyu.AI.IronHive/Iyu.AI.IronHive.csproj" />
   <Project Path="src/Iyu.AI.Conversations/Iyu.AI.Conversations.csproj" />
   <Project Path="src/Iyu.AI.Conversations.DataQuery/Iyu.AI.Conversations.DataQuery.csproj" />
+  <Project Path="src/Iyu.AI.Conversations.DocumentQuery/Iyu.AI.Conversations.DocumentQuery.csproj" />
   <Project Path="src/Iyu.AI.Conversations.EntityFrameworkCore/Iyu.AI.Conversations.EntityFrameworkCore.csproj" />
   <Project Path="src/Iyu.DataQuery/Iyu.DataQuery.csproj" />
   <Project Path="src/Iyu.DataQuery.PostgreSql/Iyu.DataQuery.PostgreSql.csproj" />

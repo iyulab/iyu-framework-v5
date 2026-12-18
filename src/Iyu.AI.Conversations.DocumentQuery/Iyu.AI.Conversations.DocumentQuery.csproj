@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>The engine that answers an Iyu.AI.Conversations conversation from the application's documents through Iyu.DocumentQuery: passages found within what the person may read, an answer written from them and checked against them, and the passages it cites given with it.</Description>
+    <PackageTags>iyu;ai;llm;chat;conversation;rag</PackageTags>
+    <RootNamespace>Iyu.AI.Conversations.DocumentQuery</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Iyu.AI.Conversations\Iyu.AI.Conversations.csproj" />
+    <ProjectReference Include="..\Iyu.DocumentQuery\Iyu.DocumentQuery.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Iyu.Tests" />
+  </ItemGroup>
+
+</Project>

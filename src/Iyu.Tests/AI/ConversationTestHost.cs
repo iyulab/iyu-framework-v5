@@ -204,6 +204,13 @@ internal sealed class ConversationTestHost : IAsyncDisposable
         return null;
     }
 
+    /// <summary>Runs <paramref name="work"/> in a scope of the host's services.</summary>
+    public async Task ScopeAsync(Func<IServiceProvider, Task> work)
+    {
+        await using var scope = App.Services.CreateAsyncScope();
+        await work(scope.ServiceProvider);
+    }
+
     public async Task<T> DbAsync<T>(Func<ConversationDb, Task<T>> read)
     {
         using var scope = App.Services.CreateScope();

@@ -181,6 +181,19 @@ All of them end the turn as `completed`. Its stages are `question` (`detail`: th
 `period`, `rewrite`, `run` (`detail`: the number of rows), `answer` and `check`; a stage that is not listed may be added, so a page shows
 the ones it has words for.
 
+### An answer from documents (`document-query`)
+
+What `Iyu.AI.Conversations.DocumentQuery` answers. `kind` is `document-query` and `data` is
+
+| Member | What |
+|---|---|
+| `outcome` | `answered`, `no_passages` (nothing the person may read is close; `citations` is empty), `not_answered` (the passages found do not answer the question) or `unverified` (the text was withheld: show the passages) |
+| `citations` | the passages found, in the order the answer numbers them: `{ n, documentId, title, heading, content }`, `heading` `null` where the passage has none |
+| `cited` | the numbers the answer's text cites as `[n]`; empty unless `outcome` is `answered` or the answer was withheld for a number |
+
+All of them end the turn as `completed`. The answer's `text` marks each statement with `[n]`, the `n` of a citation. Its stages are
+`search`, `answer` (`detail`: the number of passages) and `check`.
+
 ## Reports and chat (`Iyu.VaultAI`)
 
 Off while `VaultAI:Url` is empty. Guarded by `AuthorizationPolicy`, or any signed-in user, unless
