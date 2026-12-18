@@ -113,7 +113,13 @@ internal sealed class ConversationService(IConversationStore store, Conversation
     {
         var found = await store.LogAsync(filter, skip, take + 1, ct);
         var items = new List<ConversationLogEntry>();
-        foreach (var entry in found.Take(take)) items.Add(entry with { Turn = await AsItStandsAsync(entry.Turn, ct) });
+        foreach (var entry in found.Take(take))
+        {
+            var turn = await AsItStandsAsync(entry.Turn, ct);
+            // A turn found as running whose host was lost has just been ended: it is not what was asked for.
+            if (filter.State is not null && ConversationTurnState.IsUnderWay(entry.Turn.State) && !ConversationTurnState.IsUnderWay(turn.State)) continue;
+            items.Add(entry with { Turn = turn });
+        }
         return (items, found.Count > take);
     }
 

@@ -748,6 +748,8 @@ public sealed class ConversationRoutesTests
             return await db.SaveChangesAsync();
         });
 
+        using (var running = await host.SendAsync(HttpMethod.Get, "/operator/turns?state=running", user: null, perm: "operate"))
+            Assert.Empty(JsonNode.Parse(await running.Content.ReadAsStringAsync())!["items"]!.AsArray());
         using var response = await host.SendAsync(HttpMethod.Get, "/operator/turns", user: null, perm: "operate");
         var line = JsonNode.Parse(await response.Content.ReadAsStringAsync())!["items"]![0]!;
 

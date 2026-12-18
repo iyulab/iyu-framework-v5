@@ -110,7 +110,7 @@ public sealed record ConversationLogFilter
     /// <summary>In <see cref="Rating"/>: the turns nobody rated.</summary>
     public const string NoRating = "none";
 
-    /// <summary>Asked at or after this.</summary>
+    /// <summary>Asked at or after this. A store compares it as the instant it is, whatever offset it is written in.</summary>
     public DateTimeOffset? From { get; init; }
 
     /// <summary>Asked before this.</summary>

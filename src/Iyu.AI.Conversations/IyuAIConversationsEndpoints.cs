@@ -199,8 +199,7 @@ public static class IyuAIConversationsEndpoints
 
         var filter = new ConversationLogFilter
         {
-            // In one offset: a database may refuse to compare with a time written in another.
-            From = from?.ToUniversalTime(), To = to?.ToUniversalTime(), OwnerId = Given(owner), Engine = Given(engine), State = state, Outcome = Given(outcome), Rating = rating,
+            From = from, To = to, OwnerId = Given(owner), Engine = Given(engine), State = state, Outcome = Given(outcome), Rating = rating,
         };
         var (items, more) = await service.LogAsync(filter, Math.Max(skip, 0), Math.Clamp(take, 1, 200), http.RequestAborted);
         return Json(new { items = items.Select(ConversationWire.Line), more });

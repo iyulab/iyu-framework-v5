@@ -18,6 +18,7 @@ other `Iyu.*` packages. Format: [Keep a Changelog](https://keepachangelog.com/en
   `ConversationsOptions.OperatorPolicy` names the policy that opens them.
 - Several engines in one host: `SelectEngine(question => name)` or `SelectEngine<T>()` (`IConversationEngineSelector`) says which
   answers each question. A host with more than one engine and no selector does not start, nor does one with two engines under one name.
+  The engine that talks gives its model only the turns it answered itself; `ChatEngineOptions.IncludeOtherEngines` gives it the others' too.
 
 ### Changed
 

@@ -3118,8 +3118,11 @@ Whatever engine answers:
   under its own `Name`, and says which answers a question: `SelectEngine(question => …)` for a rule, or `SelectEngine<T>()` for an
   `IConversationEngineSelector` of your own — one that asks a model, say. It is given the question (as it was rewritten, where it
   was) and who asks, and answers an engine's name; any other name fails the turn. The engine that answered is kept with the turn. A
-  host with one engine is never asked.
-  <!-- pinned-by: ConversationRoutesTests.A_host_with_several_engines_says_which_answers_each_question, ConversationRoutesTests.A_host_with_one_engine_is_never_asked_which -->
+  host with one engine is never asked. Every engine is handed the turns before, whoever answered them; the one that talks gives its
+  model only the turns it answered itself, since another engine's answer may hold what it read from your data and the talking
+  engine's connection may not be one that is to see it — `AddChatEngine(o => o.IncludeOtherEngines = true)` when it may. A follow-up
+  is rewritten before the engine is chosen, so the selector judges a question that stands on its own.
+  <!-- pinned-by: ConversationRoutesTests.A_host_with_several_engines_says_which_answers_each_question, ConversationRoutesTests.A_host_with_one_engine_is_never_asked_which, DataQueryConversationTests.Beside_an_engine_that_talks_an_answer_from_the_data_reaches_its_model_only_when_the_host_says_so -->
   ```csharp
   builder.Services.AddIyuAIConversations<AppDbContext, Conversation, ConversationTurn>()
       .AddDataQueryEngine()                                                         // "data-query"

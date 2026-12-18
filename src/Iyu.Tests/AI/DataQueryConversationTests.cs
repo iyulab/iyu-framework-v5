@@ -85,6 +85,33 @@ public sealed class DataQueryConversationTests
         return await ConversationTestHost.EventsAsync(response);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Beside_an_engine_that_talks_an_answer_from_the_data_reaches_its_model_only_when_the_host_says_so(bool include)
+    {
+        await using var host = await StartAsync(layer: b => b
+            .AddChatEngine(o => o.IncludeOtherEngines = include)
+            .SelectEngine(question => question.Text.StartsWith("Spending", StringComparison.Ordinal) ? "data-query" : "chat"));
+        var conversation = Guid.NewGuid();
+
+        var counted = (await AskAsync(host, conversation, "Spending by category?"))[^1].Data;
+        _answer = "Hello to you.";
+        var talked = (await AskAsync(host, conversation, "Thanks, and hello"))[^1].Data;
+        var again = (await AskAsync(host, conversation, "Still there?"))[^1].Data;
+
+        Assert.Equal(("data-query", "Travel came to 1350000."), ((string?)counted["kind"], (string?)counted["text"]));
+        Assert.Equal((null, "Hello to you."), ((string?)talked["kind"], (string?)talked["text"]));
+        Assert.Equal(["data-query", "chat", "chat"], await host.DbAsync(db => db.Turns.OrderBy(t => t.AskedAt).Select(t => t.Engine).ToListAsync()));
+        List<(string Connection, string Purpose, string Said)> talks;
+        lock (_calls) talks = [.. _calls.Where(c => c.Purpose == ChatConversationEngine.Purpose)];
+        Assert.Equal(2, talks.Count);
+        // What the talking engine said before is the conversation its model is given; what the data engine read is, only when the host says so.
+        Assert.Contains("Thanks, and hello\nHello to you.\nStill there?", talks[1].Said);
+        Assert.All(talks, talk => Assert.Equal(include, talk.Said.Contains("1350000", StringComparison.Ordinal)));
+        Assert.All(talks, talk => Assert.Equal(include, talk.Said.Contains("Spending by category?", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public async Task An_answer_carries_its_rows_and_the_statement_reaches_only_the_table()
     {

@@ -129,8 +129,9 @@ public sealed class EFConversationStore<TContext, TConversation, TTurn>(TContext
     {
         ArgumentNullException.ThrowIfNull(filter);
         var turns = context.Set<TTurn>().AsNoTracking();
-        if (filter.From is { } from) turns = turns.Where(t => t.AskedAt >= from);
-        if (filter.To is { } to) turns = turns.Where(t => t.AskedAt < to);
+        // Compared in one offset: a database may refuse a time written in another (PostgreSQL does).
+        if (filter.From?.ToUniversalTime() is { } from) turns = turns.Where(t => t.AskedAt >= from);
+        if (filter.To?.ToUniversalTime() is { } to) turns = turns.Where(t => t.AskedAt < to);
         if (filter.Engine is { } engine) turns = turns.Where(t => t.Engine == engine);
         if (filter.Outcome is { } outcome) turns = turns.Where(t => t.Outcome == outcome);
         turns = filter.State switch
