@@ -178,7 +178,7 @@ internal sealed class ConversationTurnRunner(
             ?? throw new InvalidOperationException($"The engine selector chose \"{chosen}\", which is none of the host's engines: {string.Join(", ", names)}.");
     }
 
-    /// <summary>Two engines under one name cannot be chosen between: the host does not start.</summary>
+    /// <summary>Two engines under one name cannot be chosen between, nor engines a selector was not told of: the host does not start.</summary>
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
         await using (var scope = scopes.CreateAsyncScope())
@@ -186,6 +186,11 @@ internal sealed class ConversationTurnRunner(
             var twice = scope.ServiceProvider.GetServices<IConversationEngine>().GroupBy(e => e.Name).Where(same => same.Count() > 1).Select(same => same.Key).ToList();
             if (twice.Count > 0)
                 throw new InvalidOperationException($"AddIyuAIConversations needs each engine under a name of its own; more than one is named {string.Join(", ", twice.Select(n => $"\"{n}\""))}.");
+            string[] names = [.. scope.ServiceProvider.GetServices<IConversationEngine>().Select(e => e.Name)];
+            // Only the selector in use is asked: one that was registered and then replaced has nothing to say of the host.
+            if (names.Length > 1 && scope.ServiceProvider.GetService<IConversationEngineSelector>() is ModelEngineSelector)
+                foreach (var check in scope.ServiceProvider.GetServices<IEngineNamesCheck>())
+                    if (check.Check(names) is { } wrong) throw new InvalidOperationException(wrong);
         }
         await base.StartAsync(cancellationToken);
     }

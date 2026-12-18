@@ -3114,9 +3114,29 @@ Whatever engine answers:
 - **The engine is given the turns before** that completed, the last `HistoryTurns` (default 10).
 - **Deleting** takes a conversation out of its owner's sight at once and out of the tables after `KeepDeleted` (default 30 days; zero
   removes it at once).
+- **A model that chooses the engine.** `SelectEngineByModel(o => …)` is the selector that asks a model: say what each engine answers
+  in your own words, and name the engine that answers when the model could not be asked, took longer than `Timeout` (10 seconds) or
+  named none of them. The host does not start unless every engine is described and `Otherwise` is one of them. The model is sent the
+  question — as it was rewritten, where it was — and your descriptions, through the connection you name or the host's own: no
+  earlier question, no answer, nothing an engine read from your data. Which way it errs is not all the same: a question about your
+  figures that reaches an engine that only talks is answered from nothing, so make `Otherwise` the engine that checks what it says or
+  declines, and say of the talking engine that it sees none of your data. Measured on two models with three engines described in a
+  line each: 26 questions the wording was never tried on, five times each, all 130 sent to the engine meant, on both. Your
+  descriptions decide how yours fares — an operator's list by `engine` shows where questions went. Without `RewriteFollowUps`, «and
+  last month?» is judged by those words alone.
+  <!-- pinned-by: DataQueryConversationTests.A_model_asked_which_engine_answers_is_sent_the_question_and_the_descriptions_and_no_answer, DataQueryConversationTests.A_follow_up_is_judged_by_the_model_as_it_was_rewritten, DataQueryConversationTests.A_host_that_asks_a_model_which_engine_answers_does_not_start_unless_every_engine_is_described -->
+  ```csharp
+  .AddDataQueryEngine().AddChatEngine()
+  .SelectEngineByModel(o =>
+  {
+      o.Engine("data-query", "Figures from the company's records: spending, sales, orders, stock, headcount.");
+      o.Engine("chat", "Greetings, small talk, help with wording. Sees none of the company's data.");
+      o.Otherwise = "data-query";
+  });
+  ```
 - **Several engines, and what chooses among them.** A host that answers from its data *and* just talks registers both engines, each
   under its own `Name`, and says which answers a question: `SelectEngine(question => …)` for a rule, or `SelectEngine<T>()` for an
-  `IConversationEngineSelector` of your own — one that asks a model, say. It is given the question (as it was rewritten, where it
+  `IConversationEngineSelector` of your own (the next point is the one that asks a model). It is given the question (as it was rewritten, where it
   was) and who asks, and answers an engine's name; any other name fails the turn. The engine that answered is kept with the turn. A
   host with one engine is never asked. Every engine is handed the turns before, whoever answered them; the one that talks gives its
   model only the turns it answered itself, since another engine's answer may hold what it read from your data and the talking

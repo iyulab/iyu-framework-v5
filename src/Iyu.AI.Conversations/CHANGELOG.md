@@ -5,6 +5,13 @@ other `Iyu.*` packages. Format: [Keep a Changelog](https://keepachangelog.com/en
 
 ## [Unreleased]
 
+### Added
+
+- `SelectEngineByModel(o => …)`: a selector that asks a model which engine answers, from what the application says each engine
+  answers. The model is sent the question and those descriptions only; a reply that names no engine, a model that cannot be asked and
+  one that takes longer than `Timeout` go to `ModelEngineSelectorOptions.Otherwise`. The host does not start unless every engine is
+  described and `Otherwise` is one of them.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added
