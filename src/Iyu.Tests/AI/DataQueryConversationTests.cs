@@ -27,6 +27,7 @@ public sealed class DataQueryConversationTests
     private string _sql = $"```sql\n{Sql}\n```";
     private string _answer = "Travel came to 1350000.";
     private string _split = "{\"questions\": []}";
+    private string _fromDocuments = "{\"answered\": false}";
     private DataQueryResult _result = new(["category", "total"], [new Dictionary<string, object?> { ["category"] = "TRV", ["total"] = 1_350_000m }], Truncated: false);
 
     private Task<ConversationTestHost> StartAsync(
@@ -61,6 +62,7 @@ public sealed class DataQueryConversationTests
             ModelEngineSelector.Purpose => _engine(turn.Messages[^1].Text),
             DataQueryService.SqlPurpose => _sql,
             DataQueryService.SplitPurpose => _split,
+            Iyu.AI.Conversations.DocumentQuery.DocumentQueryConversationEngine.Purpose => _fromDocuments,
             _ => _answer,
         };
     }
@@ -154,6 +156,55 @@ public sealed class DataQueryConversationTests
         // The turn before was answered from the data: neither its answer nor its question goes to the model that chooses.
         Assert.All(asked.Skip(1), call => Assert.DoesNotContain("1350000", call.Said));
         Assert.All(asked.Skip(1), call => Assert.DoesNotContain("Spending by category?", call.Said));
+    }
+
+    [Fact]
+    public async Task Three_engines_under_a_model_that_chooses_each_see_only_what_is_theirs()
+    {
+        _followUp = _ => "";
+        _engine = said => said.StartsWith("Lodging", StringComparison.Ordinal) ? "{\"engine\": \"document-query\"}"
+            : said.StartsWith("Hello", StringComparison.Ordinal) ? "{\"engine\": \"chat\"}"
+            : "{\"engine\": \"data-query\"}";
+        _fromDocuments = """{"answered": true, "answer": "A night away is paid up to 120,000 a night [1]."}""";
+        var source = new Iyu.Tests.DocumentQuery.MemoryDocumentSource();
+        await using var host = await StartAsync(
+            more: s =>
+            {
+                s.AddSingleton<Iyu.DocumentQuery.IDocumentIndex>(new Iyu.Tests.DocumentQuery.MemoryDocumentIndex());
+                s.AddSingleton(source);
+                Iyu.DocumentQuery.IyuDocumentQueryServiceCollectionExtensions.AddIyuDocumentQuery<Iyu.Tests.DocumentQuery.MemoryDocumentSource>(s, o => o.BackgroundReconcile = false);
+                s.AddScoped<Iyu.DocumentQuery.IDocumentSource>(sp => sp.GetRequiredService<Iyu.Tests.DocumentQuery.MemoryDocumentSource>());
+            },
+            layer: b =>
+            {
+                Iyu.AI.Conversations.DocumentQuery.IyuAIConversationsDocumentQueryExtensions.AddDocumentQueryEngine(b, o => o.Scopes = (_, _, _) => new(["staff"]));
+                b.AddChatEngine().SelectEngineByModel(o =>
+                {
+                    o.Engine("data-query", "Figures from the ledger.").Engine("document-query", "What the company's rules say.").Engine("chat", "Greetings and small talk.");
+                    o.Otherwise = "chat";
+                });
+            });
+        source.Put(new Iyu.DocumentQuery.SourceDocument("travel", "Travel rules", "staff", "# Lodging\n\nA night away is paid up to 120,000 a night."));
+        await host.ScopeAsync(sp => sp.GetRequiredService<Iyu.DocumentQuery.DocumentQueryService>().SyncAsync("travel"));
+        var conversation = Guid.NewGuid();
+
+        var ruled = (await AskAsync(host, conversation, "Lodging a night?"))[^1].Data;
+        _answer = "Hello to you.";
+        var talked = (await AskAsync(host, conversation, "Hello there"))[^1].Data;
+        _answer = "Travel came to 1350000.";
+        var counted = (await AskAsync(host, conversation, "Spending by category?"))[^1].Data;
+
+        Assert.Equal(("document-query", "answered", "Hello to you.", "data-query"), ((string?)ruled["kind"], (string?)ruled["outcome"], (string?)talked["text"], (string?)counted["kind"]));
+        Assert.Equal(["document-query", "chat", "data-query"], await host.DbAsync(db => db.Turns.OrderBy(t => t.AskedAt).Select(t => t.Engine).ToListAsync()));
+        List<(string Connection, string Purpose, string Said)> calls;
+        lock (_calls) calls = [.. _calls];
+        // The passage reached the model that answers from the documents, once, and no other call: not the one that chooses the engine,
+        // not the conversation engine's, not the statement's.
+        Assert.Single(calls, c => c.Said.Contains("120,000", StringComparison.Ordinal));
+        Assert.Contains("120,000", Assert.Single(calls, c => c.Purpose == Iyu.AI.Conversations.DocumentQuery.DocumentQueryConversationEngine.Purpose).Said);
+        // Nor did the figures of the data reach the two that came before them, or the conversation engine an answer that is not its own.
+        Assert.Equal(3, calls.Count(c => c.Purpose == ModelEngineSelector.Purpose));
+        Assert.DoesNotContain(calls, c => c.Purpose == ModelEngineSelector.Purpose && c.Said.Contains("A night away", StringComparison.Ordinal));
     }
 
     [Fact]
