@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-18
+
 ### Fixed
 
 - An answer that numbers its own list («1. … 2. … 3. …») was withheld as `Unverified` when a list number was not also a number of
