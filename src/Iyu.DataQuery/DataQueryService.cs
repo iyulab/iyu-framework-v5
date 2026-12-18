@@ -46,7 +46,7 @@ public enum DataQueryOutcome
 /// <param name="Views">The views the statement read.</param>
 /// <param name="Result">The rows, when the statement ran.</param>
 /// <param name="Code">The guard's or the executor's code, on <see cref="DataQueryOutcome.Refused"/> and <see cref="DataQueryOutcome.Failed"/>.</param>
-/// <param name="Unknown">On <see cref="DataQueryOutcome.Unverified"/>, what the withheld answer stated that the result does not hold.</param>
+/// <param name="Unknown">On <see cref="DataQueryOutcome.Unverified"/>, what the withheld answer stated that the result does not hold — or holds of something else: a total it gave to one row.</param>
 public sealed record DataQueryAnswer(
     DataQueryOutcome Outcome,
     string? Text,
@@ -370,10 +370,14 @@ public sealed class DataQueryService(
             ? new { question = context.Question, period, rows = new PartialList(result.Rows) }
             : new { question = context.Question, period, rows = result.Rows, count = result.Rows.Count, totals, counted = AnswerEvidence.CountsOf(result.Rows) };
         var verdict = AnswerEvidence.Check(reply.Text, evidence, settings.Language);
-        progress?.Report(new DataQueryStage("check", verdict.Ok ? "ok" : "unverified"));
-        return verdict.Ok
+        // A number the result holds may still be said of the wrong thing: the total of all rows, as the value of one.
+        IReadOnlyList<string> unknown = result.Truncated
+            ? verdict.Unknown
+            : [.. verdict.Unknown.Concat(AnswerEvidence.TotalsGivenToOneRow(reply.Text, result.Rows, settings.Language)).Distinct()];
+        progress?.Report(new DataQueryStage("check", unknown.Count == 0 ? "ok" : "unverified"));
+        return unknown.Count == 0
             ? new DataQueryAnswer(DataQueryOutcome.Answered, reply.Text, sql, read, result, null, [])
-            : new DataQueryAnswer(DataQueryOutcome.Unverified, null, sql, read, result, null, verdict.Unknown);
+            : new DataQueryAnswer(DataQueryOutcome.Unverified, null, sql, read, result, null, unknown);
     }
 
     private static bool SameConnection(DataQueryOptions settings) =>

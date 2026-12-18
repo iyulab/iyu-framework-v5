@@ -3177,7 +3177,8 @@ var answer = await dataQuery.AskAsync("Spending by category last month?", user, 
   from the result (purpose `data-query-answer`) → the evidence check. One rewrite (`Rewrites`) when the guard caught a slip — a
   made-up view, something unreadable, a function off the list — or the database rejected the statement; a reach for a table, a view
   outside the caller's set or a write ends the question with no second try. No rows is said without the model. An answer that states
-  something its result does not hold is withheld as `Unverified`, and the rows are there to show instead. A result the executor cut
+  something its result does not hold is withheld as `Unverified`, and the rows are there to show instead. So is one that gives the
+  total of all rows to one of them («meetings came to 605,000», where that is what every category spent together). A result the executor cut
   off gives the model no totals, and its sums, counts and row count are not accepted from the answer — they would be of the first
   rows, not the whole.
 - **Which model sees the data.** Both halves go to the host's connection unless told otherwise. `o.StatementConnection = "external"`
@@ -3257,6 +3258,12 @@ var evidence = AnswerEvidence.Check(answer, new { rows, totals = AnswerEvidence.
   and UUIDs whole, dates as dates, numbers with thousands separators and trailing zeros normalised, a list's length as a number. Sums
   and group counts a summary may state count only when they are in the evidence (`TotalsOf`, `CountsOf`). `EvidenceLanguage.Korean`
   also reads Korean dates, day ranges, ranks and 만 · 억 amounts.
+- **A number the evidence holds may still be said of the wrong thing.** `AnswerEvidence.TotalsGivenToOneRow(answer, rows)` names a
+  column's total written right after the label of one row — a text value that tells rows apart — with no other number between them. A
+  total after two labels or more is the total of a list and passes. A sentence that names one row on the way to the total («with
+  meetings, 605,000 in all») is caught too, and its rows are shown instead: that is the price. A label the answer writes in other
+  words than the row's (a code's meaning) is not seen.
+  <!-- pinned-by: AnswerEvidenceTests.A_total_given_to_one_row_is_named_though_every_number_is_the_results, AnswerEvidenceTests.A_sentence_that_names_one_row_on_the_way_to_the_total_is_taken_for_a_total_given_to_it -->
 - **`CodeBlock.Extract(reply, "sql")`** takes the one block to use out of a model's reply, whatever its fences and explanation.
 
 ## Evidence from documents (`Iyu.DocumentQuery`)
