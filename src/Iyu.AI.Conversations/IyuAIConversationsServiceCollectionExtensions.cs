@@ -33,7 +33,7 @@ public static class IyuAIConversationsServiceCollectionExtensions
     }
 }
 
-/// <summary>Names the engine that answers.</summary>
+/// <summary>Names the engines that answer, and what chooses among them.</summary>
 public sealed class IyuAIConversationsBuilder
 {
     internal IyuAIConversationsBuilder(IServiceCollection services) => Services = services;
@@ -49,11 +49,6 @@ public sealed class IyuAIConversationsBuilder
         return this;
     }
 
-    /// <summary>
-    /// Makes a question that leans on the ones before it («and last month?») stand on its own before the engine is asked, with one call to
-    /// a model — for an engine that answers one question at a time. The engine is given it as <see cref="ConversationQuestion.ReadAs"/>, and
-    /// the page is told. The first question of a conversation is never rewritten.
-    /// </summary>
     /// <summary>
     /// Names what chooses the engine for each question, in a host with more than one engine. Without it such a host does not start.
     /// </summary>
@@ -77,6 +72,11 @@ public sealed class IyuAIConversationsBuilder
         return this;
     }
 
+    /// <summary>
+    /// Makes a question that leans on the ones before it («and last month?») stand on its own before the engine is asked, with one call to
+    /// a model — for an engine that answers one question at a time. The engine is given it as <see cref="ConversationQuestion.ReadAs"/>, and
+    /// the page is told. The first question of a conversation is never rewritten.
+    /// </summary>
     public IyuAIConversationsBuilder RewriteFollowUps(Action<FollowUpOptions>? configure = null)
     {
         var options = Services.AddOptions<FollowUpOptions>();
