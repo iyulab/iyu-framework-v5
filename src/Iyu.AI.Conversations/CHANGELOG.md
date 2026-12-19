@@ -7,6 +7,9 @@ other `Iyu.*` packages. Format: [Keep a Changelog](https://keepachangelog.com/en
 
 ### Changed
 
+- `Iyu.AI.Conversations.DocumentQuery`: an answer that does not keep to its passages — it cites none, or holds a number they do not —
+  is written once more, with the reason, before it is withheld. One more model call for such a turn;
+  `DocumentQueryEngineOptions.AnswerRewrites = 0` withholds at once as before.
 - A `403` for a request from another site and a `415` for a body that is not JSON are Problem Details with a `code` too
   (`cross_site`, `not_json`); they had no body.
 

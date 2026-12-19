@@ -3146,7 +3146,8 @@ Whatever engine answers:
   which were cited ([docs/http-api.md](docs/http-api.md#an-answer-from-documents-document-query)). The model is sent the question
   and the passages — the text of documents the person may read — and nothing of the turns before. An answer is withheld (`unverified`,
   the passages shown instead) when it cites no passage, cites one it was not given, or holds a number that is in none of the passages
-  it cites: «10,000» for «10000» passes, a figure the model worked out itself does not. When nothing the person may read is close, no
+  it cites: «10,000» for «10000» passes, a figure the model worked out itself does not. Before it is withheld the model is told why and
+  writes it once more (`AnswerRewrites`, default 1; zero withholds at once), and the second answer is checked like the first. When nothing the person may read is close, no
   model is asked (`no_passages`); when the model says the passages do not answer, they are shown all the same (`not_answered`). The
   sentences of those three are `Reply`'s to say in your users' language. The scope keys and the scores are in the turn's
   `Diagnostics` only. A follow-up question is made to stand on its own first, as for the data engine. A list the answer numbers itself («1. … 2. …») is
@@ -3154,10 +3155,13 @@ Whatever engine answers:
   writing of the answer from passages that were given, not the search, which is your index's: on two models, over a short staff
   handbook in Korean, the instructions as shipped, nine questions the handbook answers and six it does not, three times each — all 27
   answered with the figure the handbook gives, all 18 declined, on both; and of eight requests for lists and summaries, three times
-  each, none was withheld but the worked-out total. What is not checked: a statement without a number that the passage does not make.
+  each, none was withheld but the worked-out total. Measured through the routes as well, with the passages found by the stored index
+  (`Iyu.DocumentQuery.FluxIndex`, a 0.6B embedding model, `MinScore` 0.35), on two models, two times each: every one of 8 questions the
+  person's documents do not answer was declined, no wrong answer was let through, and of 22 they do answer — five of them follow-ups —
+  42 of 44 and 37 of 44 were answered; the rest were declined though the passage was there. What is not checked: a statement without a number that the passage does not make.
   The passages an answer showed are kept with the turn, as they were then: a document that is later removed or moved out of the
   person's scope stays readable in that conversation until it is deleted.
-  <!-- pinned-by: DocumentQueryConversationTests.An_answer_from_the_documents_cites_the_passages_it_was_written_from, DocumentQueryConversationTests.A_person_who_may_read_nothing_close_is_told_so_and_no_model_is_asked, DocumentQueryConversationTests.An_answer_that_does_not_keep_to_its_passages_is_withheld_and_the_passages_are_given, DocumentQueryConversationTests.The_sentences_that_are_not_the_models_are_the_applications_to_say, DocumentQueryConversationTests.The_host_does_not_start_without_the_documents_the_scopes_and_the_connection, DataQueryConversationTests.Three_engines_under_a_model_that_chooses_each_see_only_what_is_theirs -->
+  <!-- pinned-by: DocumentQueryConversationTests.An_answer_from_the_documents_cites_the_passages_it_was_written_from, DocumentQueryConversationTests.A_person_who_may_read_nothing_close_is_told_so_and_no_model_is_asked, DocumentQueryConversationTests.An_answer_that_does_not_keep_to_its_passages_is_withheld_and_the_passages_are_given, DocumentQueryConversationTests.An_answer_that_does_not_keep_to_its_passages_is_written_once_more_with_the_reason, DocumentQueryConversationTests.With_no_rewrites_it_is_withheld_at_once, DocumentQueryConversationTests.Over_the_stored_index_a_person_is_answered_from_what_they_may_read_as_it_is_now, DocumentQueryConversationTests.The_sentences_that_are_not_the_models_are_the_applications_to_say, DocumentQueryConversationTests.The_host_does_not_start_without_the_documents_the_scopes_and_the_connection, DataQueryConversationTests.Three_engines_under_a_model_that_chooses_each_see_only_what_is_theirs -->
 - **A model that chooses the engine.** `SelectEngineByModel(o => …)` is the selector that asks a model: say what each engine answers
   in your own words, and name the engine that answers when the model could not be asked, took longer than `Timeout` (10 seconds) or
   named none of them. The host does not start unless every engine is described and `Otherwise` is one of them. The model is sent the
@@ -3374,7 +3378,9 @@ var citations = await documentQuery.SearchAsync(question, scopesOfThisCaller);
   search. The index filters by the caller's scopes, and then every hit is checked against the document read again: a document no
   longer in use, moved out of the caller's scopes or changed since the passage was indexed gives no citation. The citation's text
   is the document's current passage, not the indexed copy. `MinScore` drops weak hits; its right value depends on the embedding model
-  and the documents, so measure it on your own questions. `QueryText` wraps a question before it is embedded, for models that want an
+  and the documents, so measure it on your own questions. It does not tell an answerable question from one that is not: on a 0.6B
+  embedding model the closest passage scored 0.35 to 0.78 for questions the documents answer and 0.25 to 0.60 for ones they do not. Keep it low
+  enough to lose no answer, and let what reads the passages decline. `QueryText` wraps a question before it is embedded, for models that want an
   instruction on the query side only.
 - **The index catches up by itself.** A save whose `SyncAsync` failed is saved all the same; only its evidence is late. A background
   reconcile runs once the host has started (never during start-up) and then every `ReconcileInterval` (default 10 minutes; zero runs

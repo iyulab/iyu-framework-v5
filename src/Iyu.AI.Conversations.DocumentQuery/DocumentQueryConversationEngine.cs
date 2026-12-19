@@ -47,6 +47,12 @@ public sealed class DocumentQueryEngineOptions
     public int? Top { get; set; }
 
     /// <summary>
+    /// How many times the model is asked to write its answer again after one that did not keep to its passages — it cited none, or held a
+    /// number they do not. The new answer is checked like the first. Default 1; zero withholds at once.
+    /// </summary>
+    public int AnswerRewrites { get; set; } = 1;
+
+    /// <summary>
     /// What the model is told before the passages. How to reply and how to cite are not part of it: the engine adds those itself, and
     /// withholds a reply that does not keep to them.
     /// </summary>
@@ -100,26 +106,47 @@ internal sealed partial class DocumentQueryConversationEngine(
                 .Append(found[i].Content.Trim()).Append("\n\n");
         given.Append("Question:\n").Append(asked);
         List<ChatMessage> messages = [new(ChatRole.System, options.Instructions + " " + DocumentQueryEngineOptions.ReplyForm), new(ChatRole.User, given.ToString())];
-        var reply = (await client.GetResponseAsync(messages, new ChatOptions().WithPurpose(Purpose), cancellationToken).ConfigureAwait(false)).Text;
+        for (var rewrites = 0; ; rewrites++)
+        {
+            var reply = await client.GetResponseAsync(messages, new ChatOptions().WithPurpose(Purpose), cancellationToken).ConfigureAwait(false);
+            var (answered, text) = Read(reply.Text);
+            if (answered is false)
+            {
+                progress.Stage("check");
+                return Answer(DocumentAnswerOutcome.NotAnswered, null, found, [], scopes, null);
+            }
+            var (cited, withheld) = answered is null || text.Length == 0 ? ([], "The reply was not in the form asked for.") : Check(asked, text, found);
+            if (withheld is null)
+            {
+                progress.Stage("check");
+                return Answer(DocumentAnswerOutcome.Answered, text, found, cited, scopes, null);
+            }
+            if (rewrites >= options.AnswerRewrites)
+            {
+                progress.Stage("check");
+                logger.LogInformation("An answer from the documents did not keep to them and is withheld.");
+                return Answer(DocumentAnswerOutcome.Unverified, null, found, cited, scopes, withheld);
+            }
+            // Often the answer is right and one figure in it is the model's own — the question's «5 million» written out, a sum.
+            progress.Stage("check", "rewrite");
+            messages.AddRange(reply.Messages);
+            messages.Add(new(ChatRole.User, "That answer cannot be used. " + withheld + " Write it again from the passages alone: numbers only as the "
+                + "passages write them, nothing worked out, and after each statement the number of its passage, like [1]."
+                + DocumentQueryEngineOptions.ReplyForm));
+        }
+    }
 
-        progress.Stage("check");
-        var (answered, text) = Read(reply);
-        if (answered is false) return Answer(DocumentAnswerOutcome.NotAnswered, null, found, [], scopes, null);
-        if (answered is null || text.Length == 0) return Answer(DocumentAnswerOutcome.Unverified, null, found, [], scopes, "The reply was not in the form asked for.");
-
+    /// <summary>The passages an answer cites, and why it cannot be given — <see langword="null"/> when it can.</summary>
+    private static (int[] Cited, string? Withheld) Check(string asked, string text, IReadOnlyList<DocumentCitation> found)
+    {
         int[] cited = [.. Marks().Matches(text).Select(m => int.Parse(m.Groups[1].ValueSpan, System.Globalization.CultureInfo.InvariantCulture)).Distinct().Order()];
-        if (cited.Length == 0) return Answer(DocumentAnswerOutcome.Unverified, null, found, [], scopes, "The answer cites no passage.");
-        if (cited.Any(n => n < 1 || n > found.Count)) return Answer(DocumentAnswerOutcome.Unverified, null, found, [], scopes, "The answer cites a passage that was not given.");
+        if (cited.Length == 0) return ([], "The answer cites no passage.");
+        if (cited.Any(n => n < 1 || n > found.Count)) return ([], "The answer cites a passage that was not given.");
         // A number is the part of an answer a person acts on. One that is in none of the passages the answer cites — nor in the
         // question — is the model's own.
         var known = Numbers(asked + "\n" + string.Join('\n', cited.Select(n => found[n - 1].Title + "\n" + found[n - 1].Heading + "\n" + found[n - 1].Content)));
         string[] unknown = [.. Numbers(WithoutListNumbers(Marks().Replace(text, " "))).Where(n => !known.Contains(n)).Order(StringComparer.Ordinal)];
-        if (unknown.Length > 0)
-        {
-            logger.LogInformation("An answer from the documents held {Count} number(s) that the passages it cites do not; it is withheld.", unknown.Length);
-            return Answer(DocumentAnswerOutcome.Unverified, null, found, cited, scopes, "Numbers that the cited passages do not hold: " + string.Join(", ", unknown));
-        }
-        return Answer(DocumentAnswerOutcome.Answered, text, found, cited, scopes, null);
+        return (cited, unknown.Length == 0 ? null : $"It holds numbers that the cited passages do not: {string.Join(", ", unknown)}.");
     }
 
     private ConversationAnswer Answer(

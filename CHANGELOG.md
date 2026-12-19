@@ -32,7 +32,7 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.FileServer` · `Iyu.MainServer` (the service-client endpoints) · `Iyu.VaultAI` (how a refusal is worded on the
+**Packages affected:** `Iyu.FileServer` · `Iyu.MainServer` (the service-client endpoints; what a misplaced query option is told) · `Iyu.Server.OData` (the same) · `Iyu.VaultAI` (how a refusal is worded on the
 wire) · `Iyu.UBoard.IronHive` (tells a turn as it happens; needs the next `Iyu.UBoard`).
 
 ### Breaking

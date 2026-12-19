@@ -23,6 +23,7 @@ public sealed class DocumentQueryConversationTests
     private readonly MemoryDocumentSource _source = new();
     private readonly MemoryDocumentIndex _index = new();
     private string _reply = """{"answered": true, "answer": "A night away is paid up to 120,000 a night [1]."}""";
+    private string? _first;
 
     private async Task<ConversationTestHost> StartAsync(Action<DocumentQueryEngineOptions>? engine = null, Action<IyuAIConversationsBuilder>? layer = null, bool documents = true)
     {
@@ -65,7 +66,7 @@ public sealed class DocumentQueryConversationTests
     private string Reply(string connection, ScriptedTurn turn)
     {
         lock (_calls) _calls.Add((connection, turn.Purpose ?? "", string.Join("\n", turn.Messages.Select(m => m.Text))));
-        return turn.Purpose == FollowUpReader.Purpose ? "{\"question\": \"\"}" : _reply;
+        return turn.Purpose == FollowUpReader.Purpose ? "{\"question\": \"\"}" : Interlocked.Exchange(ref _first, null) ?? _reply;
     }
 
     private static async Task<JsonNode> AskAsync(ConversationTestHost host, Guid conversation, string question, string user = "ada")
@@ -151,6 +152,36 @@ public sealed class DocumentQueryConversationTests
         Assert.Equal(2, turn["data"]!["citations"]!.AsArray().Count);
         // What the model wrote and was not let through reaches nobody but the operator's note of why.
         if (outcome == "unverified") Assert.DoesNotContain("150,000", turn.ToJsonString());
+    }
+
+    [Fact]
+    public async Task An_answer_that_does_not_keep_to_its_passages_is_written_once_more_with_the_reason()
+    {
+        _first = """{"answered": true, "answer": "Two nights come to 240,000 [1]."}""";
+        await using var host = await StartAsync();
+
+        using var response = await host.AskAsync(Guid.NewGuid(), Guid.NewGuid(), "How much is paid for lodging a night?");
+        var events = await ConversationTestHost.EventsAsync(response);
+
+        var turn = events[^1].Data;
+        Assert.Equal(("answered", "A night away is paid up to 120,000 a night [1]."), ((string?)turn["outcome"], (string?)turn["text"]));
+        Assert.Equal(["search", "answer", "check:rewrite", "check"],
+            events.Where(e => e.Name == "stage").Select(e => e.Data["name"] + (e.Data["detail"] is { } d && (string?)e.Data["name"] == "check" ? ":" + d : "")));
+        var calls = _calls.Where(c => c.Purpose == DocumentQueryConversationEngine.Purpose).ToList();
+        Assert.Equal(2, calls.Count);
+        Assert.Contains("numbers that the cited passages do not: 240000", calls[1].Said);
+        // The figure that was not let through reaches nobody.
+        Assert.DoesNotContain("240,000", turn.ToJsonString());
+    }
+
+    [Fact]
+    public async Task With_no_rewrites_it_is_withheld_at_once()
+    {
+        _first = """{"answered": true, "answer": "Two nights come to 240,000 [1]."}""";
+        await using var host = await StartAsync(o => o.AnswerRewrites = 0);
+
+        Assert.Equal("unverified", (string?)(await AskAsync(host, Guid.NewGuid(), "How much is paid for lodging a night?"))["outcome"]);
+        Assert.Single(_calls, c => c.Purpose == DocumentQueryConversationEngine.Purpose);
     }
 
     [Fact]

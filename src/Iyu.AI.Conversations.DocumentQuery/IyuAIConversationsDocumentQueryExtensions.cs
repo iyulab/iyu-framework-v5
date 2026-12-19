@@ -42,6 +42,7 @@ internal sealed class DocumentQueryEngineCheck(IServiceProviderIsService registe
         if (options.Scopes is null) missing.Add("Scopes, which says whose documents the person who asks may read");
         if (string.IsNullOrWhiteSpace(options.Instructions)) missing.Add("Instructions");
         if (options.Top is < 1) missing.Add("a Top of one or more");
+        if (options.AnswerRewrites < 0) missing.Add("an AnswerRewrites of zero or more");
         if (registered is not IServiceProviderIsKeyedService keyed || !keyed.IsKeyedService(typeof(IChatClient), IyuAI.KeyFor(options.Connection)))
             missing.Add(string.IsNullOrEmpty(options.Connection)
                 ? "a model connection (AddIyuAI(...) with a provider)"
