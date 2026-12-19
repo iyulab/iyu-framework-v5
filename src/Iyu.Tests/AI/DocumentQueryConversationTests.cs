@@ -4,6 +4,8 @@ using Iyu.AI;
 using Iyu.AI.Conversations;
 using Iyu.AI.Conversations.DocumentQuery;
 using Iyu.DocumentQuery;
+using Iyu.DocumentQuery.FluxIndex;
+using Iyu.Tests.DataQuery;
 using Iyu.Tests.DocumentQuery;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -171,5 +173,58 @@ public sealed class DocumentQueryConversationTests
         Assert.Contains("Scopes, which says whose documents", await Refusal(o => o.Scopes = null));
         Assert.Contains("\"small\"", await Refusal(o => o.Connection = "small"));
         Assert.Contains("a Top of one or more", await Refusal(o => o.Top = 0));
+    }
+
+    /// <summary>
+    /// The same routes over the index an application runs: passages embedded and kept in PostgreSQL, the scope filter applied there.
+    /// </summary>
+    [PostgreSqlFact]
+    public async Task Over_the_stored_index_a_person_is_answered_from_what_they_may_read_as_it_is_now()
+    {
+        var database = new VectorDatabase();
+        await database.InitializeAsync();
+        try
+        {
+            await using var host = await ConversationTestHost.StartAsync(
+                services: s =>
+                {
+                    s.AddIyuAI().UseScripted(turn => Reply("", turn));
+                    s.AddSingleton(_source);
+                    s.AddIyuDocumentQueryFluxIndex(o =>
+                    {
+                        o.ConnectionString = database.ConnectionString;
+                        o.Embedding = b => b.UseEmbeddingGenerator(new BigramEmbeddingGenerator());
+                    });
+                    s.AddIyuDocumentQuery<MemoryDocumentSource>(o => (o.BackgroundReconcile, o.MinScore, o.Top) = (false, 0.3, 1));
+                    s.AddScoped<IDocumentSource>(sp => sp.GetRequiredService<MemoryDocumentSource>());
+                },
+                engine: b => b.AddDocumentQueryEngine(o => o.Scopes = (caller, _, _) => new([caller.FindFirst("sub")!.Value == "ada" ? "staff" : "board"])));
+            _source.Put(new SourceDocument("travel", "Travel rules", "staff", "# Lodging\n\nA night away is paid up to 120,000 a night.\n\n# Meals\n\nMeals on the road are paid up to 30,000 a day."));
+            _source.Put(new SourceDocument("minutes", "Board minutes", "board", "# Lodging\n\nThe board stays at 500,000 a night."));
+            await host.ScopeAsync(async sp => Assert.Equal(2, (await sp.GetRequiredService<DocumentQueryService>().ReconcileAsync()).Repaired));
+            const string question = "How much is paid for lodging a night?";
+
+            var staff = await AskAsync(host, Guid.NewGuid(), question);
+            Assert.Equal(("answered", "travel", "Lodging"), Cited(staff));
+            Assert.DoesNotContain("500,000", staff.ToJsonString());
+
+            _reply = """{"answered": true, "answer": "500,000 a night [1]."}""";
+            Assert.Equal(("answered", "minutes", "Lodging"), Cited(await AskAsync(host, Guid.NewGuid(), question, user: "bea")));
+
+            // Saved and not indexed yet: the passage in the index is the old one, and the old one is no evidence.
+            _source.Put(new SourceDocument("travel", "Travel rules", "staff", "# Lodging\n\nA night away is paid up to 150,000 a night."));
+            Assert.Equal("no_passages", (string?)(await AskAsync(host, Guid.NewGuid(), question))["outcome"]);
+
+            await host.ScopeAsync(async sp => Assert.True(await sp.GetRequiredService<DocumentQueryService>().SyncAsync("travel")));
+            _reply = """{"answered": true, "answer": "150,000 a night [1]."}""";
+            Assert.Equal(("answered", "travel", "Lodging"), Cited(await AskAsync(host, Guid.NewGuid(), question)));
+        }
+        finally
+        {
+            await database.DisposeAsync();
+        }
+
+        static (string?, string?, string?) Cited(JsonNode turn) =>
+            ((string?)turn["outcome"], (string?)turn["data"]!["citations"]![0]!["documentId"], (string?)turn["data"]!["citations"]![0]!["heading"]);
     }
 }
