@@ -235,6 +235,21 @@ public class SharedKeyWriteContractEndToEndTests
             $"/$data/{Dependents}({key})", new { Id = Guid.NewGuid() });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("\"target\":\"Id\"", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        // Beside a property that can be stored the key is dropped, and the row stays where it was.
+        using var beside = await client.PatchAsJsonAsync(
+            $"/$data/{Dependents}({key})", new { Id = Guid.NewGuid(), Interval = "P60D" });
+        Assert.Equal(HttpStatusCode.NoContent, beside.StatusCode);
+        using (var scope = app.Services.CreateScope())
+        {
+            var row = Assert.Single(scope.ServiceProvider.GetRequiredService<ContractContext>().ServicePlans);
+            Assert.Equal((key, "P60D"), (row.Id, row.Interval));
+        }
+
+        // Nothing sent is nothing refused.
+        using var empty = await client.PatchAsJsonAsync($"/$data/{Dependents}({key})", new { });
+        Assert.Equal(HttpStatusCode.NoContent, empty.StatusCode);
     }
 
     /// <summary>

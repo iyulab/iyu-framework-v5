@@ -149,7 +149,11 @@ public abstract class IyuODataController<TRead, TWrite> : IyuODataQueryControlle
         // TRead placeholder would overwrite untouched fields with defaults.
         var changedNames = delta.GetChangedPropertyNames().ToHashSet(StringComparer.Ordinal);
         if (changedNames.Count == 0)
-            return StatusCode(StatusCodes.Status204NoContent);
+        {
+            return await KeySentAsync(ct)
+                ? Invalid(UnwritableDetails(KeyRefusal()), ODataErrorCodes.UnwritableProperty)
+                : StatusCode(StatusCodes.Status204NoContent);
+        }
 
         var readProjection = Activator.CreateInstance<TRead>();
         delta.Patch(readProjection);
@@ -164,13 +168,28 @@ public abstract class IyuODataController<TRead, TWrite> : IyuODataQueryControlle
         // success for it is what let a caller conclude the field was locked rather than
         // absent from the write model.
         if (writable.Count == 0)
-            return Invalid(UnwritableDetails(unwritable), ODataErrorCodes.UnwritableProperty);
+        {
+            var refused = await KeySentAsync(ct) ? KeyRefusal().Concat(unwritable).ToDictionary() : unwritable;
+            return Invalid(UnwritableDetails(refused), ODataErrorCodes.UnwritableProperty);
+        }
 
         CopySelectedProperties(readProjection, write, writable, excludedFromWrite);
         if (!await SaveUnderPreconditionAsync(precondition, ct)) return PreconditionFailed();
 
         return StatusCode(StatusCodes.Status204NoContent);
     }
+
+    /// <summary>
+    /// Whether the body names the key. OData's reader leaves a key out of the delta of an update, as the protocol asks, so
+    /// the delta alone cannot tell a request that sent only a key from one that sent nothing.
+    /// </summary>
+    private async Task<bool> KeySentAsync(CancellationToken ct)
+        => HttpContext is not null && await WriteBodyInspector.NamesKeyAsync(Request, ct);
+
+    private static IReadOnlyDictionary<string, string> KeyRefusal()
+        => new Dictionary<string, string>(StringComparer.Ordinal) { [nameof(IyuEntity.Id)] = ServerManagedReason };
+
+    private const string ServerManagedReason = "The property is managed by the server and cannot be updated.";
 
     /// <summary>
     /// Splits the sent property names into the ones this update can actually store
@@ -201,7 +220,7 @@ public abstract class IyuODataController<TRead, TWrite> : IyuODataQueryControlle
             var reason = Surface.Classify(name, excludedFromWrite, rowVersions, computed) switch
             {
                 WriteSurface.Refusal.None => null,
-                WriteSurface.Refusal.ServerManaged => "The property is managed by the server and cannot be updated.",
+                WriteSurface.Refusal.ServerManaged => ServerManagedReason,
                 WriteSurface.Refusal.RowVersion => "The property is the row's version, which the database sets. " +
                                                    "Name the version a write expects with If-Match instead.",
                 WriteSurface.Refusal.Computed => "The property is read-only: the database computes it on every write.",

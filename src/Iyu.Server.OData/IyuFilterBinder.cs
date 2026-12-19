@@ -30,7 +30,7 @@ namespace Iyu.Server.OData;
 /// <para>
 /// TODO(upstream): remove this override once <c>QueryBinder.BindCollectionConstantNode</c> in
 /// Microsoft.AspNetCore.OData maps enum items through <c>ClrEnumMemberAnnotation</c> like
-/// <c>BindConstantNode</c> already does (unchanged through 9.5.0).
+/// <c>BindConstantNode</c> already does (unchanged through 9.7.1).
 /// </para>
 /// </remarks>
 public sealed class IyuFilterBinder : FilterBinder

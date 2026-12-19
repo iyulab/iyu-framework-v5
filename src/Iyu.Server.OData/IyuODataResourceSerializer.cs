@@ -40,7 +40,7 @@ namespace Iyu.Server.OData;
 /// <para>
 /// TODO(upstream): remove this serializer once Microsoft.AspNetCore.OData writes dynamic-type
 /// enum values through <c>ClrEnumMemberAnnotation</c> (<c>CreateODataPropertiesFromDynamicType</c>,
-/// unchanged through 9.5.0) and writes a group's absent reference as null
+/// unchanged through 9.7.1) and writes a group's absent reference as null
 /// (<c>WriteDynamicTypeResourceAsync</c>, same release). <c>EnumInApplyEndToEndTests</c> and
 /// <c>ApplyOverOptionalReferenceEndToEndTests</c> stay — they must pass without it.
 /// </para>

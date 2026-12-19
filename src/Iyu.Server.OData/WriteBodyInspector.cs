@@ -55,27 +55,43 @@ internal static class WriteBodyInspector
     /// </summary>
     public static async Task<WriteBodyFindings> InspectAsync(HttpRequest request, CancellationToken ct)
     {
-        if (!request.Body.CanSeek) return WriteBodyFindings.None;
-        var type = request.ODataFeature().Path?.OfType<EntitySetSegment>().FirstOrDefault()?.EntitySet.EntityType;
-        if (type is null) return WriteBodyFindings.None;
-
-        request.Body.Position = 0;
-        JsonDocument document;
-        try
-        {
-            document = await JsonDocument.ParseAsync(request.Body, cancellationToken: ct);
-        }
-        catch (JsonException)
-        {
-            return WriteBodyFindings.None;
-        }
-
+        if (await ReadAsync(request, ct) is not var (document, type)) return WriteBodyFindings.None;
         using (document)
         {
             var undeclared = new List<string>();
             var unconvertible = new List<UnconvertibleValue>();
             Collect(document.RootElement, type, prefix: "", undeclared, unconvertible);
             return new WriteBodyFindings(undeclared, unconvertible);
+        }
+    }
+
+    /// <summary>Whether the body is a JSON object with a member that is a key of the addressed set's type.</summary>
+    public static async Task<bool> NamesKeyAsync(HttpRequest request, CancellationToken ct)
+    {
+        if (await ReadAsync(request, ct) is not var (document, type)) return false;
+        using (document)
+        {
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.EnumerateObject().Any(member => Declared(type, member.Name) is { } property
+                    && type.Key().Any(key => string.Equals(key.Name, property.Name, StringComparison.Ordinal)));
+        }
+    }
+
+    /// <summary>The body and the type it is written in; <c>null</c> when it cannot be re-read, is not JSON, or addresses no entity set.</summary>
+    private static async Task<(JsonDocument Document, IEdmEntityType Type)?> ReadAsync(HttpRequest request, CancellationToken ct)
+    {
+        if (!request.Body.CanSeek) return null;
+        var type = request.ODataFeature().Path?.OfType<EntitySetSegment>().FirstOrDefault()?.EntitySet.EntityType;
+        if (type is null) return null;
+
+        request.Body.Position = 0;
+        try
+        {
+            return (await JsonDocument.ParseAsync(request.Body, cancellationToken: ct), type);
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 
