@@ -5,6 +5,8 @@ other `Iyu.*` packages. Format: [Keep a Changelog](https://keepachangelog.com/en
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-20
+
 ### Changed
 
 - `Iyu.AI.Conversations.DocumentQuery`: an answer that does not keep to its passages — it cites none, or holds a number they do not —

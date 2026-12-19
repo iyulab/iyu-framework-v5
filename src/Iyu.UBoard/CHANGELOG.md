@@ -6,6 +6,8 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-20
+
 ### Added
 
 - **The chat shows an answer while it is being written**, and the tool the model is asking for while it still writes the call. The turn

@@ -15,6 +15,8 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+## [0.56.0] - 2026-12-20
+
 ### Changed
 
 - **Every refusal the routes make is Problem Details with a `code`** (🔇 no build-time signal) — `form_unknown`, `record_not_found`,
