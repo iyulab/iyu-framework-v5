@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
@@ -13,7 +14,9 @@ namespace Iyu.BulkImport.EntityFrameworkCore;
 /// <typeparam name="TContext">The application's context.</typeparam>
 /// <remarks>
 /// What is recorded is every entity the context adds, changes or deletes while the target writes — its key, its values before and
-/// after, and its concurrency token when it has one. Writes that bypass the change tracker (raw SQL, <c>ExecuteUpdate</c>) are not
+/// after, and its concurrency token when it has one. The values after are read back from the database before the transaction
+/// commits: a column may keep less than it was given (a decimal's scale, a timestamp's precision, a trigger's own value), and a
+/// revert compares with what is stored. Writes that bypass the change tracker (raw SQL, <c>ExecuteUpdate</c>) are not
 /// seen, and a revert cannot undo them: a target writes through tracked entities.
 /// </remarks>
 public sealed class EFImportCommitter<TContext>(TContext db) : IImportCommitter
@@ -39,11 +42,12 @@ public sealed class EFImportCommitter<TContext>(TContext db) : IImportCommitter
 
             await db.SaveChangesAsync(cancellationToken); // what the target changed and left unsaved
             recorder.Stop();
+            var effects = await StoredValues.ReadAsync(db, recorder.Effects, cancellationToken);
 
             if (!await ImportRows.TryWriteJobAsync(db, committed, claimed.Version, cancellationToken))
                 return ImportWorkOutcome.Lost;
 
-            db.Set<IyuImportEffectRow>().AddRange(recorder.Effects.Select(e => new IyuImportEffectRow
+            db.Set<IyuImportEffectRow>().AddRange(effects.Select(e => new IyuImportEffectRow
             {
                 JobId = claimed.Id,
                 Sequence = e.Sequence,
@@ -212,6 +216,66 @@ internal sealed class ChangeRecorder : IDisposable
     }
 
     private void OnFailed(object? sender, SaveChangesFailedEventArgs e) => _pending.Clear();
+}
+
+/// <summary>Replaces the values a commit recorded from the entities in memory with the ones the database holds for them.</summary>
+internal static class StoredValues
+{
+    private const int KeysPerQuery = 500;
+
+    /// <summary>
+    /// The effects, the last one on each record carrying the values and token as stored. Nothing of the context's tracked state
+    /// survives. A record the context cannot see any more (a query filter hides it) keeps what was recorded.
+    /// </summary>
+    public static async Task<IReadOnlyList<ImportEffect>> ReadAsync(DbContext db, IReadOnlyList<ImportEffect> effects, CancellationToken cancellationToken)
+    {
+        var result = effects.ToArray();
+        var last = result.Select((effect, index) => (effect, index)).GroupBy(e => (e.effect.Model, e.effect.Key)).Select(g => g.Last())
+            .Where(e => e.effect.Action != ImportEffectAction.Deleted).GroupBy(e => e.effect.Model);
+
+        db.ChangeTracker.Clear();
+        foreach (var records in last)
+        {
+            var type = db.Model.FindEntityType(records.Key)!;
+            if (type.IsOwned())
+                continue;
+            foreach (var chunk in records.Chunk(KeysPerQuery))
+            {
+                var keys = chunk.Select(r => RecordValues.ReadKey(type, r.effect.Key)).ToList();
+                await LoadAsync(db, type, keys, cancellationToken);
+                var stored = db.ChangeTracker.Entries().Where(e => e.Metadata == type).ToDictionary(RecordValues.WriteKey);
+                foreach (var (effect, index) in chunk)
+                {
+                    if (stored.TryGetValue(effect.Key, out var entry))
+                        result[index] = effect with { After = RecordValues.Write(entry, original: false), TokenAfter = RecordValues.WriteToken(entry) };
+                }
+                db.ChangeTracker.Clear();
+            }
+        }
+        return result;
+    }
+
+    /// <summary>Tracks the records of the keys: in one query when the key is one column, otherwise one at a time.</summary>
+    private static async Task LoadAsync(DbContext db, IEntityType type, List<object?[]> keys, CancellationToken cancellationToken)
+    {
+        var key = type.FindPrimaryKey()!.Properties;
+        if (key.Count > 1 || type.HasSharedClrType)
+        {
+            foreach (var values in keys)
+                await db.FindAsync(type.ClrType, values, cancellationToken);
+            return;
+        }
+        var query = typeof(StoredValues).GetMethod(nameof(LoadByKeyAsync), BindingFlags.NonPublic | BindingFlags.Static)!
+            .MakeGenericMethod(type.ClrType, key[0].ClrType);
+        await (Task)query.Invoke(null, [db, key[0].Name, keys.Select(k => k[0]).ToList(), cancellationToken])!;
+    }
+
+    private static Task LoadByKeyAsync<TEntity, TKey>(DbContext db, string key, List<object?> values, CancellationToken cancellationToken)
+        where TEntity : class
+    {
+        var wanted = values.Select(v => (TKey)v!).ToList();
+        return db.Set<TEntity>().IgnoreAutoIncludes().Where(e => wanted.Contains(EF.Property<TKey>(e, key))).LoadAsync(cancellationToken);
+    }
 }
 
 /// <summary>An entity's values as JSON, by property name, and back.</summary>

@@ -10,6 +10,7 @@ namespace Iyu.Tests.BulkImport;
 public class ImportTestDb(DbContextOptions<ImportTestDb> options) : DbContext(options)
 {
     public DbSet<ImportItem> Items => Set<ImportItem>();
+    public DbSet<ImportPlace> Places => Set<ImportPlace>();
     public DbSet<StampedItem> Stamped => Set<StampedItem>();
     public DbSet<ImportLog> Logs => Set<ImportLog>();
 
@@ -18,6 +19,10 @@ public class ImportTestDb(DbContextOptions<ImportTestDb> options) : DbContext(op
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<ImportItem>().HasKey(i => i.Code);
+        // A column that keeps less than the value it is given, as a decimal(18,2), a timestamp in microseconds or a char(n) does.
+        modelBuilder.Entity<ImportItem>().Property(i => i.Weight).HasConversion(v => Math.Round(v, 2), v => v);
+        modelBuilder.Entity<ImportPlace>().HasKey(x => new { x.Shelf, x.Code });
+        modelBuilder.Entity<ImportPlace>().Property(i => i.Weight).HasConversion(v => Math.Round(v, 2), v => v);
         modelBuilder.Entity<StampedItem>().HasKey(i => i.Code);
         modelBuilder.Entity<StampedItem>().Property(i => i.Stamp).IsConcurrencyToken();
         modelBuilder.ApplyIyuBulkImportTables();
@@ -36,6 +41,15 @@ public class ImportItem
     public string Code { get; set; } = "";
     public string Name { get; set; } = "";
     public decimal Qty { get; set; }
+    public decimal Weight { get; set; }
+}
+
+/// <summary>A table keyed on two columns.</summary>
+public class ImportPlace
+{
+    public int Shelf { get; set; }
+    public string Code { get; set; } = "";
+    public decimal Weight { get; set; }
 }
 
 public class StampedItem
@@ -86,12 +100,14 @@ internal sealed class ItemsTarget(ImportTestDb db) : IImportTarget
             }
             else if (item is null)
             {
-                db.Items.Add(new ImportItem { Code = code, Name = row.Get<string>("name") ?? "", Qty = row.Get<decimal>("qty") });
+                db.Items.Add(new ImportItem { Code = code, Name = row.Get<string>("name") ?? "", Qty = row.Get<decimal>("qty"), Weight = row.Get<decimal>("qty") });
+                db.Places.Add(new ImportPlace { Shelf = row.Number, Code = code, Weight = row.Get<decimal>("qty") });
             }
             else
             {
                 item.Name = row.Get<string>("name") ?? item.Name;
                 item.Qty = row.Get<decimal>("qty");
+                item.Weight = row.Get<decimal>("qty");
             }
 
             var stamped = await db.Stamped.FindAsync([code], cancellationToken);
@@ -166,6 +182,45 @@ public sealed class EFBulkImportTests : IDisposable
     });
 
     private Task<List<ImportItem>> Items() => In((_, db) => db.Items.AsNoTracking().OrderBy(i => i.Code).ToListAsync());
+
+    /// <summary>
+    /// The database keeps less than it was given (1.005 in a column of two decimals), so what the entity held at the commit is not
+    /// what a revert reads back. Nobody changed those records, and the revert must not say so.
+    /// </summary>
+    [Fact]
+    public async Task A_revert_goes_through_when_the_database_rounded_what_the_commit_wrote()
+    {
+        await Seed(new ImportItem { Code = "B", Name = "Before", Qty = 1, Weight = 1 });
+        var id = await Validated("Code,Name,Qty\nA,Apple,1.00456\nB,Banana,2.00456\n");
+        await In((s, _) => s.CommitAsync(id));
+        await Drain();
+        Assert.Equal([1.00m, 2.00m], (await Items()).Select(i => i.Weight));
+
+        await In((s, _) => s.RevertAsync(id));
+        await Drain();
+
+        Assert.Equal(ImportJobState.Reverted, (await In((s, _) => s.FindAsync(id)))!.State);
+        var left = Assert.Single(await Items());
+        Assert.Equal(("B", "Before", 1m), (left.Code, left.Name, left.Weight));
+        Assert.Empty(await In((_, db) => db.Places.ToListAsync()));
+    }
+
+    /// <summary>Reading back what was stored must not hide a change made after the commit, however small.</summary>
+    [Fact]
+    public async Task A_change_after_a_rounded_commit_still_refuses_the_revert()
+    {
+        var id = await Validated("Code,Name,Qty\nA,Apple,1.00456\n");
+        await In((s, _) => s.CommitAsync(id));
+        await Drain();
+        await In(async (_, db) => { (await db.Items.SingleAsync()).Weight = 1.01m; await db.SaveChangesAsync(); });
+
+        await In((s, _) => s.RevertAsync(id));
+        await Drain();
+
+        var job = (await In((s, _) => s.FindAsync(id)))!;
+        Assert.Equal(ImportJobState.Committed, job.State);
+        Assert.Contains(job.JobIssues, i => i.Code == ImportIssueCodes.ChangedSinceCommit);
+    }
 
     [Fact]
     public async Task Rows_keep_their_typed_values_and_issues_across_the_store()

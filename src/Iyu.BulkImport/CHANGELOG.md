@@ -27,6 +27,11 @@ move theirs. The other `Iyu.*` packages share one number among themselves (see t
 
 ### Fixed
 
+- **A revert goes through when the database kept less than it was given.** What a commit recorded was the entity in memory, and a revert
+  compared it with the stored row: a timestamp with more than PostgreSQL's microseconds, a decimal past its column's scale or a value a
+  trigger set made every such record look changed, and the whole revert was refused with `changed_since_commit`. On PostgreSQL that
+  was practically every entity stamped with the time it was written. The values are now read back from the database inside the commit's transaction. A job committed
+  by an earlier version keeps the record it has.
 - **`StageCsvAsync` and `StageExcelAsync` take a request body.** Both read their input synchronously, which ASP.NET Core refuses for a
   request body (`Synchronous operations are disallowed`), so staging straight from one always failed; only a form file, which the
   framework has already buffered, worked. They now read asynchronously.

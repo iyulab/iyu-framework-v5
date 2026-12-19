@@ -189,7 +189,17 @@ Two things about the commands:
   «Previewing a model change» for how to read that safely).
 
 The C# half is what the rest of this page is about: «Minimum consumer» below wires the generated entities to
-`AddIyuMainServer`.
+`AddIyuMainServer`. It asks two more things of the model and the configuration above: a `Model` target (and `Api`) beside the
+`Sql` one — with the same `dialect`, since it also names the columns — and the two fields every generated entity carries,
+which a shared interface declares once:
+
+```markdown
+## Timestampable ::interface
+- created_at: timestamp = now()
+- updated_at: timestamp = now() @on_update(now())
+
+## Author : Timestampable
+```
 
 ## Changing a model
 
@@ -3420,7 +3430,8 @@ builder.Services.AddIyuBulkImport<AppDbContext>(o => o.AddTemplate(new ImportTem
     new("shift", "Shift", ImportValueKind.Code) { Codes = ["DAY", "NIGHT"] },
 ])));
 // the context maps the import tables: modelBuilder.ApplyIyuBulkImportTables() in OnModelCreating,
-// or options.UseIyuBulkImportTables() for a generated context you do not edit. The migrations are yours.
+// or options.UseIyuBulkImportTables() for a generated context you do not edit. Creating the tables is yours: a migration, or —
+// when the schema is kept as SQL files — the three statements db.Database.GenerateCreateScript() prints for them, saved there.
 
 var job = await imports.StageCsvAsync("stock-count", reader, source: file.FileName, userId: user);   // answers at once
 // the worker validates it; a person reads RowsAsync(job.Id), fixes rows with EditRowAsync, then:
@@ -3446,7 +3457,7 @@ await imports.RevertAsync(job.Id, user);   // later, if the upload was wrong: un
 - **The target does not record how to undo itself.** Under `Iyu.BulkImport.EntityFrameworkCore` the target writes through your
   `DbContext` (register it scoped — the committer's transaction runs on the same context), saving as often as it likes; the
   committer watches the context save and records every entity added, changed or deleted, with its key, its values before and
-  after, and its concurrency token. A revert checks each record against the token when it has one, and against every value the
+  after (as the database stored them), and its concurrency token. A revert checks each record against the token when it has one, and against every value the
   commit wrote when it does not, inside a serializable transaction so nothing changes between the check and the undo. Writes
   that bypass the change tracker (`ExecuteUpdate`, raw SQL) are not seen and cannot be reverted; putting back a deleted record
   re-inserts its key, which a database-generated key column may refuse.
