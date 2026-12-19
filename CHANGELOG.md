@@ -32,8 +32,10 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+## [0.64.0] - 2026-12-20
+
 **Packages affected:** `Iyu.FileServer` · `Iyu.MainServer` (the service-client endpoints; what a misplaced query option is told) · `Iyu.Server.OData` (the same) · `Iyu.VaultAI` (how a refusal is worded on the
-wire) · `Iyu.UBoard.IronHive` (tells a turn as it happens; needs the next `Iyu.UBoard`) · `Iyu.Lowline.EntityFrameworkCore` · `Iyu.Notifications.EntityFrameworkCore` (compare by exact text).
+wire) · `Iyu.UBoard.IronHive` (tells a turn as it happens; needs `Iyu.UBoard` 0.4.0) · `Iyu.Lowline.EntityFrameworkCore` · `Iyu.Notifications.EntityFrameworkCore` (compare by exact text).
 
 ### Breaking
 
@@ -58,7 +60,7 @@ wire) · `Iyu.UBoard.IronHive` (tells a turn as it happens; needs the next `Iyu.
 - A `$filter`, `$orderby` or `$select` that names a property the groups do not have was already refused; the message now says where
   the condition belongs — `$apply=filter(…)/groupby(…)`.
 - **`Iyu.UBoard.IronHive` tells a turn as it happens**: the words as the model writes them and the name of a tool before its arguments
-  are whole. It implements `IBoardAssistant` as the next `Iyu.UBoard` has it, so upgrade the two together.
+  are whole. It implements `IBoardAssistant` as `Iyu.UBoard` 0.4.0 has it, so upgrade the two together.
 
 ### Fixed
 

@@ -3676,7 +3676,7 @@ Without it they are skipped, except under CI (`CI` set), where a missing server 
 
 ## Status
 
-Version **0.63.0**. Unit and integration tests run against every project on each
+Version **0.64.0**. Unit and integration tests run against every project on each
 build, and warnings are errors. The OData/GraphQL runtime, identity, attachments, chat, and
 scheduled-report modules are all in place and consumed in production.
 
