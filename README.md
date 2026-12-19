@@ -7,8 +7,8 @@ generator-produced entities, plus optional modules for identity, attachments,
 chat, scheduled reports, office-document template rendering, and document-to-PDF
 conversion.
 
-Targets .NET 10. The projects ship as separate NuGet packages and share one version, except
-`Iyu.Lowline`, `Iyu.Notifications`, `Iyu.UBoard`, `Iyu.BulkImport` and `Iyu.AI`, which do not depend on the rest and are each versioned on their own line.
+Targets .NET 10. The projects ship as separate NuGet packages. Most share one version; the modules an application can use
+without the rest are each versioned on a line of their own ([Upgrading](#upgrading) lists them).
 
 ## Role in the stack
 
@@ -27,6 +27,7 @@ wrong is in [docs/errors.md](docs/errors.md), and what they do not do and the li
 [docs/configuration.md](docs/configuration.md), and every route served in [docs/http-api.md](docs/http-api.md).
 Step by step from a generated application: [a dashboard people build by talking and read by asking](docs/recipes/dashboard-page.md),
 [questions about the application's data, kept as conversations](docs/recipes/ask-your-data.md).
+Why the parts meet the way they do: [docs/adr](docs/adr).
 
 ## What this stack does and does not do
 
@@ -3601,8 +3602,10 @@ actually touched — are in
 [CHANGELOG.md](https://github.com/iyulab/iyu-framework-v5/blob/main/CHANGELOG.md), a copy
 of which ships inside every package.
 
-All `Iyu.*` packages except `Iyu.Lowline`, `Iyu.Notifications`, `Iyu.UBoard`, `Iyu.BulkImport`, `Iyu.AI`, `Iyu.AI.Conversations`, `Iyu.DataQuery` and `Iyu.DocumentQuery` (each on its own line with its adapters, its changelog shipped inside it) share one version, so a new number does not by itself mean the
-code you depend on moved. Each release entry opens with **Packages affected**; if yours is
+All `Iyu.*` packages except `Iyu.Lowline`, `Iyu.Notifications`, `Iyu.UBoard`, `Iyu.BulkImport`, `Iyu.AI`, `Iyu.AI.Conversations`, `Iyu.DataQuery` and `Iyu.DocumentQuery` share one version, so a new number does not by itself mean the
+code you depend on moved. Those eight are each on a line of their own, with their changelog shipped inside them, and their adapters follow them — except four,
+which carry the shared number: `Iyu.Lowline.EntityFrameworkCore`,
+`Iyu.Notifications.EntityFrameworkCore`, `Iyu.UBoard.MainServer` and `Iyu.UBoard.IronHive`. Each release entry opens with **Packages affected**; if yours is
 not listed, the upgrade is a version bump and nothing else. When skipping releases, read
 every entry between your current version and the target — each one states its own breaking
 changes only.

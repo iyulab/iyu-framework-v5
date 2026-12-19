@@ -9,7 +9,8 @@ record written after the fact can describe something that did not happen.
 
 ## How to read a release here
 
-**Every `Iyu.*` package shares one version number — except `Iyu.Lowline` and `Iyu.Notifications`.** Each depends on neither `Iyu.Core`, Entity Framework Core nor `Iyu.MainServer`, so each is versioned on its own line with its own changelog (`src/Iyu.Lowline/CHANGELOG.md` and `src/Iyu.Notifications/CHANGELOG.md`, shipped inside those packages); `Iyu.Lowline`'s releases up to 0.47.0 are recorded here, later ones there, and `Iyu.Notifications` has never been recorded here. `Iyu.Lowline.EntityFrameworkCore` binds to `Iyu.Core` and `Iyu.Notifications.EntityFrameworkCore` to Entity Framework Core; both stay on the shared number.
+**Most `Iyu.*` packages share one version number, and their releases are recorded here.** The modules on a line of their own
+(listed under «Upgrading» in the README) each have a changelog of their own, shipped inside them; `Iyu.Lowline`'s releases up to 0.47.0 are recorded here.
 
 **On the shared number,** a release publishes all of them at the
 new number whether or not each one changed, so the version alone cannot tell you if the
