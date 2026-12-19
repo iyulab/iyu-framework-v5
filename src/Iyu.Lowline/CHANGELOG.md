@@ -15,6 +15,8 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-19
+
 ### Fixed
 
 - **A proposal no longer names a settled record the caller may not see** (🔇 no build-time signal). A suggestion that rests on

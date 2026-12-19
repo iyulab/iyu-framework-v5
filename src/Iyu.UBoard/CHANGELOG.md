@@ -6,6 +6,8 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-19
+
 ### Fixed
 
 - **An average asked for as `avg` no longer ends the turn as a field the person may not read.** The assistant's check took a way of
