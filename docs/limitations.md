@@ -167,7 +167,7 @@ Each is removed when the upstream release that fixes it is taken.
 
 | Where | Why | Until |
 |---|---|---|
-| `Iyu.Data.SqlServer` pins `System.Security.Cryptography.Pkcs` | security advisories GHSA-2fmv-rv2c-59x7, GHSA-846f-f764-76mx | `Microsoft.Data.SqlClient` carries a patched version |
+| `Iyu.Data.SqlServer` pins `Microsoft.Bcl.Cryptography` | security advisory GHSA-jhxf-6qff-p2jg | `Microsoft.Data.SqlClient` carries a patched version |
 | `Iyu.MainServer` pins `Microsoft.Bcl.Cryptography` | security advisory GHSA-jhxf-6qff-p2jg | `Microsoft.IdentityModel` carries a patched version |
 | `Iyu.Server.OData` pages, counts and reads a single result asynchronously itself | `Microsoft.AspNetCore.OData` does these synchronously. A `PageSize` set on the attribute keeps the stock synchronous path | it does them asynchronously |
 | `Iyu.Server.OData` binds enum items in a collection constant, and writes dynamic-type enum values | `Microsoft.AspNetCore.OData` does not map them through the enum member annotation | it does |
