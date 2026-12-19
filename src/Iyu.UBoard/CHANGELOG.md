@@ -6,6 +6,8 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-20
+
 ### Fixed
 
 - **`UseIyuBoardTables()` adds up with other packages' tables.** It replaced the context's model customizer, so a context that also

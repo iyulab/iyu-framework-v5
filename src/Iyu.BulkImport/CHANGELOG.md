@@ -12,6 +12,8 @@ move theirs. The other `Iyu.*` packages share one number among themselves (see t
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-20
+
 ### Added
 
 - `IyuImportService.LimitsFor(templateKey)` (`ImportReadLimits`) — the limits a reader applies while building the table, the same
