@@ -16,6 +16,7 @@ move theirs. The other `Iyu.*` packages share one number among themselves (see t
 
 - `IyuImportService.LimitsFor(templateKey)` (`ImportReadLimits`) — the limits a reader applies while building the table, the same
   ones `StageCsvAsync` uses. A reader in another package bounds its input through this public surface.
+- `CsvTable.ReadAsync` — `Read` without holding a thread while the input arrives.
 
 ### Changed
 
@@ -26,6 +27,9 @@ move theirs. The other `Iyu.*` packages share one number among themselves (see t
 
 ### Fixed
 
+- **`StageCsvAsync` and `StageExcelAsync` take a request body.** Both read their input synchronously, which ASP.NET Core refuses for a
+  request body (`Synchronous operations are disallowed`), so staging straight from one always failed; only a form file, which the
+  framework has already buffered, worked. They now read asynchronously.
 - **`UseIyuBulkImportTables()` adds up with other packages' tables.** It replaced the context's model customizer, so a context that also
   called `UseIyuBoardTables()` kept only the tables of the call written last, and the other package failed on its first use. The
   tables now add up in any order. `Iyu.UBoard` has the same fix and both are needed: with only one of the two updated, the older one

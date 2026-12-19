@@ -20,96 +20,147 @@ public static class CsvTable
         TextReader reader, char separator = ',', int maxRows = int.MaxValue, long maxChars = long.MaxValue, int maxColumns = int.MaxValue)
     {
         ArgumentNullException.ThrowIfNull(reader);
-        long read = 0;
-        if (separator is '"' or '\r' or '\n')
-            throw new ArgumentException("The separator cannot be a quote or a line break.", nameof(separator));
+        var parser = new Parser(separator, maxRows, maxChars, maxColumns);
+        var buffer = new char[8192];
+        int n;
+        while ((n = reader.Read(buffer, 0, parser.Wants(buffer.Length))) > 0)
+            parser.Take(buffer.AsSpan(0, n));
+        return parser.Finish();
+    }
 
-        var rows = new List<IReadOnlyList<string?>>();
-        var row = new List<string?>();
-        var cell = new StringBuilder();
-        var quoted = false;
-        var cellStarted = false;
+    /// <summary>
+    /// <see cref="Read"/> without holding a thread while the input arrives — what a request body needs, which ASP.NET Core does not
+    /// let anyone read synchronously.
+    /// </summary>
+    /// <param name="reader">As for <see cref="Read"/>.</param>
+    /// <param name="separator">As for <see cref="Read"/>.</param>
+    /// <param name="maxRows">As for <see cref="Read"/>.</param>
+    /// <param name="maxChars">As for <see cref="Read"/>.</param>
+    /// <param name="maxColumns">As for <see cref="Read"/>.</param>
+    /// <param name="cancellationToken">Cancels the reading.</param>
+    /// <exception cref="ImportInputException">As for <see cref="Read"/>.</exception>
+    public static async Task<IReadOnlyList<IReadOnlyList<string?>>> ReadAsync(
+        TextReader reader, char separator = ',', int maxRows = int.MaxValue, long maxChars = long.MaxValue, int maxColumns = int.MaxValue,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        var parser = new Parser(separator, maxRows, maxChars, maxColumns);
+        var buffer = new char[8192];
+        int n;
+        while ((n = await reader.ReadAsync(buffer.AsMemory(0, parser.Wants(buffer.Length)), cancellationToken).ConfigureAwait(false)) > 0)
+            parser.Take(buffer.AsSpan(0, n));
+        return parser.Finish();
+    }
 
-        void EndCell()
+    /// <summary>Takes the text a piece at a time, so a pair (a doubled quote, a CR LF) may fall on either side of a piece's end.</summary>
+    private sealed class Parser
+    {
+        private readonly char _separator;
+        private readonly int _maxRows;
+        private readonly long _maxChars;
+        private readonly int _maxColumns;
+        private readonly List<IReadOnlyList<string?>> _rows = [];
+        private readonly StringBuilder _cell = new();
+        private List<string?> _row = [];
+        private long _read;
+        private bool _quoted;
+        private bool _quoteSeen;    // inside quotes, after a quote: the end of the quoted part, or the first of a doubled quote
+        private bool _returnSeen;   // after a CR that ended a row: an LF belongs to it
+        private bool _cellStarted;
+
+        public Parser(char separator, int maxRows, long maxChars, int maxColumns)
         {
-            if (row.Count == maxColumns)
-                throw new ImportInputException(ImportInputException.TooLarge, $"A row has more than {maxColumns} cells.");
-            row.Add(cell.ToString());
-            cell.Clear();
-            cellStarted = false;
+            if (separator is '"' or '\r' or '\n')
+                throw new ArgumentException("The separator cannot be a quote or a line break.", nameof(separator));
+            (_separator, _maxRows, _maxChars, _maxColumns) = (separator, maxRows, maxChars, maxColumns);
         }
 
-        void EndRow()
+        /// <summary>How much to read next, of at most <paramref name="most"/>: never more than the one character that passes the limit.</summary>
+        public int Wants(int most) => _maxChars - _read < most ? (int)(_maxChars - _read) + 1 : most;
+
+        public void Take(ReadOnlySpan<char> text)
         {
-            EndCell();
-            if (rows.Count == maxRows)
-                throw new ImportInputException(ImportInputException.TooManyRows, $"The input has more than {maxRows} rows.");
-            rows.Add(row);
-            row = [];
+            foreach (var ch in text)
+                Take(ch);
         }
 
-        int c;
-        while ((c = reader.Read()) != -1)
+        public IReadOnlyList<IReadOnlyList<string?>> Finish()
         {
-            if (++read > maxChars)
-                throw new ImportInputException(ImportInputException.TooLarge, $"The input has more than {maxChars} characters.");
-            var ch = (char)c;
-            if (quoted)
+            if (_quoted && !_quoteSeen)
+                throw new ImportInputException(ImportInputException.Malformed, "The input ends inside a quoted cell.");
+            if (_cellStarted || _cell.Length > 0 || _row.Count > 0)
+                EndRow();
+            return _rows;
+        }
+
+        private void Take(char ch)
+        {
+            if (++_read > _maxChars)
+                throw new ImportInputException(ImportInputException.TooLarge, $"The input has more than {_maxChars} characters.");
+
+            if (_quoted)
             {
-                if (ch == '"')
+                if (_quoteSeen)
                 {
-                    if (reader.Peek() == '"')
+                    _quoteSeen = false;
+                    if (ch == '"')
                     {
-                        reader.Read();
-                        read++;
-                        cell.Append('"');
+                        _cell.Append('"');
+                        return;
                     }
-                    else
-                    {
-                        quoted = false;
-                    }
+                    _quoted = false;   // the quoted part ended with the quote before this character
                 }
                 else
                 {
-                    cell.Append(ch);
+                    if (ch == '"') _quoteSeen = true;
+                    else _cell.Append(ch);
+                    return;
                 }
-                continue;
             }
 
-            if (ch == '"' && !cellStarted && cell.Length == 0)
+            var pairsWithReturn = _returnSeen && ch == '\n';
+            _returnSeen = false;
+            if (pairsWithReturn)
+                return;
+
+            if (ch == '"' && !_cellStarted && _cell.Length == 0)
             {
-                quoted = true;
-                cellStarted = true;
+                _quoted = true;
+                _cellStarted = true;
             }
-            else if (ch == separator)
+            else if (ch == _separator)
             {
                 EndCell();
             }
-            else if (ch == '\r')
-            {
-                if (reader.Peek() == '\n')
-                {
-                    reader.Read();
-                    read++;
-                }
-                EndRow();
-            }
-            else if (ch == '\n')
+            else if (ch is '\r' or '\n')
             {
                 EndRow();
+                _returnSeen = ch == '\r';
             }
             else
             {
-                cell.Append(ch);
-                cellStarted = true;
+                _cell.Append(ch);
+                _cellStarted = true;
             }
         }
 
-        if (quoted)
-            throw new ImportInputException(ImportInputException.Malformed, "The input ends inside a quoted cell.");
-        if (cellStarted || cell.Length > 0 || row.Count > 0)
-            EndRow();
-        return rows;
+        private void EndCell()
+        {
+            if (_row.Count == _maxColumns)
+                throw new ImportInputException(ImportInputException.TooLarge, $"A row has more than {_maxColumns} cells.");
+            _row.Add(_cell.ToString());
+            _cell.Clear();
+            _cellStarted = false;
+        }
+
+        private void EndRow()
+        {
+            EndCell();
+            if (_rows.Count == _maxRows)
+                throw new ImportInputException(ImportInputException.TooManyRows, $"The input has more than {_maxRows} rows.");
+            _rows.Add(_row);
+            _row = [];
+        }
     }
 }
 

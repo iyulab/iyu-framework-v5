@@ -42,6 +42,16 @@ public class IyuImportServiceTests
     }
 
     [Fact]
+    public async Task A_csv_request_body_is_staged_without_a_synchronous_read()
+    {
+        var service = Service();
+
+        var job = await service.StageCsvAsync("items-upload", new StreamReader(new RequestBody("Code,Name\nA,Apple\n", 5)));
+
+        Assert.Equal("Apple", Assert.Single(await service.RowsAsync(job.Id)).Raw["name"]);
+    }
+
+    [Fact]
     public async Task Staging_answers_at_once_with_the_job_queued_for_validation()
     {
         var service = Service();

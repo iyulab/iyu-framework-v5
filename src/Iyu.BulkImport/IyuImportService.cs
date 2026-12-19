@@ -76,18 +76,18 @@ public sealed class IyuImportService
 
     /// <summary>Stages comma-separated text — <see cref="CsvTable"/> then <see cref="StageAsync"/>.</summary>
     /// <param name="templateKey">A declared template.</param>
-    /// <param name="csv">The text.</param>
+    /// <param name="csv">The text — a reader over an uploaded file or over a request body. It is read asynchronously.</param>
     /// <param name="source">The input's name; null for none.</param>
     /// <param name="userId">Who uploaded it; null when the host does not say.</param>
     /// <param name="separator">The cell separator.</param>
     /// <param name="cancellationToken">Cancels the staging.</param>
-    public Task<ImportJob> StageCsvAsync(
+    public async Task<ImportJob> StageCsvAsync(
         string templateKey, TextReader csv, string? source = null, string? userId = null, char separator = ',',
         CancellationToken cancellationToken = default)
     {
         var limits = LimitsFor(templateKey);
-        var table = CsvTable.Read(csv, separator, limits.MaxRows, limits.MaxChars, limits.MaxColumns);
-        return StageAsync(templateKey, table, source, userId, cancellationToken);
+        var table = await CsvTable.ReadAsync(csv, separator, limits.MaxRows, limits.MaxChars, limits.MaxColumns, cancellationToken);
+        return await StageAsync(templateKey, table, source, userId, cancellationToken);
     }
 
     /// <summary>The job, or null.</summary>

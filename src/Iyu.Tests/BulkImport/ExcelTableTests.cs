@@ -190,6 +190,24 @@ public class ExcelTableTests
         Assert.Contains(rows[1].Issues, i => i.Column == "qty" && i.Code == ImportIssueCodes.InvalidValue);
     }
 
+    [Fact]
+    public async Task A_request_body_is_staged_without_a_synchronous_read_and_within_the_limit()
+    {
+        var store = new MemoryJobStore();
+        var data = new MemoryData();
+        var template = new ImportTemplate("items-upload", "items", [new("code", "Code", Required: true)]);
+        IyuImportService Service(long maxChars) => new(store, new MemoryCommitter(store, data), [new ItemTarget(data)],
+            Options.Create(new IyuBulkImportOptions { MaxInputChars = maxChars }.AddTemplate(template)), TimeProvider.System, NullLogger<IyuImportService>.Instance);
+        using var file = Workbook(("Items", [["Code"], ["A"]]));
+        var bytes = file.ToArray();
+
+        var job = await Service(1_000_000).StageExcelAsync("items-upload", new RequestBody(bytes, 1000));
+
+        Assert.Equal("A", Assert.Single(await store.RowsAsync(job.Id)).Raw["code"]);
+        Assert.Equal(ImportInputException.TooLarge, (await Assert.ThrowsAsync<ImportInputException>(() =>
+            Service(bytes.Length - 1).StageExcelAsync("items-upload", new RequestBody(bytes, 1000)))).Code);
+    }
+
     private sealed class ForwardOnly(Stream inner) : Stream
     {
         public override bool CanRead => true;

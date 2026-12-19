@@ -77,4 +77,54 @@ public class CsvTableTests
     {
         Assert.Empty(Read(""));
     }
+
+    /// <summary>Pairs — a doubled quote, a CR LF — and the end of a quoted cell fall on every possible piece boundary.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(7)]
+    public async Task Reads_the_same_however_the_input_arrives(int piece)
+    {
+        const string text = "a,\"b,c\",\"say \"\"hi\"\"\"\r\n\"two\r\nlines\",\"\",x\r\r\n\"end\"";
+
+        var rows = await CsvTable.ReadAsync(new StreamReader(new RequestBody(text, piece)));
+
+        Assert.Equal([["a", "b,c", "say \"hi\""], ["two\r\nlines", "", "x"], [""], ["end"]], rows);
+        Assert.Equal(Read(text), rows);
+    }
+}
+
+/// <summary>A request body as ASP.NET Core gives it: not seekable, a few bytes at a time, and never synchronously.</summary>
+internal sealed class RequestBody(byte[] content, int piece) : Stream
+{
+    private int _at;
+
+    public RequestBody(string text, int piece) : this(System.Text.Encoding.UTF8.GetBytes(text), piece) { }
+
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+    public override int Read(byte[] buffer, int offset, int count) =>
+        throw new InvalidOperationException("Synchronous operations are disallowed.");
+
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        await Task.Yield();
+        var n = Math.Min(Math.Min(piece, buffer.Length), content.Length - _at);
+        content.AsMemory(_at, n).CopyTo(buffer);
+        _at += n;
+        return n;
+    }
+
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+        ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+    public override void Flush() { }
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 }

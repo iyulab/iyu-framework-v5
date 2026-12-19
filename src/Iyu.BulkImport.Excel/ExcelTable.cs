@@ -101,6 +101,27 @@ public static class ExcelTable
         return copy;
     }
 
+    /// <summary>
+    /// The stream itself when it can seek, otherwise a copy of at most <paramref name="maxBytes"/> read without holding a thread:
+    /// the reader underneath works on a stream it can seek, and a request body may not be read synchronously.
+    /// </summary>
+    internal static async Task<Stream> SeekableAsync(Stream workbook, long maxBytes, CancellationToken cancellationToken)
+    {
+        if (workbook.CanSeek)
+            return workbook;
+        var copy = new MemoryStream();
+        var buffer = new byte[81920];
+        int n;
+        while ((n = await workbook.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (copy.Length + n > maxBytes)
+                throw new ImportInputException(ImportInputException.TooLarge, $"The file is larger than {maxBytes} bytes.");
+            copy.Write(buffer, 0, n);
+        }
+        copy.Position = 0;
+        return copy;
+    }
+
     private static bool IsZip(Stream stream)
     {
         var start = stream.Position;
