@@ -1,3 +1,4 @@
+using Iyu.Shared;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -107,13 +108,14 @@ public static class IyuBoardTablesExtensions
     /// <param name="options">The options of the context.</param>
     /// <returns>The same builder.</returns>
     /// <remarks>
-    /// This replaces the context's model customizer, so a host that already replaces it with its own does not combine the two; such a
-    /// host calls <see cref="ApplyIyuBoardTables"/> from its own customizer instead.
+    /// It adds up with the tables other packages add this way. A host that replaces <c>IModelCustomizer</c> itself calls
+    /// <see cref="ApplyIyuBoardTables"/> from its customizer instead; with both, the context does not start.
     /// </remarks>
     public static DbContextOptionsBuilder UseIyuBoardTables(this DbContextOptionsBuilder options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        return options.ReplaceService<IModelCustomizer, IyuBoardModelCustomizer>();
+        return ModelTablesExtension<IyuBoardRow>.AddTo(
+            options, nameof(UseIyuBoardTables), static model => model.ApplyIyuBoardTables(), nameof(ApplyIyuBoardTables));
     }
 
     /// <summary>The typed form of <see cref="UseIyuBoardTables(DbContextOptionsBuilder)"/>.</summary>
@@ -138,14 +140,4 @@ public static class IyuBoardTablesExtensions
     public static IServiceCollection AddIyuUBoard<TContext>(this IServiceCollection services, Action<IyuUBoardOptions>? configure = null)
         where TContext : DbContext =>
         services.AddIyuUBoard<TContext, IyuBoardRow, IyuBoardRevisionRow, IyuBoardPublicationRow>(configure);
-}
-
-/// <summary>Builds the context's model as it would be and then adds the board tables to it.</summary>
-internal sealed class IyuBoardModelCustomizer(ModelCustomizerDependencies dependencies) : RelationalModelCustomizer(dependencies)
-{
-    public override void Customize(ModelBuilder modelBuilder, DbContext context)
-    {
-        base.Customize(modelBuilder, context);
-        modelBuilder.ApplyIyuBoardTables();
-    }
 }

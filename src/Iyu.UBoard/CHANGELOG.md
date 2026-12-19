@@ -6,6 +6,18 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **`UseIyuBoardTables()` adds up with other packages' tables.** It replaced the context's model customizer, so a context that also
+  called `UseIyuBulkImportTables()` kept only the tables of the call written last, and the other package failed on its first use. The
+  tables now add up in any order. `Iyu.BulkImport` has the same fix and both are needed: with only one of the two updated, the older
+  one still replaces the customizer, and the context says so when it is first used instead of losing the tables.
+
+### Changed
+
+- A host that replaces `IModelCustomizer` and also calls `UseIyuBoardTables()` no longer starts with one of the two silently left
+  out: building the context throws and says to call `ApplyIyuBoardTables()` from that customizer.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added

@@ -18,6 +18,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\ModelTables.cs" Link="Shared\ModelTables.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Iyu.Tests" />
   </ItemGroup>
 

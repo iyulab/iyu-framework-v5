@@ -3494,8 +3494,9 @@ the database or EF makes. The board table is keyed on `Id` (a string).
 
 **Or use the tables the package ships.** `IyuBoardRow`, `IyuBoardRevisionRow` and `IyuBoardPublicationRow` map to `IyuBoards`,
 `IyuBoardRevisions` and `IyuBoardPublications`. In a context you write, call `modelBuilder.ApplyIyuBoardTables()` from `OnModelCreating`; for a
-generated context nobody edits, add `.UseIyuBoardTables()` to its options (it adds the tables to the model the context builds, and replaces the
-context's model customizer to do so). Then `builder.Services.AddIyuUBoard<AppDbContext>()` needs no row types of your own. Options built anywhere else
+generated context nobody edits, add `.UseIyuBoardTables()` to its options (it adds the tables to the model the context builds, beside those of any
+other package added the same way, such as `.UseIyuBulkImportTables()`; a host that replaces EF's `IModelCustomizer` itself calls
+`ApplyIyuBoardTables()` from it instead). Then `builder.Services.AddIyuUBoard<AppDbContext>()` needs no row types of your own. Options built anywhere else
 for the same context — a test that seeds the host's in-memory database through options of its own, say — need the same call: without it
 EF Core builds a second internal service provider, and the two no longer share the in-memory store.
 

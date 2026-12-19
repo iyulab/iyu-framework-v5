@@ -21,6 +21,15 @@ move theirs. The other `Iyu.*` packages share one number among themselves (see t
 
 - `Iyu.BulkImport.Excel` reads its limits through `LimitsFor` instead of members internal to `Iyu.BulkImport`, so it keeps working
   with a later `Iyu.BulkImport` whose internals change.
+- A host that replaces `IModelCustomizer` and also calls `UseIyuBulkImportTables()` no longer starts with one of the two silently left
+  out: building the context throws and says to call `ApplyIyuBulkImportTables()` from that customizer.
+
+### Fixed
+
+- **`UseIyuBulkImportTables()` adds up with other packages' tables.** It replaced the context's model customizer, so a context that also
+  called `UseIyuBoardTables()` kept only the tables of the call written last, and the other package failed on its first use. The
+  tables now add up in any order. `Iyu.UBoard` has the same fix and both are needed: with only one of the two updated, the older one
+  still replaces the customizer, and the context says so when it is first used instead of losing the tables.
 
 ## [0.2.0] - 2026-12-13
 
