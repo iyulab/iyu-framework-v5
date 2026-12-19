@@ -155,10 +155,11 @@ public sealed class IyuLowlineProposeService(
         // values a hook made may hold what the application read for them.
         var callersOwn = requested is null || ReferenceEquals(values, requested);
 
+        IReadOnlyList<Proposal> shown;
         try
         {
             var scope = new LowlineScope(form, context.Space);
-            var shown = await forms.ProposeAsync(scope, recordId, values, context.Pickable(), cancellationToken);
+            shown = await forms.ProposeAsync(scope, recordId, values, context.Pickable(), cancellationToken);
 
             // With a settler id (a salt) the server holds some answers back to check the values people then settle; a machine
             // is not checked, and a caller with no account id has no settler to keep the draw under.
@@ -168,8 +169,6 @@ public sealed class IyuLowlineProposeService(
                 var recheck = services.GetRequiredService<IyuLowlineRecheck>();
                 shown = await recheck.ApplyAsync(scope, recordId, settler, values, shown, cancellationToken);
             }
-
-            return new(IyuLowlineProposeStatus.Proposed, shown, Choices: context.Choices);
         }
         catch (ArgumentException refused)
         {
@@ -189,5 +188,23 @@ public sealed class IyuLowlineProposeService(
                 form, settings.MaxPendingChecks);
             return new(IyuLowlineProposeStatus.CheckBacklog, RetryAfter: backlog.RetryAfter);
         }
+
+        // Outside the refusal above for the same reason as the values: this asks the application's code.
+        var named = RecordsNamed(shown);
+        if (named.Count > 0)
+            shown = NamingOnly(shown, await hook.ViewableRecordsAsync(named, context, user, cancellationToken));
+        return new(IyuLowlineProposeStatus.Proposed, shown, Choices: context.Choices);
     }
+
+    /// <summary>The settled records the proposals name in what they rest on.</summary>
+    internal static IReadOnlySet<string> RecordsNamed(IReadOnlyList<Proposal> proposals) =>
+        proposals.SelectMany(p => p.Basis).Select(b => b.Id).OfType<string>().ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>The proposals with every record id outside <paramref name="viewable"/> taken out of what they rest on.</summary>
+    internal static IReadOnlyList<Proposal> NamingOnly(IReadOnlyList<Proposal> proposals, IReadOnlySet<string> viewable) =>
+        proposals
+            .Select(p => p.Basis.Any(b => b.Id is { } id && !viewable.Contains(id))
+                ? p with { Basis = p.Basis.Select(b => b.Id is { } id && !viewable.Contains(id) ? b with { Id = null } : b).ToList() }
+                : p)
+            .ToList();
 }

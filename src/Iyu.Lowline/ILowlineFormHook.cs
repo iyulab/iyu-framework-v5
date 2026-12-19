@@ -57,6 +57,25 @@ public interface ILowlineFormHook
         Task.FromResult(requested);
 
     /// <summary>
+    /// Which of the settled records a proposal rests on <paramref name="user"/> may know of. The engine can say that a
+    /// suggestion rests on a record like this one, by that record's id; records that learn together are not always open to the
+    /// same people, and only the application knows who may see which. An id left out of the answer is taken out of the proposal
+    /// before it leaves the server; the suggestion and the rest of what it rests on stay. The default names none.
+    /// </summary>
+    /// <remarks>Called only when a proposal names a record, once for all of them, after <see cref="OpenAsync"/> admitted the
+    /// caller. Answer it from one query over <paramref name="recordIds"/>.</remarks>
+    /// <param name="recordIds">The ids the proposals name.</param>
+    /// <param name="context">What <see cref="OpenAsync"/> answered for this caller and record.</param>
+    /// <param name="user">The signed-in caller.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    Task<IReadOnlySet<string>> ViewableRecordsAsync(
+        IReadOnlySet<string> recordIds,
+        LowlineFormContext context,
+        ClaimsPrincipal user,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlySet<string>>(new HashSet<string>());
+
+    /// <summary>
     /// Reads the saved record <paramref name="recordId"/> as the application stored it, or <c>null</c> when there is no
     /// such record <em>that <paramref name="user"/> may settle</em>. Answering <c>null</c> for a record the caller may not
     /// see is how the hook keeps one person from settling another's record; the caller cannot tell the two apart.

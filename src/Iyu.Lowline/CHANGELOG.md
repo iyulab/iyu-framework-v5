@@ -15,6 +15,16 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+### Fixed
+
+- **A proposal no longer names a settled record the caller may not see** (🔇 no build-time signal). A suggestion that rests on
+  a record like the one being written carried that record's id to whoever asked, though records that learn together are not
+  always open to the same people. The form's hook is now asked which of the named records the caller may know of —
+  `ILowlineFormHook.ViewableRecordsAsync(recordIds, context, user, ct)`, once per proposal and only when one names a record —
+  and every other id is `null` in `basis`. The suggestion, its kind and its similarity stay. The default names none.
+  **Migrate**: if your screen links to the record a suggestion rests on, implement the method with one query over the ids;
+  the engine's own form element does not read them.
+
 ## [0.54.0] - 2026-12-18
 
 ### Added
