@@ -9,7 +9,7 @@
   <ItemGroup>
     <!-- The loop that talks to the model. The model itself is the host's Iyu.AI connection: this package reaches no model service
          and names no provider, so a host that connected one for any feature has connected it for the board too. -->
-    <PackageReference Include="IronHive.Agent" Version="0.95.0" />
+    <PackageReference Include="IronHive.Agent" Version="0.98.0" />
   </ItemGroup>
 
   <ItemGroup>

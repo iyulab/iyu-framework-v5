@@ -12,6 +12,10 @@ so one release moves both, and this changelog describes them both.
 
 ## [Unreleased]
 
+### Changed
+
+- `Iyu.AI` needs `Microsoft.Extensions.AI.Abstractions` 11.1.0 and `Iyu.AI.IronHive` needs IronProw 0.25.5.
+
 ## [0.4.0] - 2026-12-18
 
 ### Breaking

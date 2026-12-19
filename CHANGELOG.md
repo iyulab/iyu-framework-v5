@@ -32,6 +32,19 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.Server.OData` · `Iyu.MainServer` · `Iyu.Server.GraphQL` · `Iyu.Data.SqlServer` · `Iyu.UBoard.IronHive` (versions of what they need).
+
+### Changed
+
+- **`Iyu.Data.SqlServer` needs `Microsoft.Data.SqlClient` 8.0.0** (was 7.1.2). Opening a connection now counts the wait for a pooled
+  one against `Connect Timeout`, so under contention it may time out sooner; SqlClient's release notes name the switch that restores the
+  old budget. An application that references a SqlClient companion package (`Microsoft.Data.SqlClient.Extensions.Azure`, …) takes its
+  8.0.0 too.
+- `Iyu.Server.OData` needs `Microsoft.AspNetCore.OData` 9.7.1 (was 9.5.0). Its reader no longer hands over a key sent in an update; a
+  `PATCH` that sends only the key is still refused with `400 UnwritableProperty`, as before.
+- `Iyu.Server.GraphQL` needs HotChocolate 16.8.2, `Iyu.MainServer` needs `System.IdentityModel.Tokens.Jwt` 8.25.0, and
+  `Iyu.UBoard.IronHive` needs `IronHive.Agent` 0.98.0.
+
 ## [0.64.0] - 2026-12-20
 
 **Packages affected:** `Iyu.FileServer` · `Iyu.MainServer` (the service-client endpoints; what a misplaced query option is told) · `Iyu.Server.OData` (the same) · `Iyu.VaultAI` (how a refusal is worded on the

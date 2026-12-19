@@ -9,7 +9,7 @@
   <ItemGroup>
     <!-- The chat contract every provider and every feature meets. The abstractions only: the middleware library
          (function invocation, logging, caching) is the caller's to add, and no model service is reached from here. -->
-    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="10.11.0" />
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="11.1.0" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
     <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.16" />
   </ItemGroup>
