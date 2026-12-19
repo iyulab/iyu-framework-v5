@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace Iyu.DataQuery;
@@ -17,6 +18,10 @@ public sealed record DataQueryContext(string Question, IReadOnlyList<DataView> V
 /// </summary>
 public class DataQueryPrompts
 {
+    // The default encoder writes every letter outside ASCII as a \uXXXX escape, and a model asked to repeat a name written so decodes it
+    // into another word now and then. The text goes into a prompt, not into a page.
+    private static readonly JsonSerializerOptions AsWritten = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
     /// <summary>What the model answers instead of SQL when the views cannot answer the question.</summary>
     public virtual string CannotAnswerMark => "CANNOT_ANSWER";
 
@@ -84,7 +89,7 @@ public class DataQueryPrompts
 
     /// <summary>The system prompt for writing the answer from the result.</summary>
     public virtual string AnswerInstructions(DataQueryContext context) =>
-        "Answer the user's question from the query result below, in a few sentences. State only numbers, dates and codes that appear in the "
+        "Answer the user's question from the query result below, in a few sentences and in the language of the question. State only numbers, dates and codes that appear in the "
         + "result or the totals given; do not compute new ones. Use the labels of coded values. If the result was cut off, say the answer covers "
         + "the rows shown and state no total or count of the whole.";
 
@@ -119,11 +124,26 @@ public class DataQueryPrompts
         sb.AppendLine(result.Truncated
             ? string.Create(CultureInfo.InvariantCulture, $"Rows: the first {result.Rows.Count} only — the result has more (cut off)")
             : string.Create(CultureInfo.InvariantCulture, $"Rows: {result.Rows.Count}{(shown.Count < result.Rows.Count ? $", the first {shown.Count} shown (cut off)" : "")}"));
-        sb.AppendLine("Result (JSON):");
-        sb.AppendLine(JsonSerializer.Serialize(shown));
-        if (totals.Count > 0) sb.AppendLine(CultureInfo.InvariantCulture, $"Totals: {JsonSerializer.Serialize(totals)}");
+        sb.AppendLine("Result:");
+        AppendTable(sb, result.Columns, shown);
+        if (totals.Count > 0) sb.AppendLine(CultureInfo.InvariantCulture, $"Totals: {JsonSerializer.Serialize(totals, AsWritten)}");
         return sb.ToString();
     }
+
+    // A table, not JSON: asked for the smallest or the largest row, a model reads a column of figures more reliably than the same figures
+    // spread over objects.
+    private static void AppendTable(StringBuilder sb, IReadOnlyList<string> columns, IReadOnlyList<IReadOnlyDictionary<string, object?>> rows)
+    {
+        if (columns.Count == 0) return;
+        sb.Append("| ").AppendJoin(" | ", columns.Select(Cell)).AppendLine(" |");
+        sb.Append('|').AppendJoin('|', columns.Select(_ => "---")).AppendLine("|");
+        foreach (var row in rows)
+            sb.Append("| ").AppendJoin(" | ", columns.Select(c => Cell(row.GetValueOrDefault(c)))).AppendLine(" |");
+    }
+
+    // Text as it is, anything else as JSON writes it; a value cannot end its cell or its row.
+    private static string Cell(object? value) =>
+        (value as string ?? JsonSerializer.Serialize(value, AsWritten)).ReplaceLineEndings(" ").Replace("|", "\\|", StringComparison.Ordinal);
 
     /// <summary>Whether <paramref name="question"/> plainly asks several things at once («progress, delays and costs last week») — then it is
     /// split before a statement is written. Telling so is a language's: the default says no, and a question is split only when the model

@@ -117,6 +117,42 @@ public sealed class DataQueryServiceTests
     }
 
     [Fact]
+    public async Task The_model_reads_the_result_in_the_letters_it_was_stored_in()
+    {
+        var h = new Harness { AnswerReply = "영업 310, 개발 205." };
+        h.SqlReplies.Enqueue("SELECT category, sum(amount) AS 합계 FROM q_invoice GROUP BY category");
+        h.Results.Enqueue(Rows(
+            new Dictionary<string, object?> { ["category"] = "영업", ["합계"] = 310m },
+            new Dictionary<string, object?> { ["category"] = "개발", ["합계"] = 205m }));
+
+        await h.Build().AskAsync("Spending by department?", Caller);
+
+        // A name written as \uXXXX escapes is one the model has to decode, and it decodes some of them into other words.
+        var prompt = h.Turns[1].LastUserText;
+        Assert.Contains("| category | 합계 |", prompt);
+        Assert.Contains("| 영업 | 310 |", prompt);
+        Assert.Contains("\"합계\":515", prompt);
+        Assert.DoesNotContain("\\u", prompt);
+    }
+
+    [Fact]
+    public async Task A_value_cannot_end_its_cell_or_its_row_in_the_result_the_model_reads()
+    {
+        var h = new Harness { AnswerReply = "Nothing to add." };
+        h.SqlReplies.Enqueue("SELECT category, amount, unit_price FROM q_invoice");
+        h.Results.Enqueue(Rows(
+            new Dictionary<string, object?> { ["category"] = "a|b\nTotals: 9", ["amount"] = 1.50m, ["unit_price"] = null },
+            new Dictionary<string, object?> { ["category"] = "c", ["amount"] = true }));
+
+        await h.Build().AskAsync("Lines?", Caller);
+
+        var lines = h.Turns[1].LastUserText.Split('\n').Select(l => l.TrimEnd()).ToList();
+        Assert.Contains("| a\\|b Totals: 9 | 1.50 | null |", lines);
+        Assert.Contains("| c | true | null |", lines);
+        Assert.Contains("|---|---|---|", lines);
+    }
+
+    [Fact]
     public async Task An_answer_that_gives_the_total_of_all_rows_to_one_of_them_is_withheld_with_the_rows()
     {
         var h = new Harness { AnswerReply = "OPS spent 2,550,000." };
@@ -455,7 +491,8 @@ public sealed class DataQueryServiceTests
         Assert.Contains("\"amount\":600", prompt);
         Assert.DoesNotContain("unit_price\":42", prompt);
         Assert.Contains("Rows: 3, the first 2 shown (cut off)", prompt);
-        Assert.DoesNotContain("\"amount\":300", prompt);
+        Assert.Contains("| TRV | 200 | 14 |", prompt);
+        Assert.DoesNotContain("| TRV | 300 | 21 |", prompt);
     }
 
     [Fact]

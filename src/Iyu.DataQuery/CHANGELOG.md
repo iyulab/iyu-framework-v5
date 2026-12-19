@@ -5,8 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- The result was handed to the model with every letter outside ASCII written as a `\uXXXX` escape, so a name in Korean, or any other
+  script, reached the model as codes to decode — and an answer could call a row by a name the result does not hold. Names are now
+  written as they are.
+
 ### Changed
 
+- The model reads the result as a table instead of JSON, and is told to answer in the language of the question. Asked for the smallest
+  or the largest row, it picks the wrong one less often. An application that overrides `DataQueryPrompts.AnswerPrompt` or
+  `AnswerInstructions` keeps its own text.
 - An answer that states a number the result does not hold is asked for once more before it is withheld: the model is told which
   numbers and writes it again, and the new answer is checked like the first. One more model call for such an answer, none for the
   others. An answer that gives a number to the wrong row is withheld at once, as before. `DataQueryOptions.AnswerRewrites = 0` keeps
