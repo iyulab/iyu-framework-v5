@@ -3544,6 +3544,15 @@ request, and the turn only answers, whoever asks. Nothing published, or a revisi
 every AI feature of the host, and the host does not start without one. Each call is marked with the purpose `board-assistant`.
 <!-- pinned-by: BoardAssistantTurnTests.A_caller_who_may_not_view_the_board_is_told_it_is_not_there_and_the_assistant_never_hears_of_it, BoardAssistantTurnTests.A_caller_who_may_view_but_not_edit_gets_an_answer_only_turn_and_the_assistant_is_offered_no_tool_that_edits, BoardAssistantTurnTests.A_caller_who_may_not_edit_still_cannot_change_the_board_by_running_an_edit_themselves, BoardAssistantTurnTests.A_turn_that_names_a_field_it_does_not_take_is_refused_and_the_assistant_never_hears_of_it, BoardAssistantTurnTests.The_instructions_follow_what_the_caller_may_do_and_a_board_not_saved_yet, IronHiveBoardAssistantTests.A_history_the_page_made_up_is_a_bad_request_and_the_model_is_not_asked -->
 
+**A turn told as it happens.** A request whose `Accept` names `text/event-stream` gets the turn as server-sent events, and the screen asks so:
+`delta` (`{ text }`, a piece of the words being written) and `tool` (`{ name }`, a tool the model has named while it still writes the call) as they come,
+then one last event, `answer` with the body any other caller gets as JSON, or `error` with the kind of failure. What was written is provisional: a turn
+may go on to ask for tools or fail after it has spoken, and the screen then drops it. A turn that fails before its first event is refused with a status,
+as without events. `IBoardAssistant.TakeTurnAsync` gives these events in that order (`BoardAssistantText`, `BoardAssistantToolChosen`, last the
+`BoardAssistantAnswer`); an implementation that does not stream gives the answer alone. With a guard on the model connection the words come when the
+whole answer has been judged, unless its `StreamingOutput` says otherwise (see «Connecting a model»).
+<!-- pinned-by: BoardAssistantTurnTests.A_caller_that_takes_events_is_told_the_words_and_the_tools_as_they_come_and_the_whole_answer_last, BoardAssistantTurnTests.A_turn_that_fails_before_it_says_anything_is_refused_with_a_status_whether_or_not_the_caller_takes_events, BoardAssistantTurnTests.A_turn_that_fails_after_it_has_spoken_ends_with_the_kind_of_failure_and_nothing_it_said, IronHiveBoardAssistantTests.The_tool_is_named_once_while_the_model_is_still_writing_its_call -->
+
 **The screen.** `AddIyuUBoard(o => o.Boards().Screen())` makes `MapIyuUBoard` also serve a screen that manages boards, so the application writes no page:
 `{prefix}/ui` lists the boards the caller may open (and makes a new one when `IBoardAccess` lets them), and `{prefix}/ui/boards/{id}` is one board — the
 viewer, its revision history, publishing and rolling back, and, when an assistant is registered, a chat that answers questions or changes the board by

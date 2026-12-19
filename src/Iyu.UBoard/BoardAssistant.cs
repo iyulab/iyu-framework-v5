@@ -29,13 +29,31 @@ namespace Iyu.UBoard;
 /// </remarks>
 public interface IBoardAssistant
 {
-    /// <summary>Runs one turn.</summary>
+    /// <summary>Runs one turn, telling what happens as it happens.</summary>
     /// <param name="turn">The turn, as the layer vetted it.</param>
     /// <param name="cancellationToken">Cancels the turn, for example when the person presses stop.</param>
-    /// <returns>The tools the caller is to run, or the assistant's words.</returns>
+    /// <returns>
+    /// What the turn came to, in order: pieces of the words (<see cref="BoardAssistantText"/>) and the names of the tools the model is
+    /// asking for (<see cref="BoardAssistantToolChosen"/>) as they come, if the implementation knows them, and last the
+    /// <see cref="BoardAssistantAnswer"/>, which is whole by itself. An implementation that does not stream gives the answer alone.
+    /// </returns>
     /// <exception cref="BoardAssistantException">The assistant could not answer. The layer answers the caller with the failure's kind, never its details.</exception>
-    Task<BoardAssistantAnswer> TakeTurnAsync(BoardAssistantTurn turn, CancellationToken cancellationToken = default);
+    IAsyncEnumerable<BoardAssistantEvent> TakeTurnAsync(BoardAssistantTurn turn, CancellationToken cancellationToken = default);
 }
+
+/// <summary>Something a turn came to: see <see cref="IBoardAssistant.TakeTurnAsync"/>. The layer passes over a kind it does not know.</summary>
+public abstract record BoardAssistantEvent;
+
+/// <summary>
+/// A piece of the words the assistant is writing. What it adds up to is provisional until the answer comes: a turn may still fail, or
+/// go on to ask for tools, and the screen then drops it.
+/// </summary>
+/// <param name="Text">The piece, to follow the ones before it.</param>
+public sealed record BoardAssistantText(string Text) : BoardAssistantEvent;
+
+/// <summary>The model has named a tool it wants run and is still writing the call; the call itself comes with the answer.</summary>
+/// <param name="Name">The tool.</param>
+public sealed record BoardAssistantToolChosen(string Name) : BoardAssistantEvent;
 
 /// <summary>One turn as the port receives it. Exactly one of <see cref="Message"/> and <see cref="Results"/> is set.</summary>
 /// <param name="User">The signed-in caller; the port may use the identity to reach a service as the person, never to widen what they may do.</param>
@@ -84,7 +102,7 @@ public sealed record BoardToolResult(string CallId, string Output);
 /// <param name="Arguments">The arguments, as JSON text.</param>
 public sealed record BoardToolCall(string Id, string Name, string Arguments);
 
-/// <summary>What a turn answered.</summary>
+/// <summary>What a turn answered: the last event of every turn that does not fail.</summary>
 /// <param name="Stop"><c>AwaitingHostTools</c> when <paramref name="ToolCalls"/> must be run and their results sent back; <c>Completed</c> when the assistant has said what it has to say. A port may name another reason (a step limit, a refusal) and the screen treats it as the end of the answer.</param>
 /// <param name="Text">What the assistant said, if anything.</param>
 /// <param name="ToolCalls">The tools to run; empty when the turn is over.</param>
@@ -95,7 +113,7 @@ public sealed record BoardAssistantAnswer(
     string? Text,
     IReadOnlyList<BoardToolCall> ToolCalls,
     IReadOnlyList<JsonElement> History,
-    JsonElement? Usage = null)
+    JsonElement? Usage = null) : BoardAssistantEvent
 {
     /// <summary>The <see cref="Stop"/> of an answer that asks the caller to run tools.</summary>
     public const string AwaitingHostTools = nameof(AwaitingHostTools);

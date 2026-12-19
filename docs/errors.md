@@ -115,6 +115,7 @@ The assistant turn route answers:
 |---|---|---|
 | `400` | the turn itself is invalid | `{"error":"<sentence>"}` |
 | `400` / `429` / `502` | the assistant failed — `badrequest`, `ratelimit`, anything else | `{"error":"<kind>"}` — the `BoardAssistantException` kind |
+| `200` | the assistant failed after its first event, for a caller that takes `text/event-stream` | the last event, `error`: `{"error":"<kind>"}` |
 | `413` | the turn is too large | ProblemDetails |
 | `503` | the build carries no assistant instructions | ProblemDetails |
 | `499` | the client closed the request | none |

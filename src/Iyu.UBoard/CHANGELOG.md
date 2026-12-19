@@ -6,6 +6,20 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The chat shows an answer while it is being written**, and the tool the model is asking for while it still writes the call. The turn
+  routes tell a turn as server-sent events (`delta`, `tool`, last `answer` or `error`) to a caller whose `Accept` names
+  `text/event-stream`; any other caller gets the one JSON body as before. When the host's model connection has a guard, the words come
+  once the whole answer has been judged, unless the guard is set to judge after delivery.
+
+### Changed
+
+- **BREAKING** — **`IBoardAssistant.TakeTurnAsync` returns `IAsyncEnumerable<BoardAssistantEvent>`** instead of a task of the answer. An
+  implementation gives `BoardAssistantText` and `BoardAssistantToolChosen` as they come, if it knows them, and last the
+  `BoardAssistantAnswer`. One that does not stream becomes an async iterator whose only line is `yield return answer;`. Upgrade
+  `Iyu.UBoard.IronHive` with this release: an earlier one implements the old method and does not load.
+
 ## [0.3.1] - 2026-12-19
 
 ### Fixed

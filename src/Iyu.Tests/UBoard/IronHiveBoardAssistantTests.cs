@@ -75,7 +75,7 @@ public sealed class IronHiveBoardAssistantTests
         using var provider = Assistant(model);
         var assistant = provider.GetRequiredService<IBoardAssistant>();
 
-        var answer = await assistant.TakeTurnAsync(Message("What sold best?", Read, Patch));
+        var answer = await assistant.AnswerAsync(Message("What sold best?", Read, Patch));
 
         Assert.Equal(BoardAssistantAnswer.AwaitingHostTools, answer.Stop);
         var call = Assert.Single(answer.ToolCalls);
@@ -123,8 +123,8 @@ public sealed class IronHiveBoardAssistantTests
         var assistant = provider.GetRequiredService<IBoardAssistant>();
 
         // An editor wrote the marker into a title; the person who opens the board later asks an ordinary question.
-        var first = await assistant.TakeTurnAsync(Message("What does this board show?"));
-        var failure = await Assert.ThrowsAsync<BoardAssistantException>(() => assistant.TakeTurnAsync(
+        var first = await assistant.AnswerAsync(Message("What does this board show?"));
+        var failure = await Assert.ThrowsAsync<BoardAssistantException>(() => assistant.AnswerAsync(
             Message("And the second tile?") with { History = first.History, Context = "# The open board\nRevision 5.\n{\"title\":\"SECRET-123\"}" }));
 
         Assert.Equal("guard", failure.Kind);
@@ -155,8 +155,8 @@ public sealed class IronHiveBoardAssistantTests
         using var provider = Assistant(model);
         var assistant = provider.GetRequiredService<IBoardAssistant>();
 
-        var first = await assistant.TakeTurnAsync(Message("What sold best?", Read));
-        var second = await assistant.TakeTurnAsync(Results(first.History, null, [new BoardToolResult("c1", "Orders: Total, Status")], Read));
+        var first = await assistant.AnswerAsync(Message("What sold best?", Read));
+        var second = await assistant.AnswerAsync(Results(first.History, null, [new BoardToolResult("c1", "Orders: Total, Status")], Read));
 
         Assert.Equal(BoardAssistantAnswer.Completed, second.Stop);
         Assert.Equal("Orders sold best.", second.Text);
@@ -179,9 +179,9 @@ public sealed class IronHiveBoardAssistantTests
         model.Script(Reply.Ask(("c1", "patch_board", "{}")));
         using var provider = Assistant(model);
         var assistant = provider.GetRequiredService<IBoardAssistant>();
-        var first = await assistant.TakeTurnAsync(Message("Make it red.", Patch));
+        var first = await assistant.AnswerAsync(Message("Make it red.", Patch));
 
-        var closed = await assistant.TakeTurnAsync(Results(first.History, "Stopped.", [new BoardToolResult("c1", "Not run: stopped.")], Patch));
+        var closed = await assistant.AnswerAsync(Results(first.History, "Stopped.", [new BoardToolResult("c1", "Not run: stopped.")], Patch));
 
         Assert.Equal(BoardAssistantAnswer.Completed, closed.Stop);
         Assert.Equal("Stopped.", closed.Text);
@@ -202,7 +202,7 @@ public sealed class IronHiveBoardAssistantTests
         var history = new[] { JsonDocument.Parse("""{"role":42,"contents":"not a message"}""").RootElement.Clone() };
 
         var failure = await Assert.ThrowsAsync<BoardAssistantException>(() =>
-            assistant.TakeTurnAsync(new BoardAssistantTurn(Person("ann"), "plan", null, true, "Rules.", "# board", history, "hi", null, null, [Read])));
+            assistant.AnswerAsync(new BoardAssistantTurn(Person("ann"), "plan", null, true, "Rules.", "# board", history, "hi", null, null, [Read])));
 
         Assert.Equal(BoardAssistantException.BadRequest, failure.Kind);
         Assert.Empty(model.Requests);
@@ -230,7 +230,7 @@ public sealed class IronHiveBoardAssistantTests
             ? Message(message, Read) with { History = history }
             : Results(history, null, [.. results.Split(',').Select(id => new BoardToolResult(id, "{}"))], Read);
 
-        var failure = await Assert.ThrowsAsync<BoardAssistantException>(() => assistant.TakeTurnAsync(turn));
+        var failure = await Assert.ThrowsAsync<BoardAssistantException>(() => assistant.AnswerAsync(turn));
 
         Assert.Equal(BoardAssistantException.BadRequest, failure.Kind);
         Assert.Empty(model.Requests);
@@ -247,11 +247,48 @@ public sealed class IronHiveBoardAssistantTests
         using var provider = Assistant(model);
         var assistant = provider.GetRequiredService<IBoardAssistant>();
 
-        var failure = await Assert.ThrowsAsync<BoardAssistantException>(() => assistant.TakeTurnAsync(Message("hi", Read)));
+        var failure = await Assert.ThrowsAsync<BoardAssistantException>(() => assistant.AnswerAsync(Message("hi", Read)));
 
         Assert.Equal(kind, failure.Kind);
         Assert.DoesNotContain("sk-secret", failure.Message);
         Assert.DoesNotContain("models.internal.example", failure.Message);
+    }
+
+    [Fact]
+    public async Task What_the_model_writes_and_the_tool_it_names_are_told_as_they_come_and_the_answer_is_whole()
+    {
+        await using var model = await StartAsync();
+        model.Script(Reply.Ask(("c1", "read_catalog", """{"entity":"Orders"}""")) with { Text = "Let me look." });
+        using var provider = Assistant(model);
+
+        var events = new List<BoardAssistantEvent>();
+        await foreach (var said in provider.GetRequiredService<IBoardAssistant>().TakeTurnAsync(Message("What sold best?", Read))) events.Add(said);
+
+        Assert.Equal("Let me look.", string.Concat(events.OfType<BoardAssistantText>().Select(t => t.Text)));
+        Assert.Equal(["read_catalog"], events.OfType<BoardAssistantToolChosen>().Select(t => t.Name));
+        var answer = Assert.IsType<BoardAssistantAnswer>(events[^1]);
+        Assert.Single(events.OfType<BoardAssistantAnswer>());
+        Assert.Equal("Let me look.", answer.Text);
+        Assert.Equal("c1", Assert.Single(answer.ToolCalls).Id);
+    }
+
+    [Fact]
+    public async Task The_tool_is_named_once_while_the_model_is_still_writing_its_call()
+    {
+        await using var model = await StartAsync();
+        var written = new TaskCompletionSource();
+        model.Script(Reply.Ask(("c1", "patch_board", """{"entity":"Orders"}""")) with { Hold = written.Task });
+        using var provider = Assistant(model);
+        using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        await using var events = provider.GetRequiredService<IBoardAssistant>().TakeTurnAsync(Message("Make it red.", Patch), patience.Token).GetAsyncEnumerator(patience.Token);
+
+        Assert.True(await events.MoveNextAsync());
+        Assert.Equal(new BoardAssistantToolChosen("patch_board"), events.Current);
+        written.SetResult();
+        Assert.True(await events.MoveNextAsync());
+        var call = Assert.Single(Assert.IsType<BoardAssistantAnswer>(events.Current).ToolCalls);
+        Assert.Equal("Orders", (string?)JsonNode.Parse(call.Arguments)!["entity"]);
     }
 
     [Fact]
@@ -263,7 +300,7 @@ public sealed class IronHiveBoardAssistantTests
         var assistant = provider.GetRequiredService<IBoardAssistant>();
         using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => assistant.TakeTurnAsync(Message("hi", Read), stop.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => assistant.AnswerAsync(Message("hi", Read), stop.Token));
     }
 
     [Fact]
@@ -274,7 +311,7 @@ public sealed class IronHiveBoardAssistantTests
         services.AddIyuUBoardIronHive();
         using var provider = services.BuildServiceProvider();
 
-        var answer = await provider.GetRequiredService<IBoardAssistant>().TakeTurnAsync(Message("hi", Read));
+        var answer = await provider.GetRequiredService<IBoardAssistant>().AnswerAsync(Message("hi", Read));
 
         Assert.Equal("Board answer.", answer.Text);
     }
@@ -287,7 +324,7 @@ public sealed class IronHiveBoardAssistantTests
         services.AddIyuUBoardIronHive();
         using var provider = services.BuildServiceProvider();
 
-        var failure = await Assert.ThrowsAsync<BoardAssistantException>(() => provider.GetRequiredService<IBoardAssistant>().TakeTurnAsync(Message("hi", Read)));
+        var failure = await Assert.ThrowsAsync<BoardAssistantException>(() => provider.GetRequiredService<IBoardAssistant>().AnswerAsync(Message("hi", Read)));
 
         Assert.Equal(AIAnswerException.Empty, failure.Kind);
     }

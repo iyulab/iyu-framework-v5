@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -73,16 +74,34 @@ public sealed class BoardAssistantTurnTests
 
         public Exception? Failure { get; set; }
 
-        public BoardAssistantAnswer Answer { get; set; } = new(
+        public BoardAssistantAnswer? Answer { get; set; } = new(
             BoardAssistantAnswer.Completed,
             "Here is what I found.",
             [],
             [JsonDocument.Parse("""{"role":"assistant","content":"Here is what I found.","opaque":[1,2]}""").RootElement.Clone()]);
 
-        public Task<BoardAssistantAnswer> TakeTurnAsync(BoardAssistantTurn turn, CancellationToken cancellationToken = default)
+        /// <summary>What it says before it answers or fails.</summary>
+        public List<BoardAssistantEvent> Before { get; } = [];
+
+        /// <summary>Holds the turn after what it says before, until the test lets it go on.</summary>
+        public Task Held { get; set; } = Task.CompletedTask;
+
+        public bool Ended { get; private set; }
+
+        public async IAsyncEnumerable<BoardAssistantEvent> TakeTurnAsync(BoardAssistantTurn turn, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             Turns.Add(turn);
-            return Failure is null ? Task.FromResult(Answer) : Task.FromException<BoardAssistantAnswer>(Failure);
+            try
+            {
+                foreach (var said in Before) yield return said;
+                await Held.WaitAsync(cancellationToken);
+                if (Failure is not null) throw Failure;
+                if (Answer is not null) yield return Answer;
+            }
+            finally
+            {
+                Ended = true;
+            }
         }
     }
 
@@ -551,6 +570,89 @@ public sealed class BoardAssistantTurnTests
         Assert.Equal("""{"error":"unknown"}""", await broken.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.BadRequest, unreadable.StatusCode);
         Assert.Equal("""{"error":"badrequest"}""", await unreadable.Content.ReadAsStringAsync());
+    }
+
+    // ---------------------------------------------------------------- the turn as events
+
+    private static void TakeEvents(HttpRequestMessage request) => request.Headers.Accept.ParseAdd("text/event-stream");
+
+    private static async Task<List<(string Name, JsonNode Data)>> Events(HttpResponseMessage response)
+    {
+        Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+        return [.. (await response.Content.ReadAsStringAsync()).Split("\n\n", StringSplitOptions.RemoveEmptyEntries).Select(block =>
+        {
+            var lines = block.Split('\n');
+            Assert.Equal(2, lines.Length);
+            return (lines[0]["event: ".Length..], JsonNode.Parse(lines[1]["data: ".Length..])!);
+        })];
+    }
+
+    [Fact]
+    public async Task A_caller_that_takes_events_is_told_the_words_and_the_tools_as_they_come_and_the_whole_answer_last()
+    {
+        await using var host = await StartAsync();
+        host.Assistant.Before.AddRange([new BoardAssistantText("Let me\n"), new BoardAssistantText("look."), new BoardAssistantToolChosen("read_catalog")]);
+
+        using var streamed = await host.TurnAsync("plan", "eve", Turn(), TakeEvents);
+        using var whole = await host.TurnAsync("plan", "eve", Turn());
+
+        var events = await Events(streamed);
+        Assert.Equal(["delta", "delta", "tool", "answer"], events.Select(e => e.Name));
+        Assert.Equal("Let me\nlook.", (string?)events[0].Data["text"] + (string?)events[1].Data["text"]);
+        Assert.Equal("read_catalog", (string?)events[2].Data["name"]);
+        Assert.Equal("application/json", whole.Content.Headers.ContentType?.MediaType);
+        Assert.Equal((await Read(whole)).ToJsonString(), events[3].Data.ToJsonString());
+    }
+
+    [Fact]
+    public async Task What_the_assistant_says_reaches_the_caller_before_the_answer_is_there()
+    {
+        await using var host = await StartAsync();
+        var held = new TaskCompletionSource();
+        host.Assistant.Before.Add(new BoardAssistantText("Looking"));
+        host.Assistant.Held = held.Task;
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/uboard/boards/plan/turn") { Content = new StringContent(Turn(), Encoding.UTF8, "application/json") };
+        request.Headers.Add("X-Test-User", "eve");
+        TakeEvents(request);
+        using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        using var response = await host.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, patience.Token);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(patience.Token));
+
+        Assert.Equal("event: delta", await reader.ReadLineAsync(patience.Token));
+        Assert.False(host.Assistant.Ended);
+        held.SetResult();
+        Assert.Contains("event: answer", await reader.ReadToEndAsync(patience.Token));
+        Assert.True(host.Assistant.Ended);
+    }
+
+    [Fact]
+    public async Task A_turn_that_fails_before_it_says_anything_is_refused_with_a_status_whether_or_not_the_caller_takes_events()
+    {
+        await using var host = await StartAsync();
+        host.Assistant.Failure = new BoardAssistantException(BoardAssistantException.RateLimit, "key sk-secret is over its quota");
+
+        using var response = await host.TurnAsync("plan", "eve", Turn(), TakeEvents);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+        Assert.Equal("""{"error":"ratelimit"}""", await response.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData(true, "guard")]
+    [InlineData(false, "unknown")] // an assistant that ends without an answer
+    public async Task A_turn_that_fails_after_it_has_spoken_ends_with_the_kind_of_failure_and_nothing_it_said(bool fails, string kind)
+    {
+        await using var host = await StartAsync();
+        host.Assistant.Before.Add(new BoardAssistantText("The key is"));
+        host.Assistant.Failure = fails ? new BoardAssistantException("guard", "blocked by https://models.internal.example") : null;
+        host.Assistant.Answer = null;
+
+        using var response = await host.TurnAsync("plan", "eve", Turn(), TakeEvents);
+
+        var events = await Events(response);
+        Assert.Equal(["delta", "error"], events.Select(e => e.Name));
+        Assert.Equal($$"""{"error":"{{kind}}"}""", events[1].Data.ToJsonString());
     }
 
     [Fact]

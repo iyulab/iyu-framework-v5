@@ -5,6 +5,7 @@ import { Chat, chipsAfter } from './chat.jsx';
 import { History, Reader } from './history.jsx';
 import { revisionNumber } from './host-api.js';
 import { makeODataAdapter } from './odata-adapter.js';
+import { threadAfter } from './thread.js';
 import { Tiles } from './tiles.jsx';
 
 // What the opening message offers are prepared messages, pressed like any typed one; the assistant reads the person's own data, so they name none of it.
@@ -57,18 +58,9 @@ export function BoardEditor({ id, access, api, endpoints, fetcher, words }) {
       setBusy(true);
       setBanner(null);
       const on = (event.selection ?? []).map(part => ({ id: part, title: liveRef.current?.document?.parts?.[part]?.title }));
-      setThread(t => [...t.map(m => ({ ...m, chips: [] })), { role: 'u', text: event.text, on }, { role: 'a', steps: [], text: null, chips: [] }]);
-    } else if (event.type === 'step') {
-      setThread(t => {
-        const next = [...t];
-        const at = next.length - 1;
-        const steps = [...(next[at].steps ?? [])];
-        const found = steps.findIndex(s => s.id === event.step.id);
-        if (found >= 0) steps[found] = event.step; else steps.push(event.step);
-        next[at] = { ...next[at], steps };
-        return next;
-      });
-    } else if (event.type === 'tiles-loading') setLoadIds(event.ids);
+      setThread(t => threadAfter(t, event, { on }));
+    } else if (event.type === 'step' || event.type === 'draft') setThread(t => threadAfter(t, event));
+    else if (event.type === 'tiles-loading') setLoadIds(event.ids);
     else if (event.type === 'board') {
       setLive({ revision: event.revision, document: event.document });
       setChanged(event.changed);
@@ -120,7 +112,7 @@ export function BoardEditor({ id, access, api, endpoints, fetcher, words }) {
     setThread(t => {
       const next = [...t];
       const at = next.length - 1;
-      next[at] = { ...next[at], text: result.reply, chips: chipsAfter(result, words.editor), outcome: result.outcome, failure: result.failure, answer: result.outcome === 'done' && unchanged };
+      next[at] = { ...next[at], draft: undefined, text: result.reply, chips: chipsAfter(result, words.editor), outcome: result.outcome, failure: result.failure, answer: result.outcome === 'done' && unchanged };
       return next;
     });
     setBusy(false);

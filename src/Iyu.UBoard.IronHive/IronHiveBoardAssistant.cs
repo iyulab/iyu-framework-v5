@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using IronHive.Agent.ErrorRecovery;
 using IronHive.Agent.Loop;
@@ -27,11 +28,12 @@ internal sealed class IronHiveBoardAssistant([FromKeyedServices(IyuAI.ServiceKey
     // Marks the board's message: given to the model first on every call, written fresh by the route, never returned in the history.
     private const string ContextMark = "iyu.uboard.board";
 
-    public async Task<BoardAssistantAnswer> TakeTurnAsync(BoardAssistantTurn turn, CancellationToken cancellationToken = default)
+    public async IAsyncEnumerable<BoardAssistantEvent> TakeTurnAsync(BoardAssistantTurn turn, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var agent = new AgentOptions
         {
             SystemPrompt = turn.System,
+            StreamToolArguments = true, // the name of a tool is known while its arguments, which may be a whole board, are still being written
             Tools = [.. turn.Tools.Select(t => AIFunctionFactory.CreateDeclaration(t.Name, t.Description, t.Schema))],
         };
         var loop = new AgentLoop(new Purposed(chat).AsBuilder().UseFunctionInvocation().Build(), agent);
@@ -52,47 +54,62 @@ internal sealed class IronHiveBoardAssistant([FromKeyedServices(IyuAI.ServiceKey
         // The board goes first, as a message the connection's guard reads: people who may edit the board wrote it.
         var context = new ChatMessage(ChatRole.User, turn.Context) { AdditionalProperties = new() { [ContextMark] = true } };
         loop.InitializeHistory([context, .. history]);
-        try
-        {
-            if (turn.Results is not null)
-                loop.InitializeHistory([.. loop.History, new ChatMessage(ChatRole.Tool, [.. turn.Results.Select(r => new FunctionResultContent(r.CallId, r.Output))])]);
+        if (turn.Results is not null)
+            loop.InitializeHistory([.. loop.History, new ChatMessage(ChatRole.Tool, [.. turn.Results.Select(r => new FunctionResultContent(r.CallId, r.Output))])]);
 
-            // The screen ended the turn itself: the results it owes are recorded with the words it said, and the model is not asked again.
-            if (turn.Final is not null)
+        // The screen ended the turn itself: the results it owes are recorded with the words it said, and the model is not asked again.
+        if (turn.Final is not null)
+        {
+            loop.InitializeHistory([.. loop.History, new ChatMessage(ChatRole.Assistant, turn.Final)]);
+            yield return new BoardAssistantAnswer(BoardAssistantAnswer.Completed, turn.Final, [], Conversation(loop));
+            yield break;
+        }
+
+        TurnRecord? record = null;
+        var named = new HashSet<string?>(); // a call comes first in pieces and then whole: its name is told once
+        await using var chunks = (turn.Message is { } message ? loop.RunStreamingAsync(message, cancellationToken) : loop.ContinueStreamingAsync(cancellationToken))
+            .GetAsyncEnumerator(cancellationToken);
+        while (true)
+        {
+            try
             {
-                loop.InitializeHistory([.. loop.History, new ChatMessage(ChatRole.Assistant, turn.Final)]);
-                return new BoardAssistantAnswer(BoardAssistantAnswer.Completed, turn.Final, [], Conversation(loop));
+                if (!await chunks.MoveNextAsync()) break;
+            }
+            catch (Exception ex) when (ex is not (OperationCanceledException or BoardAssistantException))
+            {
+                throw Failure(ex);
             }
 
-            TurnRecord? record = null;
-            await foreach (var chunk in turn.Message is { } message ? loop.RunStreamingAsync(message, cancellationToken) : loop.ContinueStreamingAsync(cancellationToken))
-                record = chunk.Turn ?? record;
-
-            return new BoardAssistantAnswer(
-                record?.StopReason.ToString() ?? BoardAssistantAnswer.Completed,
-                record?.Content,
-                [.. (record?.ToolCalls ?? []).Select(c => new BoardToolCall(c.CallId ?? throw new InvalidOperationException("the model asked for a tool without an id for the call"), c.ToolName, c.Arguments))],
-                Conversation(loop),
-                record?.Usage is { } usage ? JsonSerializer.SerializeToElement(usage, Wire) : null);
+            var chunk = chunks.Current;
+            record = chunk.Turn ?? record;
+            if (chunk.TextDelta is { Length: > 0 } text) yield return new BoardAssistantText(text);
+            if (chunk.ToolCallDelta is { NameDelta: { Length: > 0 } tool } call && named.Add(call.Id)) yield return new BoardAssistantToolChosen(tool);
         }
-        catch (AIAnswerException ex)
-        {
+
+        yield return Answer(record, loop);
+    }
+
+    private static BoardAssistantAnswer Answer(TurnRecord? record, IAgentLoop loop) => new(
+        record?.StopReason.ToString() ?? BoardAssistantAnswer.Completed,
+        record?.Content,
+        [.. (record?.ToolCalls ?? []).Select(c => new BoardToolCall(c.CallId ?? throw new BoardAssistantException(BoardAssistantException.Unknown, "the model asked for a tool without an id for the call"), c.ToolName, c.Arguments))],
+        Conversation(loop),
+        record?.Usage is { } usage ? JsonSerializer.SerializeToElement(usage, Wire) : null);
+
+    private static BoardAssistantException Failure(Exception ex) => new(
+        ex is AIAnswerException answer
             // The connection's own reading: blocked by its guard, empty, cut off at the limit, or past the time limit.
-            throw new BoardAssistantException(ex.Code switch
+            ? answer.Code switch
             {
                 AIAnswerException.Blocked => "guard",
                 AIAnswerException.TimedOut => "timeout",
                 AIAnswerException.Truncated => "contextlimit",
-                _ => ex.Code,
-            }, "the model could not answer a turn", ex);
-        }
-        catch (Exception ex) when (ex is not (OperationCanceledException or BoardAssistantException))
-        {
+                _ => answer.Code,
+            }
             // The kind the agent's own classifier found; what the service said (it may name the service) stays with the host.
-            var kind = new ErrorRecoveryService(new ErrorRecoveryConfig(), []).AnalyzeException(ex, "turn").Error.Category.ToString().ToLowerInvariant();
-            throw new BoardAssistantException(kind, "the model could not answer a turn", ex);
-        }
-    }
+            : new ErrorRecoveryService(new ErrorRecoveryConfig(), []).AnalyzeException(ex, "turn").Error.Category.ToString().ToLowerInvariant(),
+        "the model could not answer a turn",
+        ex);
 
     // Marks every call the loop makes with the board assistant's purpose, for the connection's refusals and a scripted model.
     private sealed class Purposed(IChatClient inner) : DelegatingChatClient(inner)

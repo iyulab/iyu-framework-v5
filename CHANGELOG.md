@@ -32,6 +32,13 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.UBoard.IronHive` (tells a turn as it happens; needs the next `Iyu.UBoard`).
+
+### Changed
+
+- **`Iyu.UBoard.IronHive` tells a turn as it happens**: the words as the model writes them and the name of a tool before its arguments
+  are whole. It implements `IBoardAssistant` as the next `Iyu.UBoard` has it, so upgrade the two together.
+
 ## [0.63.0] - 2026-12-18
 
 **Packages affected:** `Iyu.UBoard.MainServer` · `Iyu.Notifications.EntityFrameworkCore` (a source file moved; nothing it does changed) · `Iyu.Lowline.EntityFrameworkCore` (the version of `Iyu.Lowline` it needs).

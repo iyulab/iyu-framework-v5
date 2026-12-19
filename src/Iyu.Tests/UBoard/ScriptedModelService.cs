@@ -14,8 +14,8 @@ namespace Iyu.Tests.UBoard;
 /// </summary>
 public sealed class ScriptedModelService : IAsyncDisposable
 {
-    /// <summary>One thing the service does when asked: say words, ask for tools, or refuse.</summary>
-    public sealed record Reply(string? Text = null, (string Id, string Name, string Arguments)[]? Calls = null, int? Status = null, TimeSpan? Delay = null)
+    /// <summary>One thing the service does when asked: say words, ask for tools, or refuse. <c>Hold</c> keeps the arguments of its calls back after their names are sent.</summary>
+    public sealed record Reply(string? Text = null, (string Id, string Name, string Arguments)[]? Calls = null, int? Status = null, TimeSpan? Delay = null, Task? Hold = null)
     {
         public static Reply Say(string text) => new(Text: text);
 
@@ -135,6 +135,19 @@ public sealed class ScriptedModelService : IAsyncDisposable
                 }.ToJsonString() + "\n\n";
 
             http.Response.ContentType = "text/event-stream";
+            if (reply.Hold is { } hold && message["tool_calls"] is JsonArray held)
+            {
+                var named = (JsonObject)message.DeepClone();
+                foreach (var call in named["tool_calls"]!.AsArray()) call!["function"]!["arguments"] = "";
+                await http.Response.WriteAsync(Chunk(named, null), http.RequestAborted);
+                await http.Response.Body.FlushAsync(http.RequestAborted);
+                await hold.WaitAsync(http.RequestAborted);
+                message = new JsonObject
+                {
+                    ["tool_calls"] = new JsonArray([.. held.Select((call, index) => (JsonNode)new JsonObject { ["index"] = index, ["function"] = new JsonObject { ["arguments"] = (string?)call!["function"]!["arguments"] } })]),
+                };
+            }
+
             await http.Response.WriteAsync(
                 Chunk(message, null) + Chunk(new JsonObject(), reply.Calls is null ? "stop" : "tool_calls", usage: true) + "data: [DONE]\n\n",
                 http.RequestAborted);

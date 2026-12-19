@@ -20,6 +20,7 @@
 //     Corrections are bounded (MAX_RENDER_FIXES a turn); after that the model is told to report what it sees, not to edit again.
 //   - The number of model calls in one turn is capped. A turn the page ends itself is closed with the words it said, so the conversation
 //     the host keeps never holds a tool call without its result.
+import { eventsOf } from './events.js';
 import { applyJsonPatch } from '@iyulab/u-board/domain';
 import { DATA_SOURCE_ID, buildSystemPrompt, workflowRules } from './prompt.js';
 import { changedParts, partsTouched, removedParts } from './board-diff.js';
@@ -591,7 +592,7 @@ ${text}`);
     // ---- the rounds
     while (!turn.halted && rounds < maxRounds) {
       rounds += 1;
-      const response = await callTurn(pending);
+      const response = await callTurn(pending, draft => emit({ type: 'draft', draft: draft.tool ? { label: labelFor(words, draft.tool, undefined, turn.rejections) } : draft }));
       if (response.failure) {
         turn.failure = response.failure;
         turn.halted = true;
@@ -715,27 +716,44 @@ ${text}`);
   const declared = () => toolDefinitions(session, { canEdit, catalog: hasCatalog, view: Boolean(deps.readView) }).map(tool => ({ name: tool.function.name, description: tool.function.description, schema: tool.function.parameters, edits: MUTATING.has(tool.function.name) })); // the host offers a person who may only view just the ones that do not edit
   // The page sends the conversation and its tools, never the instructions: the host writes those from the board as it keeps it (every
   // change is saved before the next round, so the host's board is the one the model works on).
-  const turnRequest = body =>
+  const turnRequest = (body, accept = 'application/json') =>
     host(deps.turnUrl ?? `${endpoints.boards}/${encodeURIComponent(deps.board.id)}/turn`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', accept },
       body: JSON.stringify({ history: messages, tools: declared(), ...body }),
     });
 
-  async function callTurn(body) {
-    let response;
+  const modelFailure = (status, kind) => ({ failure: { kind: 'model', status, message: (Object.hasOwn(words.model, kind ?? '') ? words.model[kind] : words.service(status)) } });
+
+  // Reads a turn told as it happens: `say(draft)` gets what is being written — the words so far, or the tool being asked for, whose words
+  // before it are not the answer. Resolves with the answer, or with the kind of failure the stream ended in.
+  async function followTurn(response, say) {
+    let text = '';
+    for await (const { name, data } of eventsOf(response.body)) {
+      if (name === 'delta') say({ text: (text += data.text) });
+      else if (name === 'tool') {
+        text = '';
+        say({ tool: data.name });
+      } else if (name === 'answer') return { answer: data };
+      else if (name === 'error') return { error: data.error };
+    }
+    return {};
+  }
+
+  async function callTurn(body, say) {
+    let answer;
     try {
-      response = await turnRequest(body);
+      const response = await turnRequest(body, 'text/event-stream, application/json;q=0.9');
+      if (!response.ok) return modelFailure(response.status, (await response.json().catch(() => null))?.error);
+      if (response.headers?.get?.('content-type')?.startsWith('text/event-stream')) {
+        const told = await followTurn(response, say);
+        if (told.error) return modelFailure(502, told.error); // the status it would have had, had it failed before its first word
+        answer = told.answer;
+      } else answer = await response.json().catch(() => null);
     } catch (error) {
       if (signal?.aborted) return { failure: { kind: 'stopped', message: words.stopped } };
       return { failure: { kind: 'model', status: 0, message: words.unreachable(error instanceof Error ? error.message : error) } };
     }
-    if (!response.ok) {
-      const status = response.status;
-      const kind = (await response.json().catch(() => null))?.error;
-      return { failure: { kind: 'model', status, message: (Object.hasOwn(words.model, kind ?? '') ? words.model[kind] : words.service(status)) } };
-    }
-    const answer = await response.json().catch(() => null);
     if (!answer?.history) return { failure: { kind: 'model', status: 200, message: words.noAnswer } };
     return { answer };
   }

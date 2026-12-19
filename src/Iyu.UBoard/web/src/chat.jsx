@@ -76,9 +76,11 @@ export function Chat({ thread, revision, busy, canEdit, onSend, onStop, onChip, 
           return (
             <div key={i} className="m a" data-role="assistant">
               <div className="av">✦</div>
-              <UMessage author="assistant" position="left" loading={busy && last && !m.text}>
+              <UMessage author="assistant" position="left" loading={busy && last && !m.text && !m.draft}>
                 {m.stale ? <span className="stale" data-testid="stale">{m.stale}</span> : null}
                 {m.steps?.length ? <div className="steps">{m.steps.map(step => <Step key={step.id} step={step} words={words} />)}</div> : null}
+                {m.draft?.label ? <div className="steps" data-testid="draft-step"><div className="step run"><span className="ic"><span className="spin" /></span><div><b>{m.draft.label}</b></div></div></div> : null}
+                {m.draft?.text ? <UMarkedBlock data-testid="draft" value={m.draft.text} /> : null}
                 {m.answer && m.text ? <span className="ans" data-testid="answer-only">{words.answerOnly}</span> : null}
                 {m.text ? <UMarkedBlock data-testid="reply" value={m.text} /> : null}
                 {m.cites?.length ? (

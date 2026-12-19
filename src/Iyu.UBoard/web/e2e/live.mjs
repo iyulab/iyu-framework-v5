@@ -140,12 +140,32 @@ const watchPaths = page => {
   });
 };
 
+// When the panel showed something being written, in ms from the question: the first tool named before its call was whole, and the words of the
+// answer (the last time a draft of words began), so the run says what telling a turn as it happens gives the person.
+const watchDrafts = page =>
+  page.evaluate(() => {
+    const started = performance.now();
+    const seen = (window.__drafts = { tool: null, words: null, end: null });
+    let writing = false;
+    window.__draftWatch?.disconnect();
+    window.__draftWatch = new MutationObserver(() => {
+      const at = Math.round(performance.now() - started);
+      if (document.querySelector('[data-testid=draft-step]')) seen.tool ??= at;
+      const words = Boolean(document.querySelector('[data-testid=draft]'));
+      if (words && !writing) seen.words = at;
+      if (!words && writing) seen.end = at;
+      writing = words;
+    });
+    window.__draftWatch.observe(document.body, { childList: true, subtree: true });
+  });
+
 async function turn(page, text) {
   if (!page.livePaths) watchPaths(page);
   page.livePaths.length = 0;
   const revision = async () => (await page.locator('[data-testid=pill-draft]').textContent().catch(() => '')) ?? '';
   const revisionBefore = await revision();
   const count = await page.locator('[data-role=assistant] [data-testid=reply]').count();
+  await watchDrafts(page);
   const started = Date.now();
   await page.locator('u-prompt textarea').fill(text);
   await page.locator('u-prompt textarea').press('Enter');
@@ -155,6 +175,7 @@ async function turn(page, text) {
   } catch {
     finished = false;
   }
+  const drafts = await page.evaluate(() => window.__drafts);
   await sleep(2500); // the tiles read their data after the board is drawn
   let message = await deepText(page, '#msgs [data-role=assistant]');
   if (/Stopped before/.test(message)) {
@@ -168,6 +189,8 @@ async function turn(page, text) {
   return {
     seconds: Math.round((Date.now() - started) / 1000),
     finished,
+    toolNamedAt: drafts.tool,
+    wordsShownFor: drafts.words === null || drafts.end === null ? null : drafts.end - drafts.words,
     tiles: await page.locator('.tile').count(),
     emptyTiles: await page.locator('.tile [data-empty=true]').count(),
     revisionBefore,
@@ -179,6 +202,11 @@ async function turn(page, text) {
     ...(/Stopped before/.test(message) && { stopped: message.slice(message.indexOf('Stopped before'), message.indexOf('Stopped before') + 900) }),
   };
 }
+
+const median = values => {
+  const known = values.filter(v => v !== null).sort((a, b) => a - b);
+  return known.length ? known[Math.floor(known.length / 2)] : null;
+};
 
 const grade = (result, expected) => ({
   ...result,
@@ -260,6 +288,8 @@ try {
     refusedSaves: results.filter(r => r.refusedPaths).length,
     stoppedTurns: results.filter(r => r.stopped).length,
     unfinished: results.filter(r => !r.finished).length,
+    msToFirstToolName: median(results.map(r => r.toolNamedAt)),
+    msWordsShownBeforeEnd: median(results.map(r => r.wordsShownFor)),
     secondsPerTurn: Math.round(results.reduce((sum, r) => sum + r.seconds, 0) / results.length),
     emptyTiles: results.filter(r => r.emptyTiles > 0).length,
     failedQueries: results.reduce((sum, r) => sum + r.failedQueries, 0),

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 
@@ -96,23 +97,38 @@ internal static partial class IyuUBoardTurnRoute
                 .Select(t => new BoardToolDeclaration(t.Name!, t.Description, t.Schema, t.Edits ?? true))
                 .ToList();
 
+            var logger = logs.CreateLogger("Iyu.UBoard.Assistant");
+            object Answered(BoardAssistantAnswer answer) => new
+            {
+                answer.Stop,
+                answer.Text,
+                answer.ToolCalls,
+                answer.History,
+                answer.Usage,
+                AnswerOnly = !canEdit,
+            };
+
+            IAsyncEnumerator<BoardAssistantEvent>? events = null;
             try
             {
-                var answer = await assistant.TakeTurnAsync(
+                events = assistant.TakeTurnAsync(
                     new BoardAssistantTurn(
                         user, id, board, canEdit, instructions.Rules(canEdit), instructions.Context(board), turn.History ?? [], turn.Message,
                         turn.Results?.Select(r => new BoardToolResult(r.CallId!, r.Output!)).ToList(), turn.Final, tools),
-                    cancellationToken);
+                    cancellationToken).GetAsyncEnumerator(cancellationToken);
 
-                return Results.Json(new
+                if (TakesEvents(request))
                 {
-                    answer.Stop,
-                    answer.Text,
-                    answer.ToolCalls,
-                    answer.History,
-                    answer.Usage,
-                    AnswerOnly = !canEdit,
-                }, Wire);
+                    // The first event is waited for here, so a turn that fails before it says anything is still refused with a status.
+                    if (!await events.MoveNextAsync()) throw NoAnswer();
+                    var stream = new TurnStream(events, Answered, logger);
+                    events = null; // the stream's to end
+                    return stream;
+                }
+
+                BoardAssistantAnswer? answer = null;
+                while (answer is null && await events.MoveNextAsync()) answer = events.Current as BoardAssistantAnswer;
+                return Results.Json(Answered(answer ?? throw NoAnswer()), Wire);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -120,9 +136,7 @@ internal static partial class IyuUBoardTurnRoute
             }
             catch (Exception ex)
             {
-                // The caller is told the kind of failure; what the service said (it may name the service) stays in the host's log.
-                logs.CreateLogger("Iyu.UBoard.Assistant").LogWarning(ex, "the assistant could not answer a turn");
-                var kind = ex is BoardAssistantException failed ? failed.Kind : BoardAssistantException.Unknown;
+                var kind = KindOf(ex, logger);
                 return Results.Json(
                     new { error = kind },
                     Wire,
@@ -133,6 +147,74 @@ internal static partial class IyuUBoardTurnRoute
                         _ => StatusCodes.Status502BadGateway,
                     });
             }
+            finally
+            {
+                if (events is not null) await events.DisposeAsync();
+            }
+    }
+
+    private static InvalidOperationException NoAnswer() => new("the assistant ended a turn without an answer");
+
+    // The caller is told the kind of failure; what the service said (it may name the service) stays in the host's log.
+    private static string KindOf(Exception ex, ILogger logger)
+    {
+        logger.LogWarning(ex, "the assistant could not answer a turn");
+        return ex is BoardAssistantException failed ? failed.Kind : BoardAssistantException.Unknown;
+    }
+
+    // Events go to a caller that says it reads them; any other gets the answer as one JSON body.
+    private static bool TakesEvents(HttpRequest request) =>
+        request.GetTypedHeaders().Accept.Any(type => type.MediaType.Equals("text/event-stream", StringComparison.OrdinalIgnoreCase) && type.Quality is not 0);
+
+    /// <summary>The turn as server-sent events: <c>delta</c> and <c>tool</c> as they come, then <c>answer</c> or <c>error</c>, once and last.</summary>
+    /// <param name="events">The turn, standing at its first event.</param>
+    /// <param name="answered">The body of an answer, the same one a caller that takes no events gets.</param>
+    /// <param name="logger">Where a failure's details go.</param>
+    private sealed class TurnStream(IAsyncEnumerator<BoardAssistantEvent> events, Func<BoardAssistantAnswer, object> answered, ILogger logger) : IResult
+    {
+        public async Task ExecuteAsync(HttpContext http)
+        {
+            var gone = http.RequestAborted;
+            var response = http.Response;
+            response.ContentType = "text/event-stream";
+            response.Headers.CacheControl = "no-store";
+            response.Headers["X-Accel-Buffering"] = "no";
+            http.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+
+            async Task Say(string name, object data)
+            {
+                await response.WriteAsync($"event: {name}\ndata: {JsonSerializer.Serialize(data, Wire)}\n\n", gone);
+                await response.Body.FlushAsync(gone);
+            }
+
+            try
+            {
+                await using (events)
+                {
+                    do
+                    {
+                        switch (events.Current)
+                        {
+                            case BoardAssistantText text: await Say("delta", new { text.Text }); break;
+                            case BoardAssistantToolChosen tool: await Say("tool", new { tool.Name }); break;
+                            case BoardAssistantAnswer answer: await Say("answer", answered(answer)); return;
+                        }
+                    }
+                    while (await events.MoveNextAsync());
+                }
+
+                throw NoAnswer();
+            }
+            catch (OperationCanceledException) when (gone.IsCancellationRequested)
+            {
+                // The person pressed stop, or left.
+            }
+            catch (Exception ex)
+            {
+                var kind = KindOf(ex, logger);
+                if (!gone.IsCancellationRequested) await Say("error", new { error = kind });
+            }
+        }
     }
 
     // The publication in force, or — when the page names one — an earlier publication; null when there is none of either.

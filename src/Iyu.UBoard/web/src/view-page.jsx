@@ -6,6 +6,7 @@ import { boardPage, publishedTurnUrl } from './host-api.js';
 import { makeODataAdapter } from './odata-adapter.js';
 import { readDrawn } from './render-check.js';
 import { Tiles } from './tiles.jsx';
+import { threadAfter } from './thread.js';
 import { askedTiles, citedTiles } from './view-answer.js';
 import { viewWords } from './view-words.js';
 
@@ -40,20 +41,8 @@ export function ViewPage({ id, access, api, endpoints, fetcher, words = viewWord
   }, [api, id]);
 
   const emit = useCallback(event => {
-    if (event.type === 'turn-start') {
-      setBusy(true);
-      setThread(t => [...t.map(m => ({ ...m, chips: [] })), { role: 'u', text: event.text }, { role: 'a', steps: [], text: null, chips: [] }]);
-    } else if (event.type === 'step') {
-      setThread(t => {
-        const next = [...t];
-        const at = next.length - 1;
-        const steps = [...(next[at].steps ?? [])];
-        const found = steps.findIndex(s => s.id === event.step.id);
-        if (found >= 0) steps[found] = event.step; else steps.push(event.step);
-        next[at] = { ...next[at], steps };
-        return next;
-      });
-    }
+    if (event.type === 'turn-start') setBusy(true);
+    setThread(t => threadAfter(t, event));
   }, []);
 
   // One assistant per publication shown: its board is that revision, and its turns name it when the page fell back to an earlier one.
@@ -88,6 +77,7 @@ export function ViewPage({ id, access, api, endpoints, fetcher, words = viewWord
       const at = next.length - 1;
       next[at] = {
         ...next[at],
+        draft: undefined,
         text: result.failure ? words.failure(result.failure) : result.reply,
         chips: result.failure && result.failure.kind !== 'permission' ? [words.retry] : [],
         retry: message,

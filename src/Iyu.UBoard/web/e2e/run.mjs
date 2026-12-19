@@ -300,6 +300,12 @@ class ScriptedModel {
         const next = this.queue.shift();
         const reply = typeof next === 'function' ? next(body) : next; // a reply may answer what the tools just said
         if (!reply) return response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'the scripted model has nothing left to say' }));
+        // `pause`: the words (or the name of the tool) go first and the rest after that long, as a slow model writes.
+        if (reply.pause) {
+          const [first, ...rest] = asStream(reply).split('\n\n');
+          response.writeHead(200, { 'content-type': 'text/event-stream' }).write(`${first}\n\n`);
+          return setTimeout(() => response.end(rest.join('\n\n')), reply.pause);
+        }
         const answer = () => (body.stream ? response.writeHead(200, { 'content-type': 'text/event-stream' }).end(asStream(reply)) : response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(reply)));
         return reply.delay ? setTimeout(() => answer(), reply.delay) : answer();
       });
@@ -576,6 +582,21 @@ async function main() {
       equal(await hostRevision(), 6, 'host at r6');
       await page.evaluate(() => document.querySelector('.cbody').scrollTo(0, 100000));
       await shot(page, 'nodata');
+    });
+
+    // 7a ------------------------------------------------------------------------------------------------- the words as they come
+    await step('an answer is shown while it is being written, and the finished answer takes its place', async () => {
+      model.load([{ ...say('**Paid** orders lead the year.'), pause: 2500 }]);
+      const before = await replies();
+      await page.locator('u-prompt textarea').fill('Which orders lead?');
+      await page.locator('u-prompt textarea').press('Enter');
+      await page.waitForSelector('[data-testid=draft]', { timeout: 2400 });
+      check((await deepTextOf('[data-testid=draft]')).includes('Paid orders lead'), 'the words are there before the turn has ended');
+      equal(await replies(), before, 'no answer yet');
+      await shot(page, 'writing');
+      await settle(before);
+      equal(await page.locator('[data-testid=draft]').count(), 0, 'nothing is left of the draft');
+      check((await deepTextOf('#msgs [data-role=assistant]:last-of-type [data-testid=reply]')).includes('Paid orders lead'), 'the answer');
     });
 
     // 7b ------------------------------------------------------------------------------------------------- stop

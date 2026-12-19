@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -92,10 +93,11 @@ public sealed class ScreenRoutesTests
     {
         public List<BoardAssistantTurn> Turns { get; } = [];
 
-        public Task<BoardAssistantAnswer> TakeTurnAsync(BoardAssistantTurn turn, CancellationToken cancellationToken = default)
+        public async IAsyncEnumerable<BoardAssistantEvent> TakeTurnAsync(BoardAssistantTurn turn, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             Turns.Add(turn);
-            return Task.FromResult(new BoardAssistantAnswer(BoardAssistantAnswer.Completed, "ok", [], [JsonDocument.Parse("""{"role":"assistant","content":"ok"}""").RootElement.Clone()]));
+            await Task.CompletedTask;
+            yield return new BoardAssistantAnswer(BoardAssistantAnswer.Completed, "ok", [], [JsonDocument.Parse("""{"role":"assistant","content":"ok"}""").RootElement.Clone()]);
         }
     }
 
