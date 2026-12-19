@@ -85,6 +85,16 @@ public class IyuEnableQueryAttribute : EnableQueryAttribute
     }
 
     /// <inheritdoc />
+    /// <remarks>An <c>$expand</c> beside an <c>$apply</c> that groups or aggregates is refused; the stock attribute leaves it out without a word.</remarks>
+    public override void ValidateQuery(HttpRequest request, ODataQueryOptions queryOptions)
+    {
+        ArgumentNullException.ThrowIfNull(queryOptions);
+        base.ValidateQuery(request, queryOptions);
+        if (!string.IsNullOrWhiteSpace(queryOptions.SelectExpand?.RawExpand) && IyuApplyAdvice.ShapesOutput(queryOptions.Apply?.ApplyClause))
+            throw new ODataException(IyuApplyAdvice.ExpandOfGroups);
+    }
+
+    /// <inheritdoc />
     public override async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -461,6 +471,7 @@ public class IyuEnableQueryAttribute : EnableQueryAttribute
     private static ObjectResult QueryRefusal(ODataError error)
     {
         error.Code = ODataErrorCodes.InvalidQuery;
+        error.Message += IyuApplyAdvice.For(error.Message);
         return new ObjectResult(error) { StatusCode = StatusCodes.Status400BadRequest };
     }
 

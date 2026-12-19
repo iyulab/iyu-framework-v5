@@ -108,6 +108,13 @@ internal sealed class IyuNavigationAuthorizationFilter(string setName) : IAsyncR
             return;
         }
 
+        // Said before any policy is asked, so the answer is about the query whoever sends it.
+        if (reach.AnswersGroups && given.ContainsKey("$expand"))
+        {
+            context.Result = Refusal(IyuApplyAdvice.ExpandOfGroups);
+            return;
+        }
+
         // What a GET prints when nothing names the properties: all of them. A response to $count prints no row, and a
         // write's response is not a query result.
         if (HttpMethods.IsGet(request.Method) && !reach.ShapesOutput
@@ -318,7 +325,11 @@ internal sealed class IyuNavigationAuthorizationFilter(string setName) : IAsyncR
             : new ODataQueryOptionParser(model, entitySet.EntityType, entitySet, options, routeServices);
 
         var reach = new Reach();
-        Interpret("$apply", () => reach.Walk(parser.ParseApply()), entitySet.EntityType);
+        Interpret("$apply", () =>
+        {
+            reach.Walk(parser.ParseApply());
+            reach.AnswersGroups = IyuApplyAdvice.ShapesOutput(parser.ParseApply());
+        }, entitySet.EntityType);
         Interpret("$compute", () => reach.Walk(parser.ParseCompute()), entitySet.EntityType);
         Interpret("$filter", () => reach.Walk(parser.ParseFilter()), entitySet.EntityType, options.GetValueOrDefault("$filter"));
         Interpret("$orderby", () => reach.Walk(parser.ParseOrderBy()), entitySet.EntityType);
@@ -341,7 +352,7 @@ internal sealed class IyuNavigationAuthorizationFilter(string setName) : IAsyncR
         catch (ODataException e)
         {
             throw new UninterpretedQueryException(
-                $"The {option} expression could not be interpreted and was refused: {e.Message}{Hint(option, e, addressed, rawOption)}");
+                $"The {option} expression could not be interpreted and was refused: {e.Message}{Hint(option, e, addressed, rawOption)}{IyuApplyAdvice.For(e.Message)}");
         }
         catch (NotImplementedException)
         {
@@ -461,6 +472,9 @@ internal sealed class IyuNavigationAuthorizationFilter(string setName) : IAsyncR
 
         /// <summary>The <c>$apply</c> groups or aggregates — the response then prints what the apply names, not whole rows.</summary>
         public bool ShapesOutput { get; private set; }
+
+        /// <summary>The request's own <c>$apply</c> groups or aggregates — not one nested in an expand.</summary>
+        public bool AnswersGroups { get; set; }
 
         private void Property(QueryNode? source, string name)
         {

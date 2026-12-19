@@ -104,6 +104,37 @@ public class ApplyOverOptionalReferenceEndToEndTests
         return doc.RootElement.GetProperty("value").EnumerateArray().Select(e => e.Clone()).ToArray();
     }
 
+    [Theory]
+    [InlineData("$filter=Owner/Name eq 'ann'", "'Name' is not in it", "$apply=filter(...)/groupby(...)")]
+    [InlineData("$orderby=Id", "'Id' is not in it", "add it to the groupby")]
+    [InlineData("$expand=Owner", "groups, not rows", "groupby((Navigation/Property)")]
+    public async Task An_option_written_for_the_rows_beside_a_grouping_is_refused_with_where_it_belongs(string option, string why, string instead)
+    {
+        await using var host = await StartAsync();
+
+        using var response = await host.App.GetTestServer().CreateClient()
+            .GetAsync("/$data/OptionalRefItems?$apply=groupby((OwnerId),aggregate($count as C))&" + option);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("InvalidQuery", doc.RootElement.GetProperty("error").GetProperty("code").GetString());
+        var message = doc.RootElement.GetProperty("error").GetProperty("message").GetString();
+        Assert.Contains(why, message);
+        Assert.Contains(instead, message);
+    }
+
+    [Theory]
+    [InlineData("$apply=groupby((OwnerId),aggregate($count as C))&$filter=C gt 1&$orderby=C desc", 2)]
+    [InlineData("$apply=filter(OwnerId ne null)&$expand=Owner", 3)]
+    public async Task An_option_over_what_the_apply_returns_applies(string query, int rows)
+    {
+        await using var host = await StartAsync();
+
+        using var doc = JsonDocument.Parse(await host.App.GetTestServer().CreateClient().GetStringAsync("/$data/OptionalRefItems?" + query));
+
+        Assert.Equal(rows, doc.RootElement.GetProperty("value").GetArrayLength());
+    }
+
     private static int Count(JsonElement group) => group.GetProperty("C").GetInt32();
 
     [Fact]

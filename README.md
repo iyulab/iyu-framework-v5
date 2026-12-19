@@ -1347,6 +1347,12 @@ way. After a `groupby` or an `aggregate` it would search their results, which is
 refused a `$search` (a property read policy on the searched set) is refused the same search inside `$apply`.
 <!-- pinned-by: ApplySearchEndToEndTests.A_total_counts_the_rows_the_list_shows_for_the_same_search, ApplySearchEndToEndTests.A_caller_refused_a_search_by_a_property_read_policy_is_refused_it_inside_apply_too, ApplySearchEndToEndTests.A_search_that_is_not_a_leading_step_or_not_a_search_is_refused_as_an_invalid_query -->
 
+**The other options beside a grouping `$apply` see its groups, not the rows behind them.** `$filter=n gt 1` and
+`$orderby=n desc` work on what the apply names. A condition on the rows goes inside it (`$apply=filter(…)/groupby(…)`), and
+a related entity's property is grouped by rather than expanded; written the other way, the request is a `400 InvalidQuery`
+that says so.
+<!-- pinned-by: ApplyOverOptionalReferenceEndToEndTests.An_option_written_for_the_rows_beside_a_grouping_is_refused_with_where_it_belongs, ApplyOverOptionalReferenceEndToEndTests.An_option_over_what_the_apply_returns_applies -->
+
 **The same search outside OData — `IyuSearch`.** An endpoint that starts from «the rows the list shows for this
 search» — an export, a template download, a report, a bulk action — takes the search text the list sends and asks the
 host's `IyuSearch` for the same selection, instead of writing a second search that drifts from the declarations:

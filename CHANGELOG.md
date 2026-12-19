@@ -52,6 +52,11 @@ wire) · `Iyu.UBoard.IronHive` (tells a turn as it happens; needs the next `Iyu.
 
 ### Changed
 
+- **An `$expand` beside an `$apply` that groups or aggregates is `400 InvalidQuery`** (🔇 no build-time signal). It was left out of
+  the answer without a word, or answered `403` when the caller may not read the set it names. Take it out, or group by the related
+  property: `$apply=groupby((Customer/Name),aggregate($count as n))`.
+- A `$filter`, `$orderby` or `$select` that names a property the groups do not have was already refused; the message now says where
+  the condition belongs — `$apply=filter(…)/groupby(…)`.
 - **`Iyu.UBoard.IronHive` tells a turn as it happens**: the words as the model writes them and the name of a tool before its arguments
   are whole. It implements `IBoardAssistant` as the next `Iyu.UBoard` has it, so upgrade the two together.
 

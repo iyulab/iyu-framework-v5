@@ -150,6 +150,24 @@ public class NavigationPathAuthorizationEndToEndTests
     /// Repeated under one spelling, an option is one value to the pipeline — the repeats joined with commas — and that
     /// joined value is what is checked: a path in the second repeat is a path in the query.
     /// </summary>
+    [Theory]
+    [InlineData("$expand=Secret", "groups, not rows")]
+    [InlineData("expand=Secret", "groups, not rows")]
+    [InlineData("$orderby=Id", "'Id' is not in it")]
+    public async Task An_option_misplaced_beside_a_grouping_is_a_query_error_whoever_sends_it(string option, string why)
+    {
+        var app = await StartAsync();
+        try
+        {
+            using var response = await app.GetTestServer().CreateClient()
+                .SendAsync(Request($"{Orders}?$apply=groupby((Name))&{option}", perm: "something.else"));
+
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Contains(why, await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        }
+        finally { await app.DisposeAsync(); }
+    }
+
     [Fact]
     public async Task An_option_repeated_under_one_spelling_is_checked_as_the_pipeline_reads_it()
     {
