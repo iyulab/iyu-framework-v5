@@ -199,6 +199,17 @@ export function expressionProblem(query) {
         message: `${match[0]} is not a function this server has. Expressions use the OData functions ${FUNCTIONS_TOLD}, and write arithmetic in words: add, sub, mul, div, mod. ${monthKey}.`,
       };
     }
+    const method = /\bwith\s+([A-Za-z][A-Za-z0-9_-]*)(?![A-Za-z0-9_.-])/g; // a dotted name is the host's own method: the host judges it
+    for (const [, name] of text.matchAll(method)) {
+      if (METHODS.has(name)) continue;
+      return {
+        rule: 'method',
+        name,
+        message: `${name} is not a way this server aggregates. It has sum, min, max, average and countdistinct — as in aggregate(Amount with average as Mean). The number of rows is $count — aggregate($count as Rows); countdistinct counts the different values of a field, not the rows.`,
+      };
+    }
+    if (text.includes('"'))
+      return { rule: 'quotes', message: `A text value is written in single quotes: Status eq 'paid'. Double quotes are not OData.` };
     const symbol = /[*+]/.exec(text)?.[0];
     if (symbol)
       return {
@@ -209,9 +220,99 @@ export function expressionProblem(query) {
   return undefined;
 }
 
+const METHODS = new Set(['sum', 'min', 'max', 'average', 'countdistinct']);
+
+/**
+ * Undefined, or what to tell the model about a value it wrote without quotes (`Segment eq enterprise`). OData reads such a word as
+ * a field, so left alone it would be judged as a name the person cannot read — which is not what went wrong. Only a word that is no
+ * field and no link of the entity is taken for a value.
+ */
+export function literalProblem(catalog, query) {
+  const entity = entityOf(catalog, query.entity);
+  if (!entity) return undefined;
+  const given = namesGiven(query);
+  for (const expression of [query.apply, query.filter]) {
+    if (typeof expression !== 'string') continue;
+    for (const [, path, , word] of stripLiterals(expression).matchAll(/([A-Za-z_][A-Za-z0-9_/]*)\s+(eq|ne)\s+([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_/.(])/g)) {
+      if (WORDS.has(word) || named(entity.properties, word) || named(entity.links, word) || given.has(word)) continue;
+      return { rule: 'quotes', message: `${word} stands without quotes, so it is read as a field and ${query.entity} has no field of that name. If it is a value, write it in single quotes: ${path} eq '${word}'.` };
+    }
+  }
+  return undefined;
+}
+
+// The names an expression gives its own results: `... as Revenue`.
+const namesGiven = query => new Set([...`${query.apply ?? ''} ${query.compute ?? ''}`.matchAll(/\bas\s+([A-Za-z_][A-Za-z0-9_]*)/g)].map(match => match[1]));
+
+/** Splits `a(b/c)/d(e)` at the slashes outside parentheses: the steps of an $apply. */
+function steps(apply) {
+  const found = [];
+  let depth = 0;
+  let quoted = false;
+  let from = 0;
+  for (let i = 0; i < apply.length; i++) {
+    if (apply[i] === "'") quoted = !quoted;
+    else if (quoted) continue;
+    else if (apply[i] === '(') depth++;
+    else if (apply[i] === ')') depth--;
+    else if (apply[i] === '/' && depth === 0) {
+      found.push(apply.slice(from, i).trim());
+      from = i + 1;
+    }
+  }
+  found.push(apply.slice(from).trim());
+  return found;
+}
+
+/** What the rows of an aggregated $apply hold: the keys of its last groupby (or none) and the names given from there on.
+ *  Undefined when no step aggregates, or when the steps are not ones this reads — the host judges those. */
+function resultNames(apply) {
+  const all = steps(apply);
+  if (!all.every(step => /^(filter|compute|groupby|aggregate)\s*\(/.test(step))) return undefined;
+  const last = all.findLastIndex(step => AGGREGATES.test(step));
+  if (last < 0) return undefined;
+  const keys = /^groupby\s*\(\s*\(([^()]*)\)/.exec(all[last])?.[1];
+  if (keys === undefined && /^groupby/.test(all[last])) return undefined;
+  const given = all.slice(last).flatMap(step => [...namesGiven({ apply: step })]);
+  return { names: [...(keys ?? '').split(',').map(key => key.trim()).filter(Boolean), ...given], last };
+}
+
+/**
+ * Undefined, or what to tell the model when a read aggregates and then filters, orders, selects or expands by something the groups
+ * do not hold. Options beside $apply see its result only; the host refuses the rest in words about grouping, which say nothing of
+ * where the filter belongs. The read is not rewritten here: the model is given the one to send.
+ */
+export function afterApplyProblem(query) {
+  if (typeof query.apply !== 'string') return undefined;
+  const result = resultNames(query.apply);
+  if (!result) return undefined;
+  const holds = `The rows of this $apply hold only ${result.names.join(', ')}`;
+  const held = new Set(result.names.map(name => name.toLowerCase()));
+  const outside = expression => fieldPaths(expression).find(path => !held.has(path.toLowerCase()));
+  const filtered = typeof query.filter === 'string' ? outside(query.filter) : undefined;
+  if (filtered) {
+    // A filter that names only what the rows had before they were grouped goes in front of the steps.
+    const movable = fieldPaths(query.filter).every(path => !namesGiven(query).has(path));
+    return {
+      rule: 'after-apply',
+      message: `${holds}, and $filter beside $apply sees only those, so it cannot use ${filtered}. Filter the rows first, inside $apply${movable ? `, and send no $filter: apply = "filter(${query.filter})/${query.apply}"` : ': filter(...)/groupby(...)'}.`,
+    };
+  }
+  if (query.expand?.length)
+    return { rule: 'after-apply', message: `${holds}: there is no link left to expand. Send no expand; to show a field behind a link, group by it: groupby((Link/Field),aggregate(...)).` };
+  for (const [option, expression] of [['$orderby', query.orderby], ['$select', query.select?.join(',')]]) {
+    const missing = expression ? outside(expression) : undefined;
+    if (missing) return { rule: 'after-apply', message: `${holds}, so ${option} cannot use ${missing}. Use one of those names${option === '$select' ? ', or leave $select out' : ''}.` };
+  }
+  return undefined;
+}
+
 // An entity the host lists as not readable is not one the person can use (the host lists it only when asked to show what is locked).
 const readableNames = catalog => catalog.entities.filter(entity => entity.readable !== false).map(entity => entity.name).slice(0, 8);
-const entityOf = (catalog, name) => catalog.entities.find(entity => entity.name === name && entity.readable !== false);
+// The host takes a name in any case (`TOTAL` is `Total`, a hidden field included), so the page does too: the name as it is written,
+// and failing that the same letters in another case.
+const named = (list, name) => list?.find(item => item.name === name) ?? list?.find(item => item.name.toLowerCase() === name.toLowerCase());
+const entityOf = (catalog, name) => named(catalog.entities.filter(entity => entity.readable !== false), name);
 
 function readableFields(entity) {
   return entity.properties.filter(property => property.readable !== false).map(property => `${entity.name}.${property.name}`);
@@ -224,12 +325,12 @@ function unreadable(catalog, entity, path) {
   for (let i = 0; i < segments.length; i++) {
     const segment = segments[i];
     const last = i === segments.length - 1;
-    const property = current.properties.find(candidate => candidate.name === segment);
+    const property = named(current.properties, segment);
     if (property) {
       if (property.readable === false) return { field: `${entity.name}.${path}`, reason: 'locked', in: current };
       return undefined; // a property ends a path; anything after it (a function of it) is the host's to judge
     }
-    const link = current.links?.find(candidate => candidate.name === segment);
+    const link = named(current.links, segment);
     if (!link) return { field: `${entity.name}.${path}`, reason: 'absent', in: current };
     const target = entityOf(catalog, link.target);
     if (!target) return { field: `${entity.name}.${segments.slice(0, i + 1).join('/')}`, reason: 'entity-absent', in: current };
@@ -256,14 +357,14 @@ export function permissionProblem(catalog, query) {
     ...(query.orderby ? fieldPaths(query.orderby) : []),
     ...(query.select ?? []),
   ];
-  const aliases = new Set([...`${query.apply ?? ''} ${query.compute ?? ''}`.matchAll(/\bas\s+([A-Za-z_][A-Za-z0-9_]*)/g)].map(match => match[1]));
+  const aliases = namesGiven(query);
   for (const path of paths) {
     if (aliases.has(path)) continue;
     const problem = unreadable(catalog, entity, path);
     if (problem) return withAlternatives(problem, catalog);
   }
   for (const expand of query.expand ?? []) {
-    const link = entity.links?.find(candidate => candidate.name === expand.link);
+    const link = named(entity.links, expand.link);
     if (!link) return withAlternatives({ field: `${entity.name}.${expand.link}`, reason: 'absent', in: entity }, catalog);
     const target = entityOf(catalog, link.target);
     if (!target) return withAlternatives({ field: `${entity.name}.${expand.link}`, reason: 'entity-absent', in: entity }, catalog);
@@ -287,7 +388,7 @@ function withAlternatives(problem, catalog) {
     alternatives = [...near, ...names.filter(name => !near.includes(name))].slice(0, 8);
   } else {
     const readable = where.properties.filter(property => property.readable !== false);
-    const wanted = where.properties.find(property => property.name === asked);
+    const wanted = named(where.properties, asked);
     if (wanted) {
       // A field that exists but is hidden: the ones of the same kind first (a number for a number).
       const same = readable.filter(property => property.type === wanted.type && property.name !== 'Id');

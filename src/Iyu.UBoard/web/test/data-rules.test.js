@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAssistant } from '../src/agent-loop.js';
-import { buildODataUrl, bulkProblem, catalogForModel, closest, fieldPaths, parseODataUrl, permissionProblem } from '../src/odata.js';
+import { afterApplyProblem, buildODataUrl, bulkProblem, catalogForModel, closest, expressionProblem, fieldPaths, literalProblem, parseODataUrl, permissionProblem } from '../src/odata.js';
 import { CATALOG, CATALOG_PLAIN, FIRST_PATCH, calls, json, makeWorld, recorder, say } from '../testkit/world.js';
 
 const ask = async (world, text = 'Do it.') => createAssistant(world.assistantDeps()).send(text);
@@ -384,4 +384,105 @@ test('a guess near no field offers none and says where the names are', async () 
   assert.equal(result.failure.kind, 'permission');
   assert.doesNotMatch(result.reply, /You can ask me for/);
   assert.match(result.reply, /catalog/);
+});
+
+// ---------------------------------------------------------------- reads the server would refuse in words that do not help
+
+// What the host answered to each of these, asked directly: the first list with 200, the second with 400 or 403.
+const SUM = 'aggregate(Total with sum as T)';
+const BY_STATUS = `groupby((Status),${SUM})`;
+const TWO_STEPS = `groupby((Status,Region/Name),${SUM})/aggregate(T with max as M)`;
+
+test('beside $apply, a read may use what its groups hold: a key, a key behind a link, a name it gave', () => {
+  for (const query of [
+    { apply: BY_STATUS, filter: 'T gt 100' },
+    { apply: BY_STATUS, filter: "Status eq 'paid'" },
+    { apply: BY_STATUS, orderby: 'T desc', select: ['Status', 'T'] },
+    { apply: `groupby((Customer/Segment),${SUM})`, filter: "Customer/Segment eq 'a/b (c)'", orderby: 'Customer/Segment' },
+    { apply: `filter(Customer/Segment eq 'a/b')/${SUM}` },
+    { apply: `${BY_STATUS}/filter(T gt 20000)`, orderby: 'T' },
+    { apply: `${BY_STATUS}/compute(T div 2 as H)`, filter: 'H gt 1 and T gt 1' },
+    { apply: 'groupby((Status))', filter: "Status eq 'paid'" },
+    { apply: TWO_STEPS, filter: 'M gt 1' },
+    { apply: 'compute(year(OrderDate) as Y)/groupby((Y),aggregate($count as N))', filter: 'Y eq 2026' },
+    { filter: "Status eq 'paid'", top: 5 },
+  ]) assert.equal(afterApplyProblem({ entity: 'Orders', ...query }), undefined, JSON.stringify(query));
+});
+
+test('beside $apply, a read that uses anything else is refused, and a filter is given back in its place', () => {
+  for (const query of [
+    { apply: BY_STATUS, orderby: 'OrderDate' },
+    { apply: BY_STATUS, orderby: 'Total' },
+    { apply: SUM, select: ['Id'] },
+    { apply: `groupby((Customer/Segment),${SUM})`, select: ['Customer', 'T'] },
+    { apply: SUM, expand: [{ link: 'Customer' }] },
+    { apply: 'groupby((Status))', filter: "Region/Name eq 'East'" },
+    { apply: TWO_STEPS, filter: 'T gt 1' },
+    { apply: 'compute(year(OrderDate) as Y)/groupby((Status),aggregate($count as N))', filter: 'Y eq 2026' },
+  ]) assert.equal(afterApplyProblem({ entity: 'Orders', ...query })?.rule, 'after-apply', JSON.stringify(query));
+
+  const { message } = afterApplyProblem({ entity: 'Orders', apply: SUM, filter: "Customer/Segment eq 'enterprise'" });
+  assert.ok(message.includes(`apply = "filter(Customer/Segment eq 'enterprise')/${SUM}"`), message);
+  // A name the steps themselves gave does not exist before them, so that filter is not offered in front.
+  assert.doesNotMatch(afterApplyProblem({ entity: 'Orders', apply: TWO_STEPS, filter: 'T gt 1' }).message, /apply = /);
+});
+
+test('a way of aggregating the server does not have, and a value in the wrong quotes or none, are not taken for fields', () => {
+  for (const method of ['avg', 'count', 'count-distinct'])
+    assert.deepEqual([expressionProblem({ apply: `aggregate(Total with ${method} as T)` }).rule, expressionProblem({ apply: `aggregate(Total with ${method} as T)` }).name], ['method', method]);
+  for (const method of ['sum', 'min', 'max', 'average', 'countdistinct', 'Own.median'])
+    assert.equal(expressionProblem({ apply: `aggregate(Total with ${method} as T)` }), undefined, method);
+
+  assert.equal(expressionProblem({ filter: 'Status eq "paid"' }).rule, 'quotes');
+  assert.equal(expressionProblem({ filter: `Status eq 'say "hi"'` }), undefined);
+  const bare = filter => literalProblem(CATALOG, { entity: 'Orders', filter });
+  assert.match(bare('Region/Name eq East').message, /Region\/Name eq 'East'/);
+  for (const filter of ["Status eq 'paid'", 'Total eq Margin', 'Status ne null', 'Customer/Name eq Region/Name', 'Total eq round(Total)', 'OrderDate eq 2026-01-02'])
+    assert.equal(bare(filter), undefined, filter);
+});
+
+test('a misplaced filter is told to the model before the server is asked, as often as it comes, and the turn goes on', async () => {
+  const misplaced = ['query_data', { entity: 'Orders', apply: SUM, filter: "Status eq 'Paid'" }];
+  const world = makeWorld({
+    model: [calls(misplaced), calls(misplaced), calls(['query_data', { entity: 'Orders', apply: `filter(Status eq 'Paid')/${SUM}` }]), say('Done.')],
+  });
+  const result = await ask(world);
+  assert.equal(result.outcome, 'done');
+  assert.equal(world.dataRequests().length, 1);
+  const queries = result.steps.filter(step => step.kind === 'query');
+  assert.deepEqual(queries.map(step => step.outcome), ['refused', 'refused', null]);
+  assert.match(queries[0].detail, /the aggregated rows no longer hold/);
+});
+
+test('a hidden field in a misplaced filter still stops the turn as a hidden field', async () => {
+  const world = makeWorld({ model: [calls(['read_catalog', {}], ['query_data', { entity: 'Orders', apply: SUM, filter: 'Margin gt 1' }]), say('unreachable')] });
+  const result = await ask(world);
+  assert.equal(result.outcome, 'blocked');
+  assert.equal(result.failure.field, 'Orders.Margin');
+  assert.equal(world.dataRequests().length, 0);
+});
+
+test('a board read the server would refuse is refused before the board is saved, and the step says which rule', async () => {
+  const path = `/$data/Orders?$apply=${SUM}&$filter=Status eq 'Paid'`;
+  const world = makeWorld({ model: [calls(['patch_board', { patch: [{ op: 'add', path: '/data', value: { total: { from: 'odata', path } } }] }]), say('I will move the filter.')] });
+  const result = await ask(world);
+  assert.equal(world.boardWrites().length, 0);
+  const step = result.steps.find(s => s.kind === 'board');
+  assert.equal(step.outcome, 'refused');
+  assert.match(step.detail, /before saving — it uses a field the aggregated rows no longer hold/);
+});
+
+test('a name in another case is the field the host takes it for: readable when it is, hidden when it is', async () => {
+  const problem = query => permissionProblem(CATALOG, { entity: 'Orders', ...query });
+  assert.equal(problem({ apply: 'aggregate(Total with average as A,TOTAL with sum as T)' }), undefined);
+  assert.equal(problem({ entity: 'orders', filter: "customer/name eq 'a'", select: ['total'], expand: [{ link: 'region', select: ['name'] }] }), undefined);
+  assert.equal(problem({ apply: 'aggregate(MARGIN with sum as M)' }).reason, 'locked');
+  assert.equal(problem({ filter: 'customer/EMAIL ne null' }).reason, 'locked');
+  assert.equal(problem({ select: ['Totals'] }).reason, 'absent');
+  assert.equal(literalProblem(CATALOG, { entity: 'Orders', filter: 'Total eq margin' }), undefined);
+  assert.equal(afterApplyProblem({ entity: 'Orders', apply: BY_STATUS, orderby: 'status' }), undefined);
+
+  const world = makeWorld({ model: [calls(['query_data', { entity: 'Orders', apply: 'aggregate(TOTAL with sum as T)' }]), say('Done.')] });
+  assert.equal((await ask(world)).outcome, 'done');
+  assert.equal(world.dataRequests().length, 1);
 });

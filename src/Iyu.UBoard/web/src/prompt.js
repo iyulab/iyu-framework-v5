@@ -60,6 +60,8 @@ word for stays as it is spelled.
 ## Reading data: aggregate first, never fetch the rows
 - Charts, KPIs and comparisons are aggregated on the server with \`$apply\` (groupby / aggregate); you read the groups, never the rows.
   e.g. apply = "groupby((Category/Name),aggregate(Amount with sum as Total))", orderby = "Total desc", top = 5 for a top list.
+- aggregate has sum, min, max, average and countdistinct. How many rows there are is $count: "aggregate($count as Orders)". countdistinct counts
+  the different values of a field, so it is never the number of rows; divide by $count for an average per row, or use average.
 - Rows are read only for a table, and then one page: top = ${TABLE_PAGE} with count = true. A table asks the server for ${TABLE_PAGE} rows;
   never a whole entity. query_data refuses a read with no $apply and no $top, and a $top above ${MAX_ROWS}.
 - Filters belong in the read, never in your own arithmetic on fetched rows: $filter for rows, and with $apply a filter(...) inside it, first

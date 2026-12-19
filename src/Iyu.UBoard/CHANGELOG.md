@@ -6,6 +6,25 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **An average asked for as `avg` no longer ends the turn as a field the person may not read.** The assistant's check took a way of
+  aggregating the server does not have (`avg`, `count-distinct`), and a text value written without quotes (`Segment eq enterprise`),
+  for the name of a field: the second time, the person was told they may not read `Orders.avg` and the turn stopped. The model is now
+  told which ways of aggregating there are, or to quote the value, and goes on.
+- **A field name in another case is that field** (`TOTAL` for `Total`), as it already is to the host. The page refused it as a field the
+  person may not read and, the second time, ended the turn. A hidden field is still hidden, however it is written.
+- **A filter beside an aggregate is refused with the read to send instead.** A read that aggregates and then filters, orders, selects or
+  expands by something the groups no longer hold was sent, and the server's refusal does not say what to change; the model could
+  repeat it until the turn ran out of steps. The page now answers first, with the filter moved inside `$apply`.
+- The same two rules hold for the reads of an edit. A board already saved with such a read draws nothing for it, and its next edit by the
+  assistant is refused until that read is corrected; the refusal names the read.
+- A save refused for how a read is written no longer says that the read would return rows without a page.
+
+### Changed
+
+- The assistant's instructions say how to count rows (`$count`) and that `countdistinct` counts different values.
+
 ## [0.3.0] - 2026-12-18
 
 ### Breaking

@@ -29,7 +29,7 @@ import { endpointsFor } from './host-api.js';
 import { MAX_RENDER_FIXES, inspectRendering, renderedDetail, renderedForModel } from './render-check.js';
 import { fillVariables, variableDefaults, variablesMentioned } from './variables.js';
 import {
-  DATA_ROOT, MAX_ROWS, TABLE_PAGE, buildODataUrl, bulkProblem, catalogForModel, closest, expressionProblem, parseODataUrl, permissionProblem,
+  DATA_ROOT, MAX_ROWS, TABLE_PAGE, buildODataUrl, afterApplyProblem, bulkProblem, catalogForModel, closest, expressionProblem, literalProblem, parseODataUrl, permissionProblem,
 } from './odata.js';
 import { LOOP_EN } from './loop-words.js';
 
@@ -214,6 +214,9 @@ function nearestFor(issues, catalog) {
   return undefined;
 }
 
+// The rules of bulkProblem: what a refused save says of a read depends on which rule it broke.
+const BULK_RULES = new Set(['top', 'aggregate-first']);
+
 /** Problems with the reads a board would hold: the same rules as query_data, applied to what is about to be saved. A read may
  *  mention a board variable (`{{$status}}`, `$skip={{$skip}}`); it is judged with each variable at its default, and a mention of a
  *  variable the board does not declare, or one that has no default to stand in, is refused. */
@@ -235,9 +238,13 @@ export function boardReadProblem(document, catalog) {
     const expression = expressionProblem(query);
     if (expression) return { read: name, rule: expression.rule, message: `read "${name}": ${expression.message}` };
     if (catalog) {
+      const literal = literalProblem(catalog, query);
+      if (literal) return { read: name, rule: literal.rule, message: `read "${name}": ${literal.message}` };
       const denied = permissionProblem(catalog, query);
       if (denied) return { read: name, permission: denied, message: `read "${name}": ${denied.message}` };
     }
+    const misplaced = afterApplyProblem(query);
+    if (misplaced) return { read: name, rule: misplaced.rule, message: `read "${name}": ${misplaced.message}` };
   }
   return undefined;
 }
@@ -355,6 +362,12 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
       return result(catalogForModel(read));
     }
 
+    const refuseExpression = (step, problem) => {
+      step.detail = words.badExpression(problem, words.notAsked);
+      step.outcome = 'refused';
+      return result({ refused: problem.rule, message: problem.message }, true);
+    };
+
     async function runQuery(step, query) {
       const bulk = bulkProblem(query);
       if (bulk) {
@@ -363,12 +376,10 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
         return result({ refused: bulk.rule, message: bulk.message }, true);
       }
       const expression = expressionProblem(query);
-      if (expression) {
-        step.detail = words.badExpression(expression.rule === 'function' ? expression.name : undefined);
-        step.outcome = 'refused';
-        return result({ refused: expression.rule, message: expression.message }, true);
-      }
+      if (expression) return refuseExpression(step, expression);
       if (!catalog) return result({ error: 'the catalog is not loaded — call read_catalog first' }, true);
+      const literal = literalProblem(catalog, query);
+      if (literal) return refuseExpression(step, literal);
       const denied = permissionProblem(catalog, query);
       if (denied) {
         const again = unknownName(step, denied, 'read');
@@ -381,6 +392,9 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
         turn.halted = true;
         return result({ blocked: 'permission', field: denied.field, message: denied.message, alternatives: denied.alternatives, ...(denied.hint && { hint: denied.hint }) }, true, { halt: true, notAnError: true });
       }
+      // Last, so a name the person may not read is told as that and not as a misplaced filter.
+      const misplaced = afterApplyProblem(query);
+      if (misplaced) return refuseExpression(step, misplaced);
       const response = await host(step.call.url);
       if (!response.ok) {
         const reason = response.status === 401 || response.status === 403 ? notAllowed(query) : (await response.text?.().catch(() => ''))?.slice(0, 400);
@@ -472,7 +486,7 @@ ${contextBlock(context)}` : userText }; // what the next request carries: the pe
           }
           if (problem) {
             step.outcome = 'refused';
-            step.detail = words.unboundedSave;
+            step.detail = BULK_RULES.has(problem.rule) ? words.unboundedSave : words.badExpression(problem, words.notSaved);
             return result({ refused: problem.rule ?? 'read', message: problem.message }, true);
           }
         }
