@@ -23,6 +23,12 @@ public sealed class PostgreSqlFactAttribute : FactAttribute
     }
 }
 
+/// <summary><see cref="PostgreSqlFactAttribute"/> for a test with data.</summary>
+public sealed class PostgreSqlTheoryAttribute : TheoryAttribute
+{
+    public PostgreSqlTheoryAttribute() => Skip = new PostgreSqlFactAttribute().Skip;
+}
+
 /// <summary>
 /// A throwaway database with a scoped view over a table, a table the read role must never see, and a read role of its own (roles are the
 /// cluster's, so its name is the run's). Dropped with the role afterwards.

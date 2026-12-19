@@ -22,6 +22,10 @@ namespace Iyu.Lowline.EntityFrameworkCore;
 /// whole to start its engine anyway.
 /// </para>
 /// <para>
+/// Forms, spaces and record ids are compared by their exact text, also on a database that compares text without regard to
+/// case or trailing spaces (SQL Server does by default): the query narrows the rows, and the loaded rows decide.
+/// </para>
+/// <para>
 /// A record settled more than once keeps one row for each time (the engine's contract since Lowline 0.12): the engine
 /// learns a record from its latest row and counts a later check as an audit of the decision first settled, which the
 /// earlier row is. The record table therefore may not be unique over the record id — the store checks the model the
@@ -45,11 +49,11 @@ public sealed class EFLowlineStore<TContext, TRecord, TTuning>(IServiceScopeFact
         await using var services = scopes.CreateAsyncScope();
         var db = services.ServiceProvider.GetRequiredService<TContext>();
         EnsureRecordModel(db);
-        var pairs = await db.Set<TRecord>().AsNoTracking()
-            .Select(r => new { r.Form, r.Space })
-            .Distinct()
-            .ToListAsync(cancellationToken);
-        return pairs.Select(p => new LowlineScope(p.Form, p.Space)).ToList();
+        var found = new HashSet<(string Form, string Space)>();
+        // Not a DISTINCT: the database's own would take two scopes that differ in case for one.
+        await foreach (var pair in db.Set<TRecord>().AsNoTracking().Select(r => new { r.Form, r.Space }).AsAsyncEnumerable().WithCancellation(cancellationToken))
+            found.Add((pair.Form, pair.Space));
+        return found.Select(p => new LowlineScope(p.Form, p.Space)).ToList();
     }
 
     /// <inheritdoc />
@@ -60,12 +64,12 @@ public sealed class EFLowlineStore<TContext, TRecord, TTuning>(IServiceScopeFact
         EnsureRecordModel(db);
         var form = scope.Form;
         var space = scope.Space;
-        // One id however many rows (settlements) it has.
-        return await db.Set<TRecord>().AsNoTracking()
+        var rows = await db.Set<TRecord>().AsNoTracking()
             .Where(r => r.Form == form && r.Space == space)
-            .Select(r => r.RecordId)
-            .Distinct()
+            .Select(r => new { r.Form, r.Space, r.RecordId })
             .ToListAsync(cancellationToken);
+        // One id however many rows (settlements) it has.
+        return rows.Where(r => r.Form == form && r.Space == space).Select(r => r.RecordId).Distinct(StringComparer.Ordinal).ToList();
     }
 
     /// <inheritdoc />
@@ -81,6 +85,7 @@ public sealed class EFLowlineStore<TContext, TRecord, TTuning>(IServiceScopeFact
             .ToListAsync(cancellationToken);
         // Every row, a record settled more than once giving one for each time.
         return rows
+            .Where(r => r.Form == form && r.Space == space)
             .OrderBy(r => r.SettledAt)
             .ThenBy(r => r.RecordId, StringComparer.Ordinal)
             .Select(r => new SettledRecord(r.RecordId, r.SettledAt, r.Json))
@@ -99,7 +104,8 @@ public sealed class EFLowlineStore<TContext, TRecord, TTuning>(IServiceScopeFact
             Form = scope.Form,
             Space = scope.Space,
             RecordId = record.Id,
-            SettledAt = record.SettledAt,
+            // The same instant in UTC: PostgreSQL refuses a time written in another offset.
+            SettledAt = record.SettledAt.ToUniversalTime(),
             Json = record.Json,
         });
         await db.SaveChangesAsync(cancellationToken);
@@ -112,10 +118,10 @@ public sealed class EFLowlineStore<TContext, TRecord, TTuning>(IServiceScopeFact
         var db = services.ServiceProvider.GetRequiredService<TContext>();
         var form = scope.Form;
         var space = scope.Space;
-        var row = await db.Set<TTuning>().AsNoTracking()
+        var rows = await db.Set<TTuning>().AsNoTracking()
             .Where(t => t.Form == form && t.Space == space)
-            .SingleOrDefaultAsync(cancellationToken);
-        return row?.Tuning;
+            .ToListAsync(cancellationToken);
+        return rows.SingleOrDefault(t => t.Form == form && t.Space == space)?.Tuning;
     }
 
     /// <inheritdoc />
@@ -127,9 +133,10 @@ public sealed class EFLowlineStore<TContext, TRecord, TTuning>(IServiceScopeFact
             var db = services.ServiceProvider.GetRequiredService<TContext>();
             var form = scope.Form;
             var space = scope.Space;
-            var row = await db.Set<TTuning>()
-                .Where(t => t.Form == form && t.Space == space)
-                .SingleOrDefaultAsync(cancellationToken);
+            var row = (await db.Set<TTuning>()
+                    .Where(t => t.Form == form && t.Space == space)
+                    .ToListAsync(cancellationToken))
+                .SingleOrDefault(t => t.Form == form && t.Space == space);
             if (row is null)
                 db.Set<TTuning>().Add(new TTuning { Form = form, Space = space, Tuning = tuning });
             else
@@ -156,10 +163,11 @@ public sealed class EFLowlineStore<TContext, TRecord, TTuning>(IServiceScopeFact
         var space = scope.Space;
         var keys = await db.Set<TRecord>().AsNoTracking()
             .Where(r => r.Form == form && r.Space == space)
-            .Select(r => new { r.RecordId, r.SettledAt })
+            .Select(r => new { r.Form, r.Space, r.RecordId, r.SettledAt })
             .ToListAsync(cancellationToken);
         // A record is as old as its latest row: one settled again since the cut-off keeps every row it has.
         var gone = keys
+            .Where(k => k.Form == form && k.Space == space)
             .GroupBy(k => k.RecordId, StringComparer.Ordinal)
             .Select(g => new { Id = g.Key, Last = g.Max(k => k.SettledAt) })
             .Where(r => r.Last < before)
@@ -173,7 +181,7 @@ public sealed class EFLowlineStore<TContext, TRecord, TTuning>(IServiceScopeFact
             var rows = await db.Set<TRecord>()
                 .Where(r => r.Form == form && r.Space == space && ids.Contains(r.RecordId))
                 .ToListAsync(cancellationToken);
-            db.Set<TRecord>().RemoveRange(rows);
+            db.Set<TRecord>().RemoveRange(rows.Where(r => r.Form == form && r.Space == space && ids.Contains(r.RecordId, StringComparer.Ordinal)));
         }
 
         await db.SaveChangesAsync(cancellationToken);
@@ -188,9 +196,11 @@ public sealed class EFLowlineStore<TContext, TRecord, TTuning>(IServiceScopeFact
         EnsureRecordModel(db);
         var form = scope.Form;
         var space = scope.Space;
-        var rows = await db.Set<TRecord>()
+        var rows = (await db.Set<TRecord>()
+                .Where(r => r.Form == form && r.Space == space && r.RecordId == id)
+                .ToListAsync(cancellationToken))
             .Where(r => r.Form == form && r.Space == space && r.RecordId == id)
-            .ToListAsync(cancellationToken);
+            .ToList();
         if (rows.Count == 0) return false;
         // Every row of the record — not the latest alone.
         db.Set<TRecord>().RemoveRange(rows);

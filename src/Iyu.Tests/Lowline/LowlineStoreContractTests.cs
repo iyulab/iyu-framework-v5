@@ -202,6 +202,60 @@ public abstract class LowlineStoreContractTests : IDisposable
 
         Assert.Equal("{\"t\":1}", await Store.ReadTuningAsync(Orders));
     }
+
+    [Fact]
+    public async Task A_time_written_in_another_offset_is_kept_as_the_same_instant()
+    {
+        var seoul = T0.AddTicks(1234567).ToOffset(TimeSpan.FromHours(9));
+        await Store.AddRecordAsync(Orders, Rec("a", seoul));
+
+        // A database may keep microseconds, not the last 100 ns digit.
+        Assert.InRange((Assert.Single(await Store.ReadRecordsAsync(Orders)).SettledAt - seoul).Duration(), TimeSpan.Zero, TimeSpan.FromMicroseconds(1));
+        Assert.Empty(await Store.ForgetBeforeAsync(Orders, seoul.AddMinutes(-1)));
+        Assert.Equal(["a"], await Store.ForgetBeforeAsync(Orders, seoul.AddMinutes(1)));
+    }
+
+    [Fact]
+    public async Task Ids_that_differ_only_in_case_are_two_records()
+    {
+        await Store.AddRecordAsync(Orders, Rec("a", T0));
+        await Store.AddRecordAsync(Orders, Rec("A", T0.AddDays(10)));
+
+        Assert.Equal(["a"], await Store.ForgetBeforeAsync(Orders, T0.AddDays(5)));
+        Assert.Equal(["A"], (await Store.ReadRecordsAsync(Orders)).Select(r => r.Id));
+        Assert.False(await Store.ForgetAsync(Orders, "a"));
+        Assert.Single(await Store.ReadRecordsAsync(Orders));
+    }
+
+    [Fact]
+    public async Task Forgetting_a_record_leaves_one_whose_id_differs_only_in_case()
+    {
+        await Store.AddRecordAsync(Orders, Rec("a", T0));
+        await Store.AddRecordAsync(Orders, Rec("A", T0.AddMinutes(1)));
+        await Store.AddRecordAsync(new LowlineScope("order", "PLANT-A"), Rec("a", T0));
+
+        Assert.True(await Store.ForgetAsync(Orders, "a"));
+
+        Assert.Equal(["A"], (await Store.ReadRecordsAsync(Orders)).Select(r => r.Id));
+        Assert.Single(await Store.ReadRecordsAsync(new LowlineScope("order", "PLANT-A")));
+        if (Store is ILowlineRecordIndex index)
+        {
+            Assert.Equal(["A"], await index.ListRecordIdsAsync(Orders));
+            Assert.Equal(2, (await index.ListScopesAsync()).Count);
+        }
+    }
+
+    [Fact]
+    public async Task Scopes_that_differ_only_in_case_are_two_scopes()
+    {
+        var other = new LowlineScope("order", "PLANT-A");
+        await Store.AddRecordAsync(Orders, Rec("a", T0));
+        await Store.AddRecordAsync(other, Rec("b", T0));
+        await Store.WriteTuningAsync(Orders, "{\"t\":1}");
+
+        Assert.Equal(["a"], (await Store.ReadRecordsAsync(Orders)).Select(r => r.Id));
+        Assert.Null(await Store.ReadTuningAsync(other));
+    }
 }
 
 public sealed class InMemoryLowlineStoreContractTests : LowlineStoreContractTests

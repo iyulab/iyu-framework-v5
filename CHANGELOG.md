@@ -33,7 +33,7 @@ onward; earlier entries state the same consequence in prose where it applies.
 ## [Unreleased]
 
 **Packages affected:** `Iyu.FileServer` · `Iyu.MainServer` (the service-client endpoints; what a misplaced query option is told) · `Iyu.Server.OData` (the same) · `Iyu.VaultAI` (how a refusal is worded on the
-wire) · `Iyu.UBoard.IronHive` (tells a turn as it happens; needs the next `Iyu.UBoard`).
+wire) · `Iyu.UBoard.IronHive` (tells a turn as it happens; needs the next `Iyu.UBoard`) · `Iyu.Lowline.EntityFrameworkCore` (compares by exact text).
 
 ### Breaking
 
@@ -59,6 +59,17 @@ wire) · `Iyu.UBoard.IronHive` (tells a turn as it happens; needs the next `Iyu.
   the condition belongs — `$apply=filter(…)/groupby(…)`.
 - **`Iyu.UBoard.IronHive` tells a turn as it happens**: the words as the model writes them and the name of a tool before its arguments
   are whole. It implements `IBoardAssistant` as the next `Iyu.UBoard` has it, so upgrade the two together.
+
+### Fixed
+
+- **`Iyu.Lowline.EntityFrameworkCore`: records whose ids differ only in case are no longer forgotten together** (🔇 no build-time signal).
+  On a database that compares text without regard to case — SQL Server by default — forgetting `a`, by hand, by age or because its source
+  was gone, removed `A` as well, and two spaces that differ in case shared their records and tuning. The store now compares forms, spaces
+  and ids by their exact text. The tuning table's key over form and space still follows the database: if two of your spaces differ only
+  in case, give those columns a case-sensitive collation, or the second one's tuning is refused by the key.
+- **`Iyu.Lowline.EntityFrameworkCore`: a record settled with a time in another offset is kept on PostgreSQL**, as the same instant in UTC.
+  It failed with `Cannot write DateTimeOffset with Offset=…`. The routes stamp records in UTC, so this reached only code that calls the
+  engine or the store itself.
 
 ## [0.63.0] - 2026-12-18
 
