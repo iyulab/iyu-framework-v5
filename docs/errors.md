@@ -23,7 +23,7 @@ XML documentation.
 | `DocumentConverterUnavailableException` | `Iyu.DocConvert` | the transport cause as `InnerException` | `IDocumentConverter.ConvertToPdfAsync` when the converter cannot be reached or times out — retrying may help | [Document conversion](../README.md#document-conversion-iyudocconvert) |
 | `DocumentConversionFailedException` | `Iyu.DocConvert` | — | The same method when the converter refuses the document — retrying will not help | [Document conversion](../README.md#document-conversion-iyudocconvert) |
 | `UndeclaredNotificationEventException` | `Iyu.Notifications` | `EventKey` | `IyuNotificationService.RaiseAsync` and `WithdrawAsync` for an event key that was never declared | [Telling people what happened](../README.md#telling-people-what-happened-iyunotifications) |
-| `BoardAssistantException` | `Iyu.UBoard` | `Kind` — `ratelimit` · `badrequest` · `unknown`, and from `Iyu.UBoard.IronHive` also `guard` · `timeout` · `contextlimit` or the lower-cased category of the underlying failure | `IBoardAssistant.TakeTurnAsync` | [Keeping boards](../README.md#keeping-boards-and-their-history-iyuuboard) |
+| `BoardAssistantException` | `Iyu.UBoard` | `Kind` — `rate_limit` · `bad_request` · `unknown`, and from `Iyu.UBoard.IronHive` also `guard` · `timeout` · `context_limit` or the category, in snake_case, of the underlying failure | `IBoardAssistant.TakeTurnAsync` | [Keeping boards](../README.md#keeping-boards-and-their-history-iyuuboard) |
 | `VaultAITimeoutException` | `Iyu.VaultAI` | `Timeout` | `IVaultAIClient.GetMessageAsync` and `GetStructuredMessageAsync` when the request outlives its timeout. Your own cancellation stays `OperationCanceledException` | [Scheduled reports](../README.md#scheduled-reports-iyuvaultai) |
 
 Two of these derive from a framework type, so a broad `catch` of the base type catches them too:
@@ -36,12 +36,30 @@ Two of these derive from a framework type, so a broad `catch` of the base type c
 
 ## HTTP error responses
 
-The body shape depends on the package — each section says which.
+A refusal is Problem Details (RFC 9457, `application/problem+json`) with a **`code`** to branch on; `detail`, when there is one,
+is a sentence for people and may change. Three protocols keep the shape they define: OData (`error.code`), OAuth 2.0 and OpenID
+Connect (`error`), and GraphQL (`errors[].extensions.code`).
+
+The same refusal has the same code in every package that makes it:
+
+| Status | `code` | When |
+|---|---|---|
+| `400` | `invalid_body` | the body is not what the route reads |
+| `401` | `not_signed_in` | the route needs a signed-in person and there is none |
+| `403` | `cross_site` | a browser says another site started the request |
+| `403` | `forbidden` | the caller may not do this |
+| `404` | `not_found` | it is not there, or the caller may not know that it is |
+| `413` | `too_large` | the body is over the route's limit |
+| `415` | `not_json` | the body is not JSON |
+
+A `401` or `403` that your own authentication scheme or policy answers is yours: it has the body your host gives it, none by
+default. So have the answers to a person's browser rather than to a client — external sign-in, and the pages and files of a
+screen — which carry no body, or a plain sentence, so that your host's own status page can stand in.
 
 ### Data endpoints (`Iyu.MainServer`, `Iyu.Server.OData`)
 
 On the OData route the body is the OData error object, `{"error":{"code","message","innererror"}}`; elsewhere it
-is a ProblemDetails with a `code` extension. The codes are one closed set.
+is Problem Details with a `code`. The codes are one closed set, in PascalCase.
 
 - Writes — the `409`/`400`/`422`/`500` a failed insert, update or delete answers, by database cause:
   [Write failure responses](../README.md#write-failure-responses).
@@ -62,8 +80,8 @@ is a ProblemDetails with a `code` extension. The codes are one closed set.
 `POST /api/auth/token` answers in the OAuth 2.0 shape, `{"error":"<code>"}` with `Cache-Control: no-store`:
 `400` with `invalid_request` · `unsupported_grant_type` · `invalid_grant` · `invalid_scope`, and
 `invalid_client` — `401` with `WWW-Authenticate: Basic` when the credentials came in the header, `400` when they
-came in the body. The service-client endpoints add `permissions_exceed_owner` (with an `exceeding` list),
-`owner_required` and `owner_not_service_account`; a missing client or caller is a body-less `404` or `401`.
+came in the body. The service-client endpoints answer Problem Details: `400 permissions_exceed_owner` (with an `exceeding` list),
+`400 owner_required`, `403 owner_not_service_account`, `404 not_found`.
 See [Identity](../README.md#identity) and
 [Diagnosing a service client](../README.md#diagnosing-a-service-client-that-stopped-working).
 
@@ -82,47 +100,52 @@ on a crossed model or column) and `DatabaseObjectMissing`. The HTTP status is th
 
 ### File gateway (`Iyu.FileServer`)
 
-`{"error":"<code>"}`: `400 content_type_required`, `400 content_type_not_allowed`, `409 already_exists`,
-`413 too_large`. A missing or invalid token is a body-less `401`; a missing object on `GET`/`HEAD` a body-less
-`404`. See [File gateway](../README.md#file-gateway-iyufileserver).
+`400 content_type_required`, `400 content_type_not_allowed`, `401 invalid_token` (missing, expired, or minted for something
+else), `404 not_found`, `409 already_exists`, `413 too_large`. See [File gateway](../README.md#file-gateway-iyufileserver).
 
 ### Lowline (`Iyu.Lowline`)
 
-| Status | When | Body |
+| Status | `code` | When |
 |---|---|---|
-| `400` | the body does not read, the input is refused (`propose`), or the record is refused (`settle`) | ProblemDetails |
-| `429` | the check backlog is full | ProblemDetails, with `Retry-After` |
-| `401` / `403` | `settle` without a signed-in person / by a machine caller; the form's own policy | none |
-| `403` | a cross-site request | none |
-| `404` | unknown form or record | none |
-| `413` | the body is over `MaxRequestBytes` | none |
-| `415` | the body is not JSON | none |
+| `400` | `invalid_body` | the body does not read |
+| `400` | `input_refused` | `propose`: the engine refused the values |
+| `400` | `account_id_missing` · `draft_too_large` · `not_learned` | `settle`: the record is refused — `not_learned` leaves it saved |
+| `401` / `403` | `not_signed_in` / `machine_caller` | `settle` without a signed-in person / by a machine caller |
+| `403` | `cross_site` | a cross-site request |
+| `404` | `form_unknown` · `record_not_found` | unknown form or record |
+| `413` / `415` | `too_large` / `not_json` | the body is over `MaxRequestBytes` / not JSON |
+| `429` | `check_backlog` | the check backlog is full; with `Retry-After` |
 
+The form element shows `detail` to the person, so only the `400`s and the `429` carry one.
 `ILowlineRouteRefusals` can replace every refusal except the cross-site `403` and the policy `401`/`403`. See
 [Learning from confirmed records](../README.md#learning-from-confirmed-records-iyulowline).
 
 ### Boards (`Iyu.UBoard`)
 
-Board routes answer a body-less `404` when the board is missing or the caller may not view it, `403`
-ProblemDetails for a change the caller may not make or a draft they may not see, `400` ProblemDetails for an invalid board, `413`
-ProblemDetails, and `409` for a board that already exists or a stale save. A cross-site request is a body-less
-`403`, a body that is not JSON a body-less `415`. See
+| Status | `code` | When |
+|---|---|---|
+| `400` | `invalid_value` | the board, its id or a page size is not one the store takes |
+| `403` | `forbidden` | a change the caller may not make, or a draft they may not see |
+| `403` | `cross_site` | a cross-site request |
+| `404` | `not_found` | the board, revision or publication is missing, or the caller may not view the board |
+| `409` | `board_exists` | the id of the new board is taken, and the caller may not see that board |
+| `413` / `415` | `too_large` / `not_json` | the body is too large / not JSON |
+
+A save that worked from an older revision is `409` with **the board as it stands** instead — what the screen needs to go on — and
+so is a new board whose id is taken by one the caller may see. See
 [Keeping boards](../README.md#keeping-boards-and-their-history-iyuuboard).
 
-The assistant turn route answers:
+The assistant turn route adds:
 
-| Status | When | Body |
+| Status | `code` | When |
 |---|---|---|
-| `400` | the turn itself is invalid | `{"error":"<sentence>"}` |
-| `400` / `429` / `502` | the assistant failed — `badrequest`, `ratelimit`, anything else | `{"error":"<kind>"}` — the `BoardAssistantException` kind |
-| `200` | the assistant failed after its first event, for a caller that takes `text/event-stream` | the last event, `error`: `{"error":"<kind>"}` |
-| `413` | the turn is too large | ProblemDetails |
-| `503` | the build carries no assistant instructions | ProblemDetails |
-| `499` | the client closed the request | none |
+| `400` | `invalid_turn` | the request is not a turn |
+| `400` / `429` / `502` | the `BoardAssistantException` kind — `bad_request`, `rate_limit`, anything else | the assistant failed |
+| `200` | the same, as the data of the last event, `error`: `{"code":"<kind>"}` | the assistant failed after its first event, for a caller that takes `text/event-stream` |
+| `503` | `no_instructions` | the build carries no assistant instructions |
+| `499` | none | the client closed the request |
 
 ### Conversations (`Iyu.AI.Conversations`)
-
-A refusal is ProblemDetails with a `code`:
 
 | Status | `code` | When |
 |---|---|---|
@@ -136,7 +159,7 @@ A refusal is ProblemDetails with a `code`:
 | `409` | `turn_id_used` | the turn id was used for another question |
 | `409` | `conversation_full` | the conversation holds `MaxTurns` turns |
 
-A cross-site request is a body-less `403`, a question or a rating that is not JSON a body-less `415`.
+A cross-site request is `403 cross_site`, a question or a rating that is not JSON `415 not_json`.
 
 Once a question is taken the answer is `200`, and a failure is the stream's last event, `error`, and the turn's `outcome`: the
 `AIAnswerException` codes, `timed_out` also for a turn over `TurnTimeout`, `interrupted` when the host stopped or was lost, and `error`
@@ -144,12 +167,17 @@ for anything else — what happened is in the host's log.
 
 ### Reports and chat (`Iyu.VaultAI`)
 
-`POST …/generate` answers a failure as `{"error":"<message>","code":"<code>"}`: `409 report_busy` (a report of
-that folder is already being generated), `404 prompt_missing`, `502 generation_failed`, `500 unexpected_error`.
-`POST …/start` answers `200` with a `message` when a generation is already running — it starts nothing and is not
-an error. A cross-site write is `403` `{"error":"<sentence>"}`; the removed `GET …/new` is `410`. The chat embed
-answers ProblemDetails: `403` cross-site, `404` unknown channel, `502` when a chat token cannot be issued, `503`
-when it is not configured. See [Scheduled reports](../README.md#scheduled-reports-iyuvaultai).
+| Status | `code` | When |
+|---|---|---|
+| `400` | `invalid_path` · `invalid_body` | the address names no report or output / an edit that is not JSON |
+| `403` | `cross_site` | a cross-site write, or a cross-site request for a chat token |
+| `404` | `report_not_found` · `output_not_found` · `prompt_missing` · `not_found` | no such report / output / prompt / route |
+| `409` | `report_busy` | `POST …/generate`: a report of that folder is already being generated |
+| `410` | `route_removed` | the removed `GET …/new` |
+| `502` / `500` | `generation_failed` / `unexpected_error` | `POST …/generate` failed |
+| `404` / `502` / `503` | `channel_not_found` / `token_not_issued` / `not_configured` | the chat embed |
+
+`POST …/start` answers `200` with a `message` when a generation is already running — it starts nothing and is not an error. See [Scheduled reports](../README.md#scheduled-reports-iyuvaultai).
 
 ### Packages without an HTTP surface
 

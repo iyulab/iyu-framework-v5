@@ -64,10 +64,10 @@ export const LOOP_EN = {
   noAnswer: 'The assistant answered with nothing. Nothing was changed.',
   // What the host's route says went wrong (the agent's own classification of the failure).
   model: {
-    ratelimit: 'The assistant is busy right now. Try again in a moment.',
+    rate_limit: 'The assistant is busy right now. Try again in a moment.',
     timeout: 'The assistant took too long to answer. Nothing was changed.',
     network: 'The assistant could not be reached. Nothing was changed.',
-    contextlimit: 'This conversation has grown too long for the assistant. Start a new one. Nothing was changed.',
+    context_limit: 'This conversation has grown too long for the assistant. Start a new one. Nothing was changed.',
     guard: "The assistant's safety check stopped this request. Nothing was changed.",
   },
   reply: {
@@ -140,10 +140,10 @@ export const LOOP_KO = {
   service: status => `어시스턴트 서비스가 ${status}로 응답했습니다. 바뀐 것이 없습니다.`,
   noAnswer: '어시스턴트가 빈 답을 보냈습니다. 바뀐 것이 없습니다.',
   model: {
-    ratelimit: '어시스턴트가 지금 바쁩니다. 잠시 뒤 다시 시도하세요.',
+    rate_limit: '어시스턴트가 지금 바쁩니다. 잠시 뒤 다시 시도하세요.',
     timeout: '어시스턴트의 답이 너무 오래 걸려 멈췄습니다. 바뀐 것이 없습니다.',
     network: '어시스턴트에 연결하지 못했습니다. 바뀐 것이 없습니다.',
-    contextlimit: '대화가 너무 길어졌습니다. 새 대화를 시작하세요. 바뀐 것이 없습니다.',
+    context_limit: '대화가 너무 길어졌습니다. 새 대화를 시작하세요. 바뀐 것이 없습니다.',
     guard: '어시스턴트의 안전 점검이 이 요청을 막았습니다. 바뀐 것이 없습니다.',
   },
   reply: {

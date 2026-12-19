@@ -83,7 +83,7 @@ public static class IyuAIConversationsEndpoints
     private static ValueTask<object?> SameOriginNotCached(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
     {
         if (RequestOrigin.IsFromAnotherSite(invocation.HttpContext.Request))
-            return new(Results.StatusCode(StatusCodes.Status403Forbidden));
+            return new(RouteRefusal.FromAnotherSite());
         invocation.HttpContext.Response.Headers.CacheControl = "no-store";
         return next(invocation);
     }
@@ -125,7 +125,7 @@ public static class IyuAIConversationsEndpoints
     {
         if (OwnerOf(http.User, options.Value) is not { } owner) return NoOwner();
         // A form post, which another site can send without asking, is not JSON.
-        if (!http.Request.HasJsonContentType()) return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        if (!http.Request.HasJsonContentType()) return RouteRefusal.BodyNotJson();
 
         AskBody? body;
         try
@@ -155,7 +155,7 @@ public static class IyuAIConversationsEndpoints
     private static async Task<IResult> RateAsync(HttpContext http, Guid id, Guid turnId, ConversationService service, IOptions<ConversationsOptions> options)
     {
         if (OwnerOf(http.User, options.Value) is not { } owner) return NoOwner();
-        if (!http.Request.HasJsonContentType()) return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+        if (!http.Request.HasJsonContentType()) return RouteRefusal.BodyNotJson();
 
         RateBody? body;
         try
@@ -225,8 +225,7 @@ public static class IyuAIConversationsEndpoints
 
     private static IResult NotFound() => Problem(StatusCodes.Status404NotFound, "not_found", "There is no such conversation, or turn.");
 
-    private static IResult Problem(int status, string code, string detail) =>
-        Results.Problem(detail, statusCode: status, extensions: new Dictionary<string, object?> { ["code"] = code });
+    private static IResult Problem(int status, string code, string detail) => RouteRefusal.Of(status, code, detail);
 
     private sealed record AskBody(Guid Id, string? Question);
 

@@ -1,3 +1,4 @@
+using Iyu.Shared;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -65,9 +66,9 @@ internal static partial class IyuUBoardTurnRoute
             var cancellationToken = request.HttpContext.RequestAborted;
 
             // A person who may not even view the board is told it is not there, before anything they sent is looked at.
-            if (!await access.AllowsAsync(user, BoardAction.View, id, cancellationToken)) return Results.NotFound();
+            if (!await access.AllowsAsync(user, BoardAction.View, id, cancellationToken)) return IyuUBoardBoardRoutes.NotFound();
             if (instructions is null)
-                return Results.Problem("This build of Iyu.UBoard carries no assistant instructions (it was built without Node.js 22.12 or later).", statusCode: StatusCodes.Status503ServiceUnavailable);
+                return RouteRefusal.Of(StatusCodes.Status503ServiceUnavailable, "no_instructions", "This build of Iyu.UBoard carries no assistant instructions (it was built without Node.js 22.12 or later).");
 
             // A board that is not saved yet is an empty one its first save would make: whoever may make boards may change it.
             var board = await boards.GetAsync(id, cancellationToken);
@@ -75,7 +76,7 @@ internal static partial class IyuUBoardTurnRoute
             if (published)
             {
                 // Nothing published (or a revision that never was) is not there: a reader's page has nothing to ask about.
-                if (board is null || await PublicationAsync(boards, id, revision, cancellationToken) is not { } shown) return Results.NotFound();
+                if (board is null || await PublicationAsync(boards, id, revision, cancellationToken) is not { } shown) return IyuUBoardBoardRoutes.NotFound();
                 board = board with { Document = shown.Document, CurrentRevision = shown.Revision };
                 canEdit = false;
             }
@@ -83,14 +84,14 @@ internal static partial class IyuUBoardTurnRoute
             {
                 // The current revision is the context here, so a person who sees publications only asks at published/turn instead.
                 if (board is not null && !await IyuUBoardBoardRoutes.MaySeeDraftAsync(access, user, id, cancellationToken))
-                    return Results.Problem("You may ask about what this board publishes, not about its draft.", statusCode: StatusCodes.Status403Forbidden);
+                    return RouteRefusal.Of(StatusCodes.Status403Forbidden, RouteRefusal.Forbidden, "You may ask about what this board publishes, not about its draft.");
                 canEdit = await access.AllowsAsync(user, board is null ? BoardAction.Create : BoardAction.Edit, id, cancellationToken);
             }
 
             var (body, refusal) = await ReadBodyAsync(request, cancellationToken);
             if (refusal is not null) return refusal;
             var (turn, bad) = Vet(body!);
-            if (bad is not null) return Results.BadRequest(new { error = bad });
+            if (bad is not null) return RouteRefusal.Of(StatusCodes.Status400BadRequest, "invalid_turn", bad);
 
             // What the person may not do, the model is not offered. (The save is what refuses an edit; this keeps the assistant from promising one.)
             var tools = turn!.Tools!.Where(t => canEdit || t.Edits == false)
@@ -137,15 +138,14 @@ internal static partial class IyuUBoardTurnRoute
             catch (Exception ex)
             {
                 var kind = KindOf(ex, logger);
-                return Results.Json(
-                    new { error = kind },
-                    Wire,
-                    statusCode: kind switch
+                return RouteRefusal.Of(
+                    kind switch
                     {
                         BoardAssistantException.RateLimit => StatusCodes.Status429TooManyRequests,
                         BoardAssistantException.BadRequest => StatusCodes.Status400BadRequest,
                         _ => StatusCodes.Status502BadGateway,
-                    });
+                    },
+                    kind);
             }
             finally
             {
@@ -212,7 +212,7 @@ internal static partial class IyuUBoardTurnRoute
             catch (Exception ex)
             {
                 var kind = KindOf(ex, logger);
-                if (!gone.IsCancellationRequested) await Say("error", new { error = kind });
+                if (!gone.IsCancellationRequested) await Say("error", new { code = kind });
             }
         }
     }
@@ -228,7 +228,7 @@ internal static partial class IyuUBoardTurnRoute
     // The request is counted as it is read: a size the server reports for itself is not the same on every host.
     private static async Task<(byte[]? Body, IResult? Refusal)> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)
     {
-        var tooLarge = Results.Problem("The request is too large.", statusCode: StatusCodes.Status413PayloadTooLarge);
+        var tooLarge = RouteRefusal.Of(StatusCodes.Status413PayloadTooLarge, RouteRefusal.TooLarge, "The request is too large.");
         if (request.ContentLength > MaxRequestBytes) return (null, tooLarge);
 
         using var buffer = new MemoryStream();

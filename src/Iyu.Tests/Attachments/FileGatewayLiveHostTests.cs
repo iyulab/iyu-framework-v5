@@ -75,7 +75,7 @@ public sealed class FileGatewayLiveHostTests : IAsyncLifetime
 
         Assert.Equal(System.Net.HttpStatusCode.OK, first.StatusCode);
         Assert.Equal(System.Net.HttpStatusCode.Conflict, second.StatusCode);
-        Assert.Equal("""{"error":"already_exists"}""", await second.Content.ReadAsStringAsync());
+        Assert.Equal("already_exists", await RefusalBody.CodeAsync(second));
         Assert.Equal("the attachment", await File.ReadAllTextAsync(stored));
 
         var replaced = await _client.PutAsync($"/files?token={Mint(FileTokenOp.Replace)}", new StringContent("version two"));
@@ -112,7 +112,7 @@ public sealed class FileGatewayLiveHostTests : IAsyncLifetime
         var response = await _client.PutAsync($"/files?token={smallKeyed}", content);
 
         Assert.Equal(System.Net.HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
-        Assert.Equal("""{"error":"too_large"}""", await response.Content.ReadAsStringAsync());
+        Assert.Equal("too_large", await RefusalBody.CodeAsync(response));
         Assert.False(File.Exists(Path.Combine(_root, "2026", "07", "toobig")));
     }
 

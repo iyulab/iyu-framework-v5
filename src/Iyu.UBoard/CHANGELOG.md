@@ -15,6 +15,12 @@ All notable changes to this package are documented here. The format follows
 
 ### Changed
 
+- **BREAKING** — **A refusal is Problem Details with a `code`, whichever route makes it** (🔇 no build-time signal): `docs/errors.md`
+  lists the codes. The turn routes answered `{"error":"…"}`; read `code` (and, for a turn that is not one, `detail`) instead, also
+  in the stream's last event, `error`: `{"code":"…"}`. A `403` for another site, a `404` and a `415` had no body and now have one.
+  The kinds of `BoardAssistantException` are in snake_case: `rate_limit` (was `ratelimit`), `bad_request` (was `badrequest`),
+  `context_limit` (was `contextlimit`). An application that compares them with its own strings changes the strings; one that uses the
+  constants is recompiled. A save that is behind still answers `409` with the board as it stands.
 - **BREAKING** — **`IBoardAssistant.TakeTurnAsync` returns `IAsyncEnumerable<BoardAssistantEvent>`** instead of a task of the answer. An
   implementation gives `BoardAssistantText` and `BoardAssistantToolChosen` as they come, if it knows them, and last the
   `BoardAssistantAnswer`. One that does not stream becomes an async iterator whose only line is `yield return answer;`. Upgrade

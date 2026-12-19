@@ -1,3 +1,4 @@
+using Iyu.Shared;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -113,11 +114,11 @@ internal static class VaultAIReportsApi
         if (!TryParseSegments(ctx.Request.Path.Value, out var folder, out _, out var file)
             || file is null)
         {
-            ctx.Response.StatusCode = 400; return;
+            await RouteRefusal.Of(StatusCodes.Status400BadRequest, "invalid_path", "잘못된 리포트 경로입니다.").ExecuteAsync(ctx); return;
         }
 
         var path = Path.Combine(reportPath, folder, "output", file);
-        if (!File.Exists(path)) { ctx.Response.StatusCode = 404; return; }
+        if (!File.Exists(path)) { await RouteRefusal.Of(StatusCodes.Status404NotFound, "output_not_found", "리포트 출력을 찾을 수 없습니다.").ExecuteAsync(ctx); return; }
 
         ctx.Response.ContentType = "text/plain; charset=utf-8";
         await ctx.Response.SendFileAsync(path);
@@ -131,13 +132,13 @@ internal static class VaultAIReportsApi
     {
         if (!TryParseSegments(ctx.Request.Path.Value, out var folder, out _, out _))
         {
-            ctx.Response.StatusCode = 400; return;
+            await RouteRefusal.Of(StatusCodes.Status400BadRequest, "invalid_path", "잘못된 리포트 경로입니다.").ExecuteAsync(ctx); return;
         }
 
         var folderPath = Path.Combine(reportPath, folder);
         if (!Directory.Exists(folderPath) || !File.Exists(Path.Combine(folderPath, "info.json")))
         {
-            ctx.Response.StatusCode = 404; return;
+            await RouteRefusal.Of(StatusCodes.Status404NotFound, "report_not_found", "리포트를 찾을 수 없습니다.").ExecuteAsync(ctx); return;
         }
 
         try
@@ -160,8 +161,7 @@ internal static class VaultAIReportsApi
                     .CreateLogger(typeof(VaultAIReportsApi).FullName!)
                     .LogError(ex, "리포트 즉시 생성 실패: {Folder}", folder);
             }
-            ctx.Response.StatusCode = failure.Status;
-            await ctx.Response.WriteAsJsonAsync(new { error = failure.Message, code = failure.Code }, WebJson);
+            await RouteRefusal.Of(failure.Status, failure.Code, failure.Message).ExecuteAsync(ctx);
         }
     }
 
@@ -534,15 +534,13 @@ internal static class VaultAIReportsApi
     {
         if (!SafeSegment.IsMatch(folder))
         {
-            ctx.Response.StatusCode = 400;
-            return ctx.Response.WriteAsJsonAsync(new { error = "잘못된 리포트 경로입니다." }, WebJson);
+            return RouteRefusal.Of(StatusCodes.Status400BadRequest, "invalid_path", "잘못된 리포트 경로입니다.").ExecuteAsync(ctx);
         }
 
         var folderPath = Path.Combine(reportPath, folder);
         if (!Directory.Exists(folderPath) || !File.Exists(Path.Combine(folderPath, "info.json")))
         {
-            ctx.Response.StatusCode = 404;
-            return ctx.Response.WriteAsJsonAsync(new { error = "리포트를 찾을 수 없습니다." }, WebJson);
+            return RouteRefusal.Of(StatusCodes.Status404NotFound, "report_not_found", "리포트를 찾을 수 없습니다.").ExecuteAsync(ctx);
         }
 
         // 이미 진행 중이면 새 작업을 띄우지 않고 무시 — 여러 번 호출돼도 중복 생성 안 됨.
@@ -627,14 +625,14 @@ internal static class VaultAIReportsApi
     {
         if (!TryParseSegments(ctx.Request.Path.Value, out var folder, out _, out _))
         {
-            ctx.Response.StatusCode = 400; return;
+            await RouteRefusal.Of(StatusCodes.Status400BadRequest, "invalid_path", "잘못된 리포트 경로입니다.").ExecuteAsync(ctx); return;
         }
 
         var folderPath = Path.Combine(reportPath, folder);
         var infoPath   = Path.Combine(folderPath, "info.json");
         var promptPath = Path.Combine(folderPath, "prompt.md");
 
-        if (!File.Exists(infoPath)) { ctx.Response.StatusCode = 404; return; }
+        if (!File.Exists(infoPath)) { await RouteRefusal.Of(StatusCodes.Status404NotFound, "report_not_found", "리포트를 찾을 수 없습니다.").ExecuteAsync(ctx); return; }
 
         JsonNode patch;
         try
@@ -643,8 +641,7 @@ internal static class VaultAIReportsApi
         }
         catch
         {
-            ctx.Response.StatusCode = 400;
-            await ctx.Response.WriteAsJsonAsync(new { error = "요청 본문 JSON 파싱 실패" }, WebJson);
+            await RouteRefusal.Of(StatusCodes.Status400BadRequest, RouteRefusal.InvalidBody, "요청 본문이 JSON 이 아닙니다.").ExecuteAsync(ctx);
             return;
         }
 
@@ -673,11 +670,11 @@ internal static class VaultAIReportsApi
         if (!TryParseSegments(ctx.Request.Path.Value, out var folder, out _, out var file)
             || file is null)
         {
-            ctx.Response.StatusCode = 400; return Task.CompletedTask;
+            return RouteRefusal.Of(StatusCodes.Status400BadRequest, "invalid_path", "잘못된 리포트 경로입니다.").ExecuteAsync(ctx);
         }
 
         var path = Path.Combine(reportPath, folder, "output", file);
-        if (!File.Exists(path)) { ctx.Response.StatusCode = 404; return Task.CompletedTask; }
+        if (!File.Exists(path)) return RouteRefusal.Of(StatusCodes.Status404NotFound, "output_not_found", "리포트 출력을 찾을 수 없습니다.").ExecuteAsync(ctx);
 
         File.Delete(path);
         ctx.Response.StatusCode = 204;

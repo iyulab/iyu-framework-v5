@@ -2092,7 +2092,7 @@ Behaviour worth knowing before deploying it:
 - **An upload token writes once.** A token minted for `FileTokenOp.Upload` creates
   the object at its key; presented again while it is still valid — or for a key
   that already holds an object — it is refused with `409` and
-  `{"error":"already_exists"}`, and what is stored is left as it was. What your
+  the code `already_exists`, and what is stored is left as it was. What your
   application recorded when the upload finished (size, hash) therefore stays true
   of the object. An upload that was refused part-way stored nothing, so the same
   token can retry it; a client that lost the response to an upload that did
@@ -2102,8 +2102,8 @@ Behaviour worth knowing before deploying it:
   creates the object when there is none.
   <!-- pinned-by: FileGatewayHandlerTests.Upload_token_cannot_write_the_object_a_second_time, FileGatewayHandlerTests.Upload_token_is_refused_for_a_key_that_already_holds_an_object, FileGatewayLiveHostTests.Upload_token_writes_once_and_a_replace_token_writes_over -->
 - **Rejections are structured**, so a caller can tell them apart:
-  `413` with `{"error":"too_large"}`; `409` with `{"error":"already_exists"}`; `400` with
-  `{"error":"content_type_not_allowed"}` or `{"error":"content_type_required"}`.
+  Problem Details with a `code` — `413 too_large`; `409 already_exists`; `400 content_type_not_allowed` or
+  `content_type_required`; `401 invalid_token`; `404 not_found`.
   An oversized body answers `413` whichever layer noticed it — the header check,
   the gateway's stream ceiling, or the host's guard.
 - **`AllowedContentTypes` checks the type the token declares**, not the bytes
@@ -2748,7 +2748,8 @@ that is not defined, and a policy name — `Policy`'s or a form's — that nobod
 `ILowlineRouteRefusals`: every refusal the routes make comes to it as a `LowlineRouteRefusal` — the route, the form, the
 status the route would answer with and a `LowlineRefusalKind` (`BodyUnreadable`, `BodyTooLarge`, `NotJson`, `FormUnknown`,
 `RecordNotFound`, `InputRefused`, `CheckBacklog`, `Unauthenticated`, `MachineCaller`, `AccountIdMissing`, `DraftTooLarge`,
-`NotLearned`) — and what it returns is the response; `null` keeps the route's own. `NotLearned` is the settle a person should
+`NotLearned`) — and what it returns is the response; `null` keeps the route's own,
+Problem Details with a `code`. `NotLearned` is the settle a person should
 hear about: the record stays saved, the engine learned nothing from it. A settle's refusal never carries the engine's
 words, which can quote a stored value; a proposal's refusal (`InputRefused`, 400) carries them in `Detail` only when the
 values were the caller's own, and a sentence that quotes none when the form's hook made them. When the engine refused

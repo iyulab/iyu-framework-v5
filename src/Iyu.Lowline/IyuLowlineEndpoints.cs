@@ -76,13 +76,12 @@ public static class IyuLowlineEndpoints
         // which a proxy in front of the host may rewrite before the host sees it. Only a client that does not send it — an
         // older browser — has its Origin compared with the address this host was reached at.
         if (RequestOrigin.IsFromAnotherSite(request))
-            return Results.StatusCode(StatusCodes.Status403Forbidden);
+            return RouteRefusal.FromAnotherSite();
 
         // A form post (a request another site can send without asking) is not JSON.
         if (!request.HasJsonContentType())
         {
-            return Refuse(invocation.HttpContext, LowlineRefusalKind.NotJson, StatusCodes.Status415UnsupportedMediaType,
-                Results.StatusCode(StatusCodes.Status415UnsupportedMediaType));
+            return Refuse(invocation.HttpContext, LowlineRefusalKind.NotJson, StatusCodes.Status415UnsupportedMediaType);
         }
 
         return await next(invocation);
@@ -129,12 +128,13 @@ public static class IyuLowlineEndpoints
         HttpContext http,
         LowlineRefusalKind kind,
         int status,
-        IResult own,
+        string? words = null,
         string? detail = null,
         TimeSpan? retryAfter = null,
         string? field = null,
         RefusalReason? reason = null)
     {
+        var own = RouteRefusal.Of(status, Code(kind), words);
         if (http.RequestServices.GetService<ILowlineRouteRefusals>() is not { } refusals)
             return own;
         var route = http.GetEndpoint()?.Metadata.GetMetadata<LowlineRoute>()?.Name ?? string.Empty;
@@ -142,12 +142,22 @@ public static class IyuLowlineEndpoints
         return refusals.Refuse(new LowlineRouteRefusal(route, form, kind, status, detail, retryAfter, field, reason), http) ?? own;
     }
 
+    /// <summary>What a client branches on: the kind in the words the family's other routes use for the same refusal.</summary>
+    private static string Code(LowlineRefusalKind kind) => kind switch
+    {
+        LowlineRefusalKind.NotJson => RouteRefusal.NotJson,
+        LowlineRefusalKind.BodyUnreadable => RouteRefusal.InvalidBody,
+        LowlineRefusalKind.BodyTooLarge => RouteRefusal.TooLarge,
+        LowlineRefusalKind.Unauthenticated => RouteRefusal.NotSignedIn,
+        _ => JsonNamingPolicy.SnakeCaseLower.ConvertName(kind.ToString()),
+    };
+
     private static IResult Unreadable(HttpContext http) =>
         Refuse(http, LowlineRefusalKind.BodyUnreadable, StatusCodes.Status400BadRequest,
-            Results.Problem("The request body does not read.", statusCode: StatusCodes.Status400BadRequest));
+            "The request body does not read.");
 
     private static IResult NotFound(HttpContext http, LowlineRefusalKind kind) =>
-        Refuse(http, kind, StatusCodes.Status404NotFound, Results.NotFound());
+        Refuse(http, kind, StatusCodes.Status404NotFound);
 
     private static async Task<IResult> ProposeAsync(
         string form,
@@ -179,16 +189,14 @@ public static class IyuLowlineEndpoints
                 // The service words a refusal so that it may go back to the caller: the engine's words only about the
                 // caller's own values, a sentence that quotes none where the hook made them.
                 return Refuse(http, LowlineRefusalKind.InputRefused, StatusCodes.Status400BadRequest,
-                    Results.Problem(outcome.Detail, statusCode: StatusCodes.Status400BadRequest), detail: outcome.Detail,
+                    outcome.Detail, detail: outcome.Detail,
                     field: outcome.Field, reason: outcome.Reason);
 
             case IyuLowlineProposeStatus.CheckBacklog:
                 http.Response.Headers.RetryAfter = ((int)Math.Ceiling((outcome.RetryAfter ?? TimeSpan.Zero).TotalSeconds))
                     .ToString(System.Globalization.CultureInfo.InvariantCulture);
                 return Refuse(http, LowlineRefusalKind.CheckBacklog, StatusCodes.Status429TooManyRequests,
-                    Results.Problem(
-                        "Too many records are awaiting settlement. Settle them, or wait for the oldest to lapse.",
-                        statusCode: StatusCodes.Status429TooManyRequests),
+                    "Too many records are awaiting settlement. Settle them, or wait for the oldest to lapse.",
                     retryAfter: outcome.RetryAfter);
 
             case IyuLowlineProposeStatus.FormUnknown:
@@ -220,14 +228,14 @@ public static class IyuLowlineEndpoints
             IyuLowlineSettleStatus.Settled => Results.Json(
                 new SettleResponse(request.Id, outcome.SettledAt!.Value), Web),
             IyuLowlineSettleStatus.Unauthenticated => Refuse(http, LowlineRefusalKind.Unauthenticated,
-                StatusCodes.Status401Unauthorized, Results.Unauthorized()),
+                StatusCodes.Status401Unauthorized),
             IyuLowlineSettleStatus.Forbidden => Refuse(http, LowlineRefusalKind.MachineCaller,
-                StatusCodes.Status403Forbidden, Results.StatusCode(StatusCodes.Status403Forbidden)),
+                StatusCodes.Status403Forbidden),
             IyuLowlineSettleStatus.FormUnknown => NotFound(http, LowlineRefusalKind.FormUnknown),
             IyuLowlineSettleStatus.RecordNotFound => NotFound(http, LowlineRefusalKind.RecordNotFound),
             // Never the engine's words, here or to the refusal place: they can quote a stored value.
             _ => Refuse(http, SettleRefusal(outcome.Refusal), StatusCodes.Status400BadRequest,
-                Results.Problem("The record was refused.", statusCode: StatusCodes.Status400BadRequest),
+                "The record was refused.",
                 field: outcome.Field, reason: outcome.Reason),
         };
     }
@@ -296,8 +304,7 @@ public static class IyuLowlineEndpoints
     }
 
     private static IResult TooLarge(HttpContext http) =>
-        Refuse(http, LowlineRefusalKind.BodyTooLarge, StatusCodes.Status413PayloadTooLarge,
-            Results.StatusCode(StatusCodes.Status413PayloadTooLarge));
+        Refuse(http, LowlineRefusalKind.BodyTooLarge, StatusCodes.Status413PayloadTooLarge);
 
     private sealed record ProposeRequest(
         [property: JsonPropertyName("id")] string Id,

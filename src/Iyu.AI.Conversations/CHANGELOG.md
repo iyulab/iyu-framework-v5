@@ -5,6 +5,11 @@ other `Iyu.*` packages. Format: [Keep a Changelog](https://keepachangelog.com/en
 
 ## [Unreleased]
 
+### Changed
+
+- A `403` for a request from another site and a `415` for a body that is not JSON are Problem Details with a `code` too
+  (`cross_site`, `not_json`); they had no body.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added

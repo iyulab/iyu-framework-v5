@@ -70,10 +70,7 @@ public sealed class FileGatewayHandlerTests
         var second = await FileGatewayHandlers.UploadAsync(Body("something else"), token, Tokens, storage, Gw, default);
 
         Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.Ok>(first);
-        var refused = Assert.IsAssignableFrom<Microsoft.AspNetCore.Http.IStatusCodeHttpResult>(second);
-        Assert.Equal(409, refused.StatusCode);
-        var payload = Assert.IsAssignableFrom<Microsoft.AspNetCore.Http.IValueHttpResult>(second).Value;
-        Assert.Equal("already_exists", payload!.GetType().GetProperty("Error")!.GetValue(payload));
+        RefusalBody.Is(409, "already_exists", second);
         Assert.Equal("the attachment", Stored(storage));
     }
 
@@ -130,11 +127,11 @@ public sealed class FileGatewayHandlerTests
         await storage.SaveAsync(new MemoryStream([1]), "2026/07/abc", null);
         var token = Token(FileTokenOp.Replace);
 
-        Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.UnauthorizedHttpResult>(
+        RefusalBody.Is(401, "invalid_token", 
             await FileGatewayHandlers.DownloadAsync(token, Tokens, storage, Gw, default));
-        Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.UnauthorizedHttpResult>(
+        RefusalBody.Is(401, "invalid_token", 
             await FileGatewayHandlers.ExistsAsync(token, Tokens, storage, Gw, default));
-        Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.UnauthorizedHttpResult>(
+        RefusalBody.Is(401, "invalid_token", 
             await FileGatewayHandlers.DeleteAsync(token, new DefaultHttpContext().Request, Tokens, storage, Gw, default));
         Assert.True(storage.Objects.ContainsKey("2026/07/abc"));
     }
@@ -147,7 +144,7 @@ public sealed class FileGatewayHandlerTests
         ctx.Request.Body = new MemoryStream(new byte[] { 1 });
 
         var result = await FileGatewayHandlers.UploadAsync(ctx.Request, Token(FileTokenOp.Download), Tokens, storage, Gw, default);
-        Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.UnauthorizedHttpResult>(result);
+        RefusalBody.Is(401, "invalid_token", result);
     }
 
     [Fact]
@@ -214,7 +211,7 @@ public sealed class FileGatewayHandlerTests
 
         var result = await FileGatewayHandlers.UploadAsync(ctx.Request, Token(FileTokenOp.Download), Tokens, storage, Gw, default);
 
-        Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.UnauthorizedHttpResult>(result);
+        RefusalBody.Is(401, "invalid_token", result);
         Assert.Equal(30_000_000, size.MaxRequestBodySize);
     }
 
@@ -263,7 +260,7 @@ public sealed class FileGatewayHandlerTests
 
         var result = await FileGatewayHandlers.DownloadAsync(Token(FileTokenOp.Download), Tokens, storage, Gw, default);
 
-        Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.NotFound>(result);
+        RefusalBody.Is(404, "not_found", result);
     }
 
     [Fact]
@@ -275,7 +272,7 @@ public sealed class FileGatewayHandlerTests
 
         var result = await FileGatewayHandlers.DownloadAsync(Token(FileTokenOp.Download), Tokens, storage, Gw, default);
 
-        Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.NotFound>(result);
+        RefusalBody.Is(404, "not_found", result);
     }
 
     [Fact]
@@ -297,7 +294,7 @@ public sealed class FileGatewayHandlerTests
         await storage.SaveAsync(new MemoryStream(Encoding.UTF8.GetBytes("pdf")), "2026/07/abc", "application/pdf", default);
 
         var result = await FileGatewayHandlers.DownloadAsync(Token(FileTokenOp.Upload), Tokens, storage, Gw, default);
-        Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.UnauthorizedHttpResult>(result);
+        RefusalBody.Is(401, "invalid_token", result);
     }
 
     [Fact]
@@ -318,7 +315,7 @@ public sealed class FileGatewayHandlerTests
 
         var result = await FileGatewayHandlers.ExistsAsync(Token(FileTokenOp.Download), Tokens, storage, Gw, default);
 
-        Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.NotFound>(result);
+        RefusalBody.Is(404, "not_found", result);
     }
 
     [Fact]
@@ -329,7 +326,7 @@ public sealed class FileGatewayHandlerTests
 
         var result = await FileGatewayHandlers.ExistsAsync(Token(FileTokenOp.Upload), Tokens, storage, Gw, default);
 
-        Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.UnauthorizedHttpResult>(result);
+        RefusalBody.Is(401, "invalid_token", result);
     }
 
     [Fact]
@@ -352,7 +349,7 @@ public sealed class FileGatewayHandlerTests
         var ctx = new DefaultHttpContext();
 
         var result = await FileGatewayHandlers.DeleteAsync(Token(FileTokenOp.Download), ctx.Request, Tokens, storage, Gw, default);
-        Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.UnauthorizedHttpResult>(result);
+        RefusalBody.Is(401, "invalid_token", result);
         Assert.True(storage.Objects.ContainsKey("2026/07/abc"));
     }
 }

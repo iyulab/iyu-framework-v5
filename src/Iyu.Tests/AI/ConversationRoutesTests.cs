@@ -480,14 +480,14 @@ public sealed class ConversationRoutesTests
         var conversation = Guid.NewGuid();
         var path = $"/{conversation}/turns";
 
-        async Task Refused(HttpStatusCode status, string? code, object body, string contentType = "application/json")
+        async Task Refused(HttpStatusCode status, string code, object body, string contentType = "application/json")
         {
             using var response = await host.SendAsync(HttpMethod.Post, path, body, contentType: contentType);
             Assert.Equal(status, response.StatusCode);
-            if (code is not null) Assert.Equal(code, await Code(response));
+            Assert.Equal(code, await Code(response));
         }
 
-        await Refused(HttpStatusCode.UnsupportedMediaType, null, "question=q", "application/x-www-form-urlencoded");
+        await Refused(HttpStatusCode.UnsupportedMediaType, "not_json", "question=q", "application/x-www-form-urlencoded");
         await Refused(HttpStatusCode.BadRequest, "invalid_body", "{");
         await Refused(HttpStatusCode.BadRequest, "invalid_body", "null");
         await Refused(HttpStatusCode.BadRequest, "invalid_body", new { id = "not-a-uuid", question = "q" });
@@ -529,6 +529,7 @@ public sealed class ConversationRoutesTests
         foreign.Headers.Add("Sec-Fetch-Site", "cross-site");
         using var refused = await host.Client.SendAsync(foreign);
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Equal("cross_site", await Code(refused));
     }
 
     [Fact]
@@ -581,7 +582,7 @@ public sealed class ConversationRoutesTests
                      (new { reason = "no rating" }, "application/json", HttpStatusCode.BadRequest, "invalid_body"),
                      ("{", "application/json", HttpStatusCode.BadRequest, "invalid_body"),
                      (new { rating = "bad", reason = new string('x', 21) }, "application/json", HttpStatusCode.BadRequest, "reason_too_long"),
-                     ("rating=bad", "application/x-www-form-urlencoded", HttpStatusCode.UnsupportedMediaType, null),
+                     ("rating=bad", "application/x-www-form-urlencoded", HttpStatusCode.UnsupportedMediaType, "not_json"),
                  })
         {
             using var refused = await host.SendAsync(HttpMethod.Put, path, body, contentType: type);

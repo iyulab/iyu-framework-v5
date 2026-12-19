@@ -1,3 +1,4 @@
+using Iyu.Shared;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -186,7 +187,7 @@ public static class IdentityEndpointHandlers
     {
         var r = await svc.CreateAsync(ownerUserId, req.DisplayName, req.Permissions ?? Array.Empty<string>(), req.ExpiresAt, ct);
         if (!r.Ok)
-            return Results.BadRequest(new { error = r.Error, exceeding = r.Exceeding });
+            return RouteRefusal.Of(StatusCodes.Status400BadRequest, r.Error!, more: ("exceeding", r.Exceeding));
         return Results.Created($"/api/service-clients/{r.Id}",
             new { id = r.Id, clientId = r.ClientId, secret = r.PlaintextSecret });   // secret 1회 반환
     }
@@ -205,14 +206,14 @@ public static class IdentityEndpointHandlers
         Guid id, Guid ownerUserId, ServiceClientService svc, CancellationToken ct)
     {
         var ok = await svc.RevokeAsync(id, ownerUserId, ct);
-        return ok ? Results.NoContent() : Results.NotFound();
+        return ok ? Results.NoContent() : RouteRefusal.Of(StatusCodes.Status404NotFound, RouteRefusal.NotFound);
     }
 
     public static async Task<IResult> RotateServiceClientAsync(
         Guid id, Guid ownerUserId, ServiceClientService svc, CancellationToken ct)
     {
         var r = await svc.RotateAsync(id, ownerUserId, ct);
-        return r.Ok ? Results.Ok(new { secret = r.PlaintextSecret }) : Results.NotFound();
+        return r.Ok ? Results.Ok(new { secret = r.PlaintextSecret }) : RouteRefusal.Of(StatusCodes.Status404NotFound, RouteRefusal.NotFound);
     }
 
     public static async Task<IResult> UpdateServiceClientPermissionsAsync(
@@ -221,7 +222,7 @@ public static class IdentityEndpointHandlers
         var r = await svc.UpdatePermissionsAsync(id, ownerUserId, req.Permissions ?? Array.Empty<string>(), ct);
         if (r.Ok) return Results.NoContent();
         if (r.Error == "permissions_exceed_owner")
-            return Results.BadRequest(new { error = r.Error, exceeding = r.Exceeding });
-        return Results.NotFound();
+            return RouteRefusal.Of(StatusCodes.Status400BadRequest, r.Error!, more: ("exceeding", r.Exceeding));
+        return RouteRefusal.Of(StatusCodes.Status404NotFound, RouteRefusal.NotFound);
     }
 }

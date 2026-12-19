@@ -8,7 +8,7 @@ async function ok(response) {
   let message = `${response.status}`;
   try {
     const body = await response.json();
-    if (body?.error) message = body.error;
+    if (body?.detail) message = body.detail;
   } catch { /* not JSON: the status says it */ }
   throw new Error(message);
 }

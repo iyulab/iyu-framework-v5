@@ -103,11 +103,11 @@ internal sealed class IronHiveBoardAssistant([FromKeyedServices(IyuAI.ServiceKey
             {
                 AIAnswerException.Blocked => "guard",
                 AIAnswerException.TimedOut => "timeout",
-                AIAnswerException.Truncated => "contextlimit",
+                AIAnswerException.Truncated => "context_limit",
                 _ => answer.Code,
             }
             // The kind the agent's own classifier found; what the service said (it may name the service) stays with the host.
-            : new ErrorRecoveryService(new ErrorRecoveryConfig(), []).AnalyzeException(ex, "turn").Error.Category.ToString().ToLowerInvariant(),
+            : JsonNamingPolicy.SnakeCaseLower.ConvertName(new ErrorRecoveryService(new ErrorRecoveryConfig(), []).AnalyzeException(ex, "turn").Error.Category.ToString()),
         "the model could not answer a turn",
         ex);
 

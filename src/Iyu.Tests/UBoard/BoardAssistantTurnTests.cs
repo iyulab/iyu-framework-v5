@@ -487,6 +487,7 @@ public sealed class BoardAssistantTurnTests
             HttpMethod.Post, "/boards/plan/turn", "eve", new StringContent("message=hi", Encoding.UTF8, "text/plain"));
 
         Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
+        Assert.Equal("not_json", await RefusalBody.CodeAsync(response));
         Assert.Empty(host.Assistant.Turns);
     }
 
@@ -498,6 +499,7 @@ public sealed class BoardAssistantTurnTests
         using var response = await host.SendAsync(HttpMethod.Post, "/boards/plan/turn", "eve");
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("invalid_turn", await RefusalBody.CodeAsync(response));
         Assert.Empty(host.Assistant.Turns);
     }
 
@@ -510,6 +512,7 @@ public sealed class BoardAssistantTurnTests
         using var otherOrigin = await host.TurnAsync("plan", "eve", Turn(), r => r.Headers.Add("Origin", "http://elsewhere.example"));
 
         Assert.Equal(HttpStatusCode.Forbidden, crossSite.StatusCode);
+        Assert.Equal("cross_site", await RefusalBody.CodeAsync(crossSite));
         Assert.Equal(HttpStatusCode.Forbidden, otherOrigin.StatusCode);
         Assert.Empty(host.Assistant.Turns);
     }
@@ -563,13 +566,17 @@ public sealed class BoardAssistantTurnTests
         using var unreadable = await host.TurnAsync("plan", "eve", Turn());
 
         Assert.Equal(HttpStatusCode.TooManyRequests, busy.StatusCode);
-        Assert.Equal("""{"error":"ratelimit"}""", await busy.Content.ReadAsStringAsync());
+        Assert.Equal("rate_limit", await RefusalBody.CodeAsync(busy));
+        Assert.DoesNotContain("sk-secret", await busy.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.BadGateway, slow.StatusCode);
-        Assert.Equal("""{"error":"timeout"}""", await slow.Content.ReadAsStringAsync());
+        Assert.Equal("timeout", await RefusalBody.CodeAsync(slow));
+        Assert.DoesNotContain("internal.example", await slow.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.BadGateway, broken.StatusCode);
-        Assert.Equal("""{"error":"unknown"}""", await broken.Content.ReadAsStringAsync());
+        Assert.Equal("unknown", await RefusalBody.CodeAsync(broken));
+        Assert.DoesNotContain("hunter2", await broken.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.BadRequest, unreadable.StatusCode);
-        Assert.Equal("""{"error":"badrequest"}""", await unreadable.Content.ReadAsStringAsync());
+        Assert.Equal("bad_request", await RefusalBody.CodeAsync(unreadable));
+        Assert.DoesNotContain("message 3", await unreadable.Content.ReadAsStringAsync());
     }
 
     // ---------------------------------------------------------------- the turn as events
@@ -635,7 +642,8 @@ public sealed class BoardAssistantTurnTests
         using var response = await host.TurnAsync("plan", "eve", Turn(), TakeEvents);
 
         Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
-        Assert.Equal("""{"error":"ratelimit"}""", await response.Content.ReadAsStringAsync());
+        Assert.Equal("rate_limit", await RefusalBody.CodeAsync(response));
+        Assert.DoesNotContain("sk-secret", await response.Content.ReadAsStringAsync());
     }
 
     [Theory]
@@ -652,7 +660,7 @@ public sealed class BoardAssistantTurnTests
 
         var events = await Events(response);
         Assert.Equal(["delta", "error"], events.Select(e => e.Name));
-        Assert.Equal($$"""{"error":"{{kind}}"}""", events[1].Data.ToJsonString());
+        Assert.Equal($$"""{"code":"{{kind}}"}""", events[1].Data.ToJsonString());
     }
 
     [Fact]

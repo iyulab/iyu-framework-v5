@@ -129,16 +129,16 @@ public sealed record BoardAssistantAnswer(
 public sealed class BoardAssistantException : Exception
 {
     /// <summary>The kind of failure a port reports when its service says the caller is asking too often; the layer answers 429 for it.</summary>
-    public const string RateLimit = "ratelimit";
+    public const string RateLimit = "rate_limit";
 
     /// <summary>The kind of failure for a turn the port cannot read — a history that is not one it gave. The layer answers 400 for it.</summary>
-    public const string BadRequest = "badrequest";
+    public const string BadRequest = "bad_request";
 
     /// <summary>The kind of failure for one the port cannot name.</summary>
     public const string Unknown = "unknown";
 
     /// <summary>Makes the exception.</summary>
-    /// <param name="kind">A short lower-case word naming the failure, for example <c>ratelimit</c>, <c>timeout</c>, <c>network</c>, <c>contextlimit</c> or <c>guard</c>.</param>
+    /// <param name="kind">What failed, in snake_case, for example <c>rate_limit</c>, <c>timeout</c>, <c>network</c>, <c>context_limit</c> or <c>guard</c>. It is the <c>code</c> of the answer.</param>
     /// <param name="message">What went wrong, for the log.</param>
     /// <param name="innerException">The failure behind it.</param>
     public BoardAssistantException(string kind, string? message = null, Exception? innerException = null)

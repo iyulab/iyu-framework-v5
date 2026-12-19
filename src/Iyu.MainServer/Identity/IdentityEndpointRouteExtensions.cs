@@ -1,3 +1,4 @@
+using Iyu.Shared;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
@@ -34,23 +35,23 @@ public static class IdentityEndpointRouteExtensions
         clients.MapPost("", async (CreateServiceClientRequest req, HttpContext http, ServiceClientService svc, CancellationToken ct)
             => await OwnerAsync(http) is { } owner
                 ? await IdentityEndpointHandlers.CreateServiceClientAsync(req, owner, svc, ct)
-                : Results.Unauthorized());
+                : RouteRefusal.Of(StatusCodes.Status401Unauthorized, RouteRefusal.NotSignedIn));
         clients.MapGet("", async (HttpContext http, ServiceClientService svc, CancellationToken ct)
             => await OwnerAsync(http) is { } owner
                 ? await IdentityEndpointHandlers.ListServiceClientsAsync(owner, svc, ct)
-                : Results.Unauthorized());
+                : RouteRefusal.Of(StatusCodes.Status401Unauthorized, RouteRefusal.NotSignedIn));
         clients.MapDelete("/{id:guid}", async (Guid id, HttpContext http, ServiceClientService svc, CancellationToken ct)
             => await OwnerAsync(http) is { } owner
                 ? await IdentityEndpointHandlers.RevokeServiceClientAsync(id, owner, svc, ct)
-                : Results.Unauthorized());
+                : RouteRefusal.Of(StatusCodes.Status401Unauthorized, RouteRefusal.NotSignedIn));
         clients.MapPost("/{id:guid}/rotate", async (Guid id, HttpContext http, ServiceClientService svc, CancellationToken ct)
             => await OwnerAsync(http) is { } owner
                 ? await IdentityEndpointHandlers.RotateServiceClientAsync(id, owner, svc, ct)
-                : Results.Unauthorized());
+                : RouteRefusal.Of(StatusCodes.Status401Unauthorized, RouteRefusal.NotSignedIn));
         clients.MapPatch("/{id:guid}/permissions", async (Guid id, UpdateServiceClientPermissionsRequest req, HttpContext http, ServiceClientService svc, CancellationToken ct)
             => await OwnerAsync(http) is { } owner
                 ? await IdentityEndpointHandlers.UpdateServiceClientPermissionsAsync(id, req, owner, svc, ct)
-                : Results.Unauthorized());
+                : RouteRefusal.Of(StatusCodes.Status401Unauthorized, RouteRefusal.NotSignedIn));
         return app;
     }
 
@@ -95,7 +96,7 @@ public static class IdentityEndpointRouteExtensions
             return Results.Ok(issuer is { } by ? clients.Where(c => c.IssuedBy == by).ToList() : clients);
         });
         admin.MapDelete("/{id:guid}", async (Guid id, ServiceClientService svc, CancellationToken ct)
-            => await svc.RevokeAnyAsync(id, ct) ? Results.NoContent() : Results.NotFound());
+            => await svc.RevokeAnyAsync(id, ct) ? Results.NoContent() : RouteRefusal.Of(StatusCodes.Status404NotFound, RouteRefusal.NotFound));
         admin.MapDelete("/owner/{ownerId:guid}", async (Guid ownerId, ServiceClientService svc, CancellationToken ct)
             => Results.Ok(new { revoked = await svc.RevokeAllOfOwnerAsync(ownerId, ct) }));
 

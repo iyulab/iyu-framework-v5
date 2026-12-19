@@ -1,3 +1,4 @@
+using Iyu.Shared;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -102,9 +103,7 @@ public static class VaultAIMiddleware
                     && !HttpMethods.IsGet(method) && !HttpMethods.IsHead(method)
                     && VaultAIAuthorization.IsInitiatedByAnotherSite(context.Request))
                 {
-                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                    await context.Response.WriteAsJsonAsync(
-                        new { error = "Another site cannot change reports or start a generation." }, VaultAIReportsApi.WebJson);
+                    await RouteRefusal.FromAnotherSite().ExecuteAsync(context);
                     return;
                 }
 
@@ -168,7 +167,7 @@ public static class VaultAIMiddleware
                         return;
                     }
 
-                    context.Response.StatusCode = 404;
+                    await RouteRefusal.Of(StatusCodes.Status404NotFound, RouteRefusal.NotFound).ExecuteAsync(context);
                     return;
                 }
 
@@ -184,11 +183,8 @@ public static class VaultAIMiddleware
                 && path[(basePath.Length + 1)..].Split('/', StringSplitOptions.RemoveEmptyEntries) is [var oldFolder, var last]
                 && string.Equals(last, "new", StringComparison.OrdinalIgnoreCase))
             {
-                context.Response.StatusCode = StatusCodes.Status410Gone;
-                await context.Response.WriteAsJsonAsync(new
-                {
-                    error = $"A generation is started with POST /api/vault-ai/reports/{oldFolder}/start, or the viewer's button.",
-                }, VaultAIReportsApi.WebJson);
+                await RouteRefusal.Of(StatusCodes.Status410Gone, "route_removed",
+                    $"A generation is started with POST /api/vault-ai/reports/{oldFolder}/start, or the viewer's button.").ExecuteAsync(context);
                 return;
             }
 

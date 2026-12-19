@@ -373,7 +373,9 @@ public sealed class BoardRoutesTests
         Assert.Equal(HttpStatusCode.Forbidden, (await host.Client.SendAsync(crossSite)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await host.Client.SendAsync(foreignOrigin)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await host.Client.SendAsync(sameOrigin)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await host.SendAsync(HttpMethod.Get, "/sales")).StatusCode);
+        using var missing = await host.SendAsync(HttpMethod.Get, "/sales");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Equal("not_found", await RefusalBody.CodeAsync(missing));
     }
 
     [Fact]
@@ -459,6 +461,7 @@ public sealed class BoardRoutesTests
         using var publish = await host.SendAsync(HttpMethod.Post, "/sales/publish?revision=1");
 
         Assert.Equal(HttpStatusCode.UnsupportedMediaType, form.StatusCode);
+        Assert.Equal("not_json", await RefusalBody.CodeAsync(form));
         Assert.Equal(HttpStatusCode.Created, made.StatusCode);
         Assert.Equal(HttpStatusCode.OK, publish.StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await host.SendAsync(HttpMethod.Get, "/sales")).StatusCode);

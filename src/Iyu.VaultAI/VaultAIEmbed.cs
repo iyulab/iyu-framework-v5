@@ -1,3 +1,4 @@
+using Iyu.Shared;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -201,12 +202,12 @@ public static class VaultAIEmbedExtensions
     {
         // The route mints a credential, so a page on another site must not be able to send the signed-in user here.
         if (VaultAIAuthorization.IsInitiatedByAnotherSite(http.Request))
-            return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "Cross-site request refused");
+            return RouteRefusal.FromAnotherSite();
 
         var s = options.Value;
         if (ChannelFor(http, s, engine) is not { } channel)
-            return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Chat embed is not configured",
-                detail: engine is null
+            return RouteRefusal.Of(StatusCodes.Status503ServiceUnavailable, "not_configured",
+                engine is null
                     ? "VaultAI:ChannelId is not set."
                     : "VaultAI:ChannelId is not set, and the folder chatbot engine has no channel for this caller yet.");
 
@@ -222,17 +223,17 @@ public static class VaultAIEmbedExtensions
         CancellationToken ct)
     {
         if (VaultAIAuthorization.IsInitiatedByAnotherSite(http.Request))
-            return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "Cross-site request refused");
+            return RouteRefusal.FromAnotherSite();
 
         var s = options.Value;
         if (!ChannelsEnabled(s))
-            return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Chat embed channels are not configured",
-                detail: "VaultAI:EmbedChannels or VaultAI:Token is not set.");
+            return RouteRefusal.Of(StatusCodes.Status503ServiceUnavailable, "not_configured",
+                "VaultAI:EmbedChannels or VaultAI:Token is not set.");
 
         // The allow list is checked before the chat service is asked anything: the caller chooses the id, the server's key pays for it.
         // The same answer for an id that is not listed whatever it is - the list is not something to probe.
         if (!s.EmbedChannels.Any(c => string.Equals(c.Id, id, StringComparison.Ordinal)))
-            return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Channel not found");
+            return RouteRefusal.Of(StatusCodes.Status404NotFound, "channel_not_found");
 
         return await RequestToken(http, s, id, httpFactory, loggers, ct);
     }
@@ -290,5 +291,5 @@ public static class VaultAIEmbedExtensions
 
     // The same answer for every kind of failure: the caller learns that the widget cannot start, not why.
     private static IResult Failed() =>
-        Results.Problem(statusCode: StatusCodes.Status502BadGateway, title: "Chat embed token could not be issued");
+        RouteRefusal.Of(StatusCodes.Status502BadGateway, "token_not_issued", "The chat service did not issue an embed token.");
 }

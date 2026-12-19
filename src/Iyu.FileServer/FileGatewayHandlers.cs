@@ -1,3 +1,4 @@
+using Iyu.Shared;
 using Iyu.Core.Attachments;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -43,14 +44,14 @@ public static class FileGatewayHandlers
                     "but the token for {StorageKey} declares none, so the allowlist cannot be evaluated. " +
                     "The token minter must set FileAccessToken.ContentType.",
                     gw.AllowedContentTypes.Count, t.StorageKey);
-                return Results.BadRequest(new { Error = "content_type_required" });
+                return RouteRefusal.Of(StatusCodes.Status400BadRequest, "content_type_required");
             }
             if (!IsAllowedContentType(gw.AllowedContentTypes, t.ContentType))
             {
                 logger?.LogInformation(
                     "File gateway rejected an upload of {StorageKey}: content type {ContentType} is not in the allowlist.",
                     t.StorageKey, t.ContentType);
-                return Results.BadRequest(new { Error = "content_type_not_allowed" });
+                return RouteRefusal.Of(StatusCodes.Status400BadRequest, "content_type_not_allowed");
             }
         }
 
@@ -77,7 +78,7 @@ public static class FileGatewayHandlers
                     "File gateway rejected an upload of {StorageKey}: an object is already stored there, and an " +
                     "upload token creates one only. Replacing it takes a token minted for FileTokenOp.Replace.",
                     t.StorageKey);
-                return Results.Json(new { Error = "already_exists" }, statusCode: StatusCodes.Status409Conflict);
+                return RouteRefusal.Of(StatusCodes.Status409Conflict, "already_exists");
             }
         }
         catch (PayloadTooLargeException)
@@ -118,7 +119,7 @@ public static class FileGatewayHandlers
             logger?.LogInformation(
                 "File gateway served 404 for {StorageKey}: the token is valid but nothing is stored there.",
                 t.StorageKey);
-            return Results.NotFound();
+            return RouteRefusal.Of(StatusCodes.Status404NotFound, RouteRefusal.NotFound);
         }
 
         // Range processing lets a large download resume instead of restarting, and lets a media client seek.
@@ -145,7 +146,7 @@ public static class FileGatewayHandlers
             logger?.LogInformation(
                 "File gateway served 404 for a HEAD check of {StorageKey}: the token is valid but nothing is stored there.",
                 t.StorageKey);
-            return Results.NotFound();
+            return RouteRefusal.Of(StatusCodes.Status404NotFound, RouteRefusal.NotFound);
         }
         await stream.DisposeAsync();
         return Results.Ok();
@@ -169,7 +170,7 @@ public static class FileGatewayHandlers
     /// is also what the host itself answers when its guard trips first — so a caller sees one status for one
     /// condition regardless of which layer noticed.</para></summary>
     private static IResult TooLarge() =>
-        Results.Json(new { Error = "too_large" }, statusCode: StatusCodes.Status413PayloadTooLarge);
+        RouteRefusal.Of(StatusCodes.Status413PayloadTooLarge, RouteRefusal.TooLarge);
 
     /// <summary>Whether the token's declared content type is in the configured allowlist, comparing
     /// <c>type/subtype</c> only.
@@ -203,7 +204,7 @@ public static class FileGatewayHandlers
         logger?.LogInformation(
             "File gateway refused a {Operation} request: {TokenState}.", op,
             presented ? "the token was not valid for this operation, or has expired" : "no token was presented");
-        return Results.Unauthorized();
+        return RouteRefusal.Of(StatusCodes.Status401Unauthorized, "invalid_token");
     }
 
     /// <summary>Aligns the server-enforced body-size limit for <em>this</em> request with the gateway's

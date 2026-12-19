@@ -456,7 +456,8 @@ public sealed class IronHiveBoardAssistantTests
         var text = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
-        Assert.Equal("""{"error":"ratelimit"}""", text);
+        Assert.Equal("rate_limit", await RefusalBody.CodeAsync(response));
+        Assert.DoesNotContain("sk-secret", text);
     }
 
     [Fact]

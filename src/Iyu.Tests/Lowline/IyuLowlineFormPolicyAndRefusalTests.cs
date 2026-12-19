@@ -288,7 +288,7 @@ public sealed class IyuLowlineFormPolicyAndRefusalTests : IAsyncLifetime
     // ---- The application's refusal place ----
 
     [Fact]
-    public async Task Without_a_refusal_place_or_when_it_answers_null_the_routes_answer_as_before()
+    public async Task When_the_refusal_place_answers_null_the_route_answers_itself()
     {
         await StartAsync(refusals: true);
         _refusals.Answer = _ => null;
@@ -297,9 +297,26 @@ public sealed class IyuLowlineFormPolicyAndRefusalTests : IAsyncLifetime
         var response = await _client.SendAsync(Post("/lowline/order/propose", """{"id":"theirs","values":{}}"""));
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-        Assert.Equal(string.Empty, await response.Content.ReadAsStringAsync());
+        Assert.Equal("record_not_found", await RefusalBody.CodeAsync(response));
         var seen = Assert.Single(_refusals.Seen);
         Assert.Equal(new LowlineRouteRefusal("propose", "order", LowlineRefusalKind.RecordNotFound, 404), seen);
+    }
+
+    /// <summary>The form element shows a refusal's <c>detail</c> to the person, so a route gives one only where it has something to tell them.</summary>
+    [Theory]
+    [InlineData("order", "{", "application/json", 400, "invalid_body", true)]
+    [InlineData("order", "id=new", "application/x-www-form-urlencoded", 415, "not_json", false)]
+    [InlineData("nothing", """{"id":"new","values":{}}""", "application/json", 404, "form_unknown", false)]
+    public async Task Without_a_refusal_place_a_refusal_is_problem_details_with_a_code(
+        string form, string body, string contentType, int status, string code, bool detail)
+    {
+        await StartAsync();
+
+        var response = await _client.SendAsync(Post($"/lowline/{form}/propose", body, contentType: contentType));
+
+        Assert.Equal(status, (int)response.StatusCode);
+        Assert.Equal(code, await RefusalBody.CodeAsync(response));
+        Assert.Equal(detail, (await response.Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("detail", out _));
     }
 
     [Theory]

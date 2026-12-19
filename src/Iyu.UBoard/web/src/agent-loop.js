@@ -735,7 +735,7 @@ ${text}`);
         text = '';
         say({ tool: data.name });
       } else if (name === 'answer') return { answer: data };
-      else if (name === 'error') return { error: data.error };
+      else if (name === 'error') return { error: data.code };
     }
     return {};
   }
@@ -744,7 +744,7 @@ ${text}`);
     let answer;
     try {
       const response = await turnRequest(body, 'text/event-stream, application/json;q=0.9');
-      if (!response.ok) return modelFailure(response.status, (await response.json().catch(() => null))?.error);
+      if (!response.ok) return modelFailure(response.status, (await response.json().catch(() => null))?.code);
       if (response.headers?.get?.('content-type')?.startsWith('text/event-stream')) {
         const told = await followTurn(response, say);
         if (told.error) return modelFailure(502, told.error); // the status it would have had, had it failed before its first word

@@ -59,7 +59,7 @@ test('the screen hears the words as they are written and the tool as it is named
 });
 
 test('a turn that fails after it has spoken says the failure in the words of its kind, not what was written', async () => {
-  const { deps } = streamingWorld([say('never read')], () => [event('delta', { text: 'The key is' }), event('error', { error: 'guard' })]);
+  const { deps } = streamingWorld([say('never read')], () => [event('delta', { text: 'The key is' }), event('error', { code: 'guard' })]);
   const result = await createAssistant(deps()).send('Hi');
   assert.equal(result.outcome, 'error');
   assert.deepEqual({ kind: result.failure.kind, status: result.failure.status }, { kind: 'model', status: 502 });

@@ -113,7 +113,7 @@ export function makeWorld({ model = [], catalog = CATALOG, odata = answerData, c
     const request = { url, method: init.method ?? 'GET', headers: init.headers ?? {}, body: init.body === undefined ? undefined : JSON.parse(init.body) };
     requests.push(request);
     if (/^\/uboard\/boards\/revenue(\/published)?\/turn(\?|$)/.test(url)) { // the board's turn, or the turn on its publication
-      if (modelStatus) return json(modelStatus, { error: modelStatus === 429 ? 'ratelimit' : 'unknown' });
+      if (modelStatus) return json(modelStatus, { code: modelStatus === 429 ? 'rate_limit' : 'unknown' });
       return json(200, answerTurn(request));
     }
     if (url === '/uboard/catalog') return json(catalogStatus, catalog);

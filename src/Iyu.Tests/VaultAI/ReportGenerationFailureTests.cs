@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Text.Json.Nodes;
 using Iyu.VaultAI;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Iyu.Tests.VaultAI;
@@ -75,7 +76,8 @@ public sealed class ReportGenerationFailureTests : IDisposable
         Directory.CreateDirectory(folder);
         await File.WriteAllTextAsync(Path.Combine(folder, "info.json"), """{"name":"daily"}""");
 
-        var ctx = new DefaultHttpContext();
+        using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        var ctx = new DefaultHttpContext { RequestServices = services };
         ctx.Request.Path = "/api/vault-ai/reports/daily/generate";
         ctx.Response.Body = new MemoryStream();
 
@@ -85,6 +87,6 @@ public sealed class ReportGenerationFailureTests : IDisposable
         ctx.Response.Body.Position = 0;
         using var body = await JsonDocument.ParseAsync(ctx.Response.Body);
         Assert.Equal("prompt_missing", body.RootElement.GetProperty("code").GetString());
-        Assert.DoesNotContain(_root, body.RootElement.GetProperty("error").GetString()!);
+        Assert.DoesNotContain(_root, body.RootElement.GetProperty("detail").GetString()!);
     }
 }

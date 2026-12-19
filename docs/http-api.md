@@ -56,7 +56,7 @@ Paths are fixed. "Cookie" means the signed-in user's cookie session.
 
 A client summary is `{ id, ownerUserId, issuedBy, clientId, displayName, permissions, createdAt, expiresAt,
 lastUsedAt, secretRotatedAt, isActive }`. A permission request beyond what the owner holds is `400`
-`{ error, exceeding }`. See [Identity](../README.md#identity).
+`permissions_exceed_owner` with the `exceeding` list. See [Identity](../README.md#identity).
 
 ## Files (`Iyu.FileServer`)
 

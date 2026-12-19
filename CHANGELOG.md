@@ -32,7 +32,23 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.UBoard.IronHive` (tells a turn as it happens; needs the next `Iyu.UBoard`).
+**Packages affected:** `Iyu.FileServer` · `Iyu.MainServer` (the service-client endpoints) · `Iyu.VaultAI` (how a refusal is worded on the
+wire) · `Iyu.UBoard.IronHive` (tells a turn as it happens; needs the next `Iyu.UBoard`).
+
+### Breaking
+
+- **A refusal is Problem Details with a `code`, in every package and on every route no protocol decides** (🔇 no build-time signal).
+  OData, the OAuth token endpoint, back-channel logout and GraphQL keep the shapes their protocols define, and every status code is
+  the one it was. `docs/errors.md` lists the codes. A client that reads `error` from one of these reads another member now:
+
+  | Package | Was | Now |
+  |---|---|---|
+  | `Iyu.FileServer` | `{"error":"too_large"}` and its siblings | the same word in `code` |
+  | `Iyu.FileServer` | no body on `401` and `404` | `invalid_token`, `not_found` |
+  | `Iyu.MainServer` — `/api/service-clients`, `/api/admin/service-clients` | `{"error":"permissions_exceed_owner","exceeding":[…]}` and its siblings | the same word in `code`; `exceeding` beside it |
+  | `Iyu.VaultAI` — `…/generate` | `{"error":"<sentence>","code":"…"}` | the sentence in `detail`, the same `code` |
+  | `Iyu.VaultAI` — every other report route | `{"error":"<sentence>"}` or no body | the sentence in `detail`, and a `code` |
+  | `Iyu.VaultAI` — the chat embed | Problem Details without a code | with one; a cross-site `403` has no title of its own |
 
 ### Changed
 

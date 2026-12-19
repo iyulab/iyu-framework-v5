@@ -310,7 +310,8 @@ public class ServiceClientAdministrationTests
         // Beyond the service account's permissions is refused, whatever the administrator holds.
         using var exceeding = await host.SendAsync(HttpMethod.Post, "/api/admin/service-clients", cookies, content: IssueFor(host.Service, AdminPermission));
         Assert.Equal(HttpStatusCode.BadRequest, exceeding.StatusCode);
-        Assert.Contains("permissions_exceed_owner", await exceeding.Content.ReadAsStringAsync());
+        Assert.Equal("permissions_exceed_owner", await RefusalBody.CodeAsync(exceeding));
+        Assert.Equal([AdminPermission], (await exceeding.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("exceeding").EnumerateArray().Select(p => p.GetString()));
     }
 
     /// <summary>
@@ -330,7 +331,7 @@ public class ServiceClientAdministrationTests
             content: JsonContent.Create(new { permissions = Array.Empty<string>() }));
 
         Assert.All(new[] { issued, rotated, rescoped }, r => Assert.Equal(HttpStatusCode.Forbidden, r.StatusCode));
-        Assert.Contains("owner_not_service_account", await issued.Content.ReadAsStringAsync());
+        Assert.Equal("owner_not_service_account", await RefusalBody.CodeAsync(issued));
     }
 
     [Fact]
@@ -438,7 +439,7 @@ public class ServiceClientAdministrationTests
 
         Assert.Equal(HttpStatusCode.BadRequest, beyond.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, afterLoss.StatusCode);
-        Assert.Contains("permissions_exceed_owner", await afterLoss.Content.ReadAsStringAsync());
+        Assert.Equal("permissions_exceed_owner", await RefusalBody.CodeAsync(afterLoss));
         Assert.Equal(HttpStatusCode.NotFound, unknownRotate.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, unknownRescope.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, noOwner.StatusCode);

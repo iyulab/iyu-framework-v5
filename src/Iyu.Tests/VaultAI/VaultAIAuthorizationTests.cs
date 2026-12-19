@@ -216,6 +216,7 @@ public sealed class VaultAIAuthorizationTests : IDisposable
         using var resp = await client.SendAsync(req);
 
         Assert.Equal(expected, resp.StatusCode);
+        Assert.Equal(expected == HttpStatusCode.Forbidden ? "cross_site" : "report_not_found", await RefusalBody.CodeAsync(resp));
     }
 
     // Without Sec-Fetch-Site (an older browser) the request's Origin or Referer is read the same way.

@@ -18,7 +18,7 @@ internal static class IyuUBoardRequestRules
     {
         // No Referer: an older browser following a link to a page sends one and no Sec-Fetch-Site, and the page must still open.
         if (RequestOrigin.IsFromAnotherSite(invocation.HttpContext.Request, readReferer: false) && !IsPageNavigation(invocation.HttpContext))
-            return new(Results.StatusCode(StatusCodes.Status403Forbidden));
+            return new(RouteRefusal.FromAnotherSite());
 
         return next(invocation);
     }
@@ -55,7 +55,7 @@ internal static class IyuUBoardRequestRules
     internal static ValueTask<object?> RequireJson(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next) =>
         invocation.HttpContext.Request.HasJsonContentType()
             ? next(invocation)
-            : new(Results.StatusCode(StatusCodes.Status415UnsupportedMediaType));
+            : new(RouteRefusal.BodyNotJson());
 
     /// <summary>Like <see cref="RequireJson"/> for a route that may be called without a body: only a request that has one is held to it.</summary>
     internal static ValueTask<object?> RequireJsonWhenThereIsABody(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)

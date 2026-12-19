@@ -1,3 +1,4 @@
+using Iyu.Shared;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -55,7 +56,7 @@ internal static class IyuUBoardBoardRoutes
                 // The id is taken. Whose board it is stays the owner's business: a caller who may not view it learns only that the id is taken.
                 return await access.AllowsAsync(user, BoardAction.View, id, cancellationToken) && await MaySeeDraftAsync(access, user, id, cancellationToken)
                     ? Results.Json(await EnvelopeAsync(made.Board!, access, user, cancellationToken), IyuUBoardWire.Options, statusCode: StatusCodes.Status409Conflict)
-                    : Results.Problem("A board with that id already exists.", statusCode: StatusCodes.Status409Conflict);
+                    : RouteRefusal.Of(StatusCodes.Status409Conflict, "board_exists", "A board with that id already exists.");
             }
 
             await access.CreatedAsync(user, id, cancellationToken);
@@ -64,7 +65,7 @@ internal static class IyuUBoardBoardRoutes
 
         one.MapGet("", async (string id, ClaimsPrincipal user, IBoardAccess access, IyuBoardService service, CancellationToken cancellationToken) =>
             await Gate(access, user, id, BoardAction.View, cancellationToken)
-            ?? (await service.GetAsync(id, cancellationToken) is { } board ? Results.Json(await EnvelopeAsync(board, access, user, cancellationToken), IyuUBoardWire.Options) : Results.NotFound()));
+            ?? (await service.GetAsync(id, cancellationToken) is { } board ? Results.Json(await EnvelopeAsync(board, access, user, cancellationToken), IyuUBoardWire.Options) : NotFound()));
 
         // A save names the revision it worked from. A session that is behind is told so, with the board as it now stands.
         one.MapPut("", async (string id, int expected, HttpRequest request, ClaimsPrincipal user, IBoardAccess access, IyuBoardService service) =>
@@ -78,17 +79,17 @@ internal static class IyuUBoardBoardRoutes
             {
                 BoardChangeStatus.Done => Results.Json(await EnvelopeAsync(change.Board!, access, user, cancellationToken), IyuUBoardWire.Options),
                 BoardChangeStatus.Conflict => Results.Json(await EnvelopeAsync(change.Board!, access, user, cancellationToken), IyuUBoardWire.Options, statusCode: StatusCodes.Status409Conflict),
-                _ => Results.NotFound(),
+                _ => NotFound(),
             };
         });
 
         one.MapPut("name", async (string id, string name, ClaimsPrincipal user, IBoardAccess access, IyuBoardService service, CancellationToken cancellationToken) =>
             await Gate(access, user, id, BoardAction.Edit, cancellationToken)
-            ?? (await service.RenameAsync(id, name, cancellationToken) is { Board: { } board } ? Results.Json(await EnvelopeAsync(board, access, user, cancellationToken), IyuUBoardWire.Options) : Results.NotFound()));
+            ?? (await service.RenameAsync(id, name, cancellationToken) is { Board: { } board } ? Results.Json(await EnvelopeAsync(board, access, user, cancellationToken), IyuUBoardWire.Options) : NotFound()));
 
         one.MapDelete("", async (string id, ClaimsPrincipal user, IBoardAccess access, IyuBoardService service, CancellationToken cancellationToken) =>
             await Gate(access, user, id, BoardAction.Delete, cancellationToken)
-            ?? (await service.DeleteAsync(id, cancellationToken) ? Results.NoContent() : Results.NotFound()));
+            ?? (await service.DeleteAsync(id, cancellationToken) ? Results.NoContent() : NotFound()));
 
         one.MapGet("revisions", async (string id, ClaimsPrincipal user, IBoardAccess access, IyuBoardService service, CancellationToken cancellationToken) =>
             await Gate(access, user, id, BoardAction.ViewDraft, cancellationToken)
@@ -104,15 +105,15 @@ internal static class IyuUBoardBoardRoutes
                     ["createdBy"] = found.CreatedBy,
                     ["document"] = JsonNode.Parse(found.Document),
                 }, IyuUBoardWire.Options)
-                : Results.NotFound()));
+                : NotFound()));
 
         one.MapPost("publish", async (string id, int revision, ClaimsPrincipal user, IBoardAccess access, IyuBoardService service, CancellationToken cancellationToken) =>
             await Gate(access, user, id, BoardAction.Publish, cancellationToken)
-            ?? (await service.PublishAsync(id, revision, Actor(user), cancellationToken) is { } line ? Results.Json(line, IyuUBoardWire.Options) : Results.NotFound()));
+            ?? (await service.PublishAsync(id, revision, Actor(user), cancellationToken) is { } line ? Results.Json(line, IyuUBoardWire.Options) : NotFound()));
 
         one.MapPost("withdraw", async (string id, ClaimsPrincipal user, IBoardAccess access, IyuBoardService service, CancellationToken cancellationToken) =>
             await Gate(access, user, id, BoardAction.Publish, cancellationToken)
-            ?? (await service.WithdrawAsync(id, Actor(user), cancellationToken) is { } line ? Results.Json(line, IyuUBoardWire.Options) : Results.NotFound()));
+            ?? (await service.WithdrawAsync(id, Actor(user), cancellationToken) is { } line ? Results.Json(line, IyuUBoardWire.Options) : NotFound()));
 
         one.MapGet("publications", async (string id, ClaimsPrincipal user, IBoardAccess access, IyuBoardService service, CancellationToken cancellationToken) =>
             await Gate(access, user, id, BoardAction.View, cancellationToken)
@@ -208,7 +209,7 @@ internal static class IyuUBoardBoardRoutes
     // view it but not do this is told so.
     private static async Task<IResult?> Gate(IBoardAccess access, ClaimsPrincipal user, string id, BoardAction action, CancellationToken cancellationToken)
     {
-        if (!await access.AllowsAsync(user, BoardAction.View, id, cancellationToken)) return Results.NotFound();
+        if (!await access.AllowsAsync(user, BoardAction.View, id, cancellationToken)) return NotFound();
         if (action == BoardAction.View) return null;
         var allowed = action == BoardAction.ViewDraft ? await MaySeeDraftAsync(access, user, id, cancellationToken) : await access.AllowsAsync(user, action, id, cancellationToken);
         return allowed ? null : Forbidden();
@@ -221,7 +222,10 @@ internal static class IyuUBoardBoardRoutes
         || await access.AllowsAsync(user, BoardAction.Publish, id, cancellationToken)
         || await access.AllowsAsync(user, BoardAction.ViewDraft, id, cancellationToken);
 
-    private static IResult Forbidden() => Results.Problem("You may not do that.", statusCode: StatusCodes.Status403Forbidden);
+    private static IResult Forbidden() => RouteRefusal.Of(StatusCodes.Status403Forbidden, RouteRefusal.Forbidden, "You may not do that.");
+
+    // Not there, or not the caller's to know about: the same words for both.
+    internal static IResult NotFound() => RouteRefusal.Of(StatusCodes.Status404NotFound, RouteRefusal.NotFound);
 
     // What the caller may do to a board they can view, for a screen to show a read-only board as read-only.
     private static async Task<Can> CanAsync(IBoardAccess access, ClaimsPrincipal user, string id, CancellationToken cancellationToken)
@@ -246,7 +250,7 @@ internal static class IyuUBoardBoardRoutes
         }
         catch (ArgumentException refused)
         {
-            return Results.Problem(refused.Message, statusCode: StatusCodes.Status400BadRequest);
+            return RouteRefusal.Of(StatusCodes.Status400BadRequest, "invalid_value", refused.Message);
         }
     }
 
@@ -273,7 +277,7 @@ internal static class IyuUBoardBoardRoutes
 
     private static async Task<(string? Document, IResult? Refusal)> ReadDocumentAsync(HttpRequest request)
     {
-        var tooLarge = Results.Problem("The document is too large.", statusCode: StatusCodes.Status413PayloadTooLarge);
+        var tooLarge = RouteRefusal.Of(StatusCodes.Status413PayloadTooLarge, RouteRefusal.TooLarge, "The document is too large.");
         if (request.ContentLength > MaxDocumentBytes) return (null, tooLarge);
 
         using var buffer = new MemoryStream();

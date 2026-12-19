@@ -10,4 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="../Iyu.Core/Iyu.Core.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\RouteRefusal.cs" Link="Shared\RouteRefusal.cs" />
+  </ItemGroup>
 </Project>

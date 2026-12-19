@@ -15,6 +15,12 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+### Changed
+
+- **Every refusal the routes make is Problem Details with a `code`** (🔇 no build-time signal) — `form_unknown`, `record_not_found`,
+  `input_refused`, `check_backlog`, `machine_caller`, … (`docs/errors.md`). The `401`, `403`, `404`, `413` and `415` had no body; they have
+  one now, without a `detail`, so the form element shows what it showed. An application's `ILowlineRouteRefusals` still decides first.
+
 ## [0.55.0] - 2026-12-19
 
 ### Fixed

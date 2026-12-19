@@ -17,6 +17,7 @@
   <ItemGroup>
     <!-- The rule for a request started by another site, shared as source by every package that refuses one. -->
     <Compile Include="..\Shared\RequestOrigin.cs" Link="Shared\RequestOrigin.cs" />
+    <Compile Include="..\Shared\RouteRefusal.cs" Link="Shared\RouteRefusal.cs" />
   </ItemGroup>
 
   <ItemGroup>
