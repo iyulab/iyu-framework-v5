@@ -32,7 +32,7 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.Server.OData` · `Iyu.MainServer` · `Iyu.Server.GraphQL` · `Iyu.Data.SqlServer` · `Iyu.UBoard.IronHive` (versions of what they need).
+**Packages affected:** `Iyu.Server.OData` · `Iyu.MainServer` · `Iyu.Server.GraphQL` · `Iyu.Data.SqlServer` · `Iyu.UBoard.IronHive` (versions of what they need) · `Iyu.VaultAI` (its report viewer).
 
 ### Changed
 
@@ -44,6 +44,8 @@ onward; earlier entries state the same consequence in prose where it applies.
   `PATCH` that sends only the key is still refused with `400 UnwritableProperty`, as before.
 - `Iyu.Server.GraphQL` needs HotChocolate 16.8.2, `Iyu.MainServer` needs `System.IdentityModel.Tokens.Jwt` 8.25.0, and
   `Iyu.UBoard.IronHive` needs `IronHive.Agent` 0.98.0.
+- The report viewer inside `Iyu.VaultAI` is built with `@iyulab/components` 4.0.0, `@iyulab/chat-components` 0.31.0 and
+  `@iyulab/modern-app` 0.72.0. What it shows is the same; there is less space above the report.
 
 ## [0.64.0] - 2026-12-20
 
