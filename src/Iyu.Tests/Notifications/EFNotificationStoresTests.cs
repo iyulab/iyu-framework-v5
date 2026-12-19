@@ -76,8 +76,12 @@ public class NotifTestDb(DbContextOptions<NotifTestDb> options) : DbContext(opti
 
     public DbSet<NotifSwitchRow> Switches => Set<NotifSwitchRow>();
 
-    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
         modelBuilder.Entity<NotifSwitchRow>().HasKey(s => s.EventKey);
+        // SQLite stands in here for the servers that compare text without regard to case, as SQL Server does by default.
+        if (Database.IsSqlite()) modelBuilder.Entity<NotifInboxRow>().Property(r => r.Correlation).UseCollation("NOCASE");
+    }
 
     // A table of the application's own, in the same context: the routing's writes ride the same unit of work.
     public DbSet<WorkOrderRow> WorkOrders => Set<WorkOrderRow>();
@@ -443,6 +447,21 @@ public abstract class EFNotificationStoresContract : IDisposable
 
         // Already withdrawn: nothing more to mark.
         Assert.Equal(0, await InScope(provider, sp => sp.GetRequiredService<IyuNotificationService>().WithdrawAsync("quality.hold", "lot-7")));
+    }
+
+    [Fact]
+    public async Task Occurrences_that_differ_only_in_case_are_told_and_withdrawn_apart()
+    {
+        _directory.User("ana");
+        using var provider = Start();
+        await Seed(provider, db => db.Targets.Add(new NotifTargetRow { EventKey = "quality.hold", TargetKind = "user", TargetValue = "ana" }));
+        Task<NotificationRaiseResult> Raise(string lot) => InScope(provider, sp => sp.GetRequiredService<IyuNotificationService>().RaiseAsync("quality.hold", correlation: lot));
+
+        Assert.Equal(["ana"], (await Raise("lot-a")).Recipients);
+        Assert.Equal(["ana"], (await Raise("LOT-A")).Recipients);
+        Assert.Equal(1, await InScope(provider, sp => sp.GetRequiredService<IyuNotificationService>().WithdrawAsync("quality.hold", "lot-a")));
+
+        Assert.Equal(["LOT-A"], (await Read(provider, db => db.Inbox)).Where(r => r.WithdrawnAt is null).Select(r => r.Correlation ?? ""));
     }
 
     [Fact]

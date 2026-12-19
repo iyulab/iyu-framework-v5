@@ -318,6 +318,14 @@ public sealed class LowlineTestDb(DbContextOptions<LowlineTestDb> options) : DbC
         // Not unique over the record id: a record settled again keeps its earlier rows (Lowline 0.12).
         modelBuilder.Entity<LowlineTestRecord>().HasIndex(r => new { r.Form, r.Space, r.RecordId });
         modelBuilder.Entity<LowlineTestTuning>().HasKey(t => new { t.Form, t.Space });
+
+        // SQLite stands in here for the servers that compare text without regard to case, as SQL Server does by default.
+        if (!Database.IsSqlite()) return;
+        modelBuilder.Entity<LowlineTestRecord>().Property(r => r.Form).UseCollation("NOCASE");
+        modelBuilder.Entity<LowlineTestRecord>().Property(r => r.Space).UseCollation("NOCASE");
+        modelBuilder.Entity<LowlineTestRecord>().Property(r => r.RecordId).UseCollation("NOCASE");
+        modelBuilder.Entity<LowlineTestTuning>().Property(t => t.Form).UseCollation("NOCASE");
+        modelBuilder.Entity<LowlineTestTuning>().Property(t => t.Space).UseCollation("NOCASE");
     }
 }
 

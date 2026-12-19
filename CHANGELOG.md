@@ -33,7 +33,7 @@ onward; earlier entries state the same consequence in prose where it applies.
 ## [Unreleased]
 
 **Packages affected:** `Iyu.FileServer` · `Iyu.MainServer` (the service-client endpoints; what a misplaced query option is told) · `Iyu.Server.OData` (the same) · `Iyu.VaultAI` (how a refusal is worded on the
-wire) · `Iyu.UBoard.IronHive` (tells a turn as it happens; needs the next `Iyu.UBoard`) · `Iyu.Lowline.EntityFrameworkCore` (compares by exact text).
+wire) · `Iyu.UBoard.IronHive` (tells a turn as it happens; needs the next `Iyu.UBoard`) · `Iyu.Lowline.EntityFrameworkCore` · `Iyu.Notifications.EntityFrameworkCore` (compare by exact text).
 
 ### Breaking
 
@@ -67,6 +67,9 @@ wire) · `Iyu.UBoard.IronHive` (tells a turn as it happens; needs the next `Iyu.
   was gone, removed `A` as well, and two spaces that differ in case shared their records and tuning. The store now compares forms, spaces
   and ids by their exact text. The tuning table's key over form and space still follows the database: if two of your spaces differ only
   in case, give those columns a case-sensitive collation, or the second one's tuning is refused by the key.
+- **`Iyu.Notifications.EntityFrameworkCore`: withdrawing an occurrence no longer withdraws one whose correlation differs only in case**
+  (🔇 no build-time signal), on a database that compares text without regard to case. Raising the second one also told nobody, as if the
+  first still stood for it.
 - **`Iyu.Lowline.EntityFrameworkCore`: a record settled with a time in another offset is kept on PostgreSQL**, as the same instant in UTC.
   It failed with `Cannot write DateTimeOffset with Offset=…`. The routes stamp records in UTC, so this reached only code that calls the
   engine or the store itself.

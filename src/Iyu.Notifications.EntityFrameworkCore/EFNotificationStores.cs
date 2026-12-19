@@ -37,6 +37,7 @@ public sealed class EFNotificationInbox<TContext, TRow>(TContext context) : INot
             var standing = (await context.Set<TRow>().AsNoTracking()
                     .Where(r => r.EventKey == eventKey && r.Correlation == correlation && r.WithdrawnAt == null)
                     .ToListAsync(cancellationToken))
+                .Where(r => r.Correlation == correlation) // a database may compare text without regard to case
                 .Select(r => r.RecipientId).ToHashSet(StringComparer.Ordinal);
             written.AddRange(occurrence.Where(i => standing.Add(AsRowWrites(i.RecipientId))));
         }
@@ -132,7 +133,7 @@ public sealed class EFNotificationInbox<TContext, TRow>(TContext context) : INot
         var rows = (await context.Set<TRow>()
                 .Where(r => r.EventKey == eventKey && r.Correlation == correlation && r.WithdrawnAt == null)
                 .ToListAsync(cancellationToken))
-            .Where(r => keep is null || !keep.Contains(r.RecipientId))
+            .Where(r => r.Correlation == correlation && (keep is null || !keep.Contains(r.RecipientId)))
             .ToList();
         if (rows.Count == 0) return 0;
         foreach (var row in rows) row.WithdrawnAt = at;
