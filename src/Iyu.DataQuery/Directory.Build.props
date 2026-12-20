@@ -12,7 +12,7 @@
 
   <PropertyGroup>
     <IsPackable Condition="'$(IyuPackLine)' == 'dataquery'">true</IsPackable>
-    <IsPackable Condition="'$(IyuPackLine)' != 'dataquery'">false</IsPackable>
+    <IsPackable Condition="'$(IyuPackLine)' == 'core'">false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup>
