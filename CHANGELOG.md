@@ -32,6 +32,8 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+## [0.65.0] - 2026-12-20
+
 **Packages affected:** `Iyu.MainServer` (what a bare `RequireAuthorization()` accepts) · `Iyu.Server.OData` · `Iyu.Server.GraphQL` · `Iyu.Data.SqlServer` · `Iyu.UBoard.IronHive` (versions of what they need) · `Iyu.VaultAI` (its report viewer).
 
 ### Fixed
