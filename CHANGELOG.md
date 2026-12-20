@@ -32,6 +32,16 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.MainServer` (which policies let a service client in beside a bare `RequireAuthorization()`).
+
+### Fixed
+
+- **Only a policy that names a permission code lets a service client into an endpoint that also asks for a signed-in caller** (🔇 no
+  build-time signal). In 0.65.0 a named policy of any kind did: with `RequireAuthorization()` on a route group and, on an endpoint in it,
+  a policy of the application's own that asks for no code — an assertion, another claim — a service client's token was let in wherever
+  that policy was met, whatever codes the client had been given. It is refused there now with `403`. Endpoints that carry a
+  bare `RequireAuthorization()` alone, or a policy from the permission catalog, answer as they did.
+
 ## [0.65.0] - 2026-12-20
 
 **Packages affected:** `Iyu.MainServer` (what a bare `RequireAuthorization()` accepts) · `Iyu.Server.OData` · `Iyu.Server.GraphQL` · `Iyu.Data.SqlServer` · `Iyu.UBoard.IronHive` (versions of what they need) · `Iyu.VaultAI` (its report viewer).

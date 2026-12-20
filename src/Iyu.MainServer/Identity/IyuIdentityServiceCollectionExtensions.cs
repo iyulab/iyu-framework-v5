@@ -123,10 +123,10 @@ public static class IyuIdentityServiceCollectionExtensions
                 .RequireAuthenticatedUser().Build();
             // What a bare RequireAuthorization() asks for — every module's routes among them. Left as the platform's, it names
             // no scheme and so asks the default one, the cookie: a person's token would open an endpoint that asks for nothing and
-            // be refused by one that asks for a signed-in caller. A service client is let in by a code, not by its owner's name
+            // be refused by one that asks for a signed-in caller. A service client is let in by a code, not by having signed in
             // (SignedInPersonRequirement). A policy the application chose is its own.
             if (IsPlatformDefault(opts.DefaultPolicy))
-                opts.DefaultPolicy = new AuthorizationPolicyBuilder(opts.FallbackPolicy).AddRequirements(new SignedInPersonRequirement()).Build();
+                opts.DefaultPolicy = new AuthorizationPolicyBuilder(opts.FallbackPolicy).AddRequirements(new SignedInPersonRequirement(permissionClaimType)).Build();
         });
         return services;
     }

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Claims;
 using Iyu.MainServer.Identity;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
@@ -81,11 +82,11 @@ public class DefaultPolicyTests
     }
 
     /// <summary>
-    /// A service client acts in its owner's name with the codes it was given and no others. An endpoint that names no code has nothing to
-    /// hold it to — the owner's conversations, the owner's password — so it is let in only where something is asked for by name.
+    /// A service client signs in as itself, with the codes it was given and no others. An endpoint that names no code has nothing to hold
+    /// it to, so it is let in only where a code is asked for.
     /// </summary>
     [Fact]
-    public async Task A_service_client_is_let_in_by_a_code_and_not_by_its_owner_s_name()
+    public async Task A_service_client_is_let_in_by_a_code_and_not_by_having_signed_in()
     {
         var store = new FakeIdentityStore();
         var owner = store.AddUser("owner", "Owner", perms: ["orders.read"]);
@@ -95,13 +96,22 @@ public class DefaultPolicyTests
         builder.Services.AddSingleton(store.Claims);
         builder.Services.AddIyuIdentity(new IdentityTokenOptions { SigningKey = new string('k', 32) }, permissionCatalog: ["orders.read"]);
         builder.Services.AddIyuServiceClients();
+        builder.Services.AddAuthorizationBuilder()
+            .AddPolicy("assertion", p => p.RequireAssertion(_ => true))
+            .AddPolicy("other-claim", p => p.RequireClaim(IyuIdentityClaims.ServiceClientStampClaimType))
+            .AddPolicy("any-code", p => p.RequireClaim("perm"));
         await using var app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapGet("/signed-in", () => "in").RequireAuthorization();
-        app.MapGet("/orders", () => "orders").RequireAuthorization("orders.read");
+        app.MapGet("/orders", (HttpContext http) => http.User.FindFirst(ClaimTypes.NameIdentifier)?.Value).RequireAuthorization("orders.read");
         // A group that asks for a signed-in caller, and an endpoint in it that asks for a code.
-        app.MapGroup("/group").RequireAuthorization().MapGet("/orders", () => "orders").RequireAuthorization("orders.read");
+        var group = app.MapGroup("/group").RequireAuthorization();
+        group.MapGet("/orders", () => "orders").RequireAuthorization("orders.read");
+        // Policies that ask for something, and not for a code: they hold a client to nothing it was given.
+        group.MapGet("/assertion", () => "in").RequireAuthorization("assertion");
+        group.MapGet("/other-claim", () => "in").RequireAuthorization("other-claim");
+        group.MapGet("/any-code", () => "in").RequireAuthorization("any-code");
         await app.StartAsync();
 
         var (clientId, secret, hash) = ServiceClientSecrets.Generate();
@@ -111,8 +121,9 @@ public class DefaultPolicyTests
         using var http = app.GetTestServer().CreateClient();
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", issued.AccessToken);
 
-        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/orders")).StatusCode);
+        Assert.Equal(clientId, await http.GetStringAsync("/orders"));
         Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/group/orders")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/signed-in")).StatusCode);
+        foreach (var path in new[] { "/signed-in", "/group/assertion", "/group/other-claim", "/group/any-code" })
+            Assert.Equal((path, HttpStatusCode.Forbidden), (path, (await http.GetAsync(path)).StatusCode));
     }
 }
