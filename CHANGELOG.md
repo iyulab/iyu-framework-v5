@@ -32,6 +32,8 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+## [0.65.1] - 2026-12-20
+
 **Packages affected:** `Iyu.MainServer` (which policies let a service client in beside a bare `RequireAuthorization()`).
 
 ### Fixed
