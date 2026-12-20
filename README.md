@@ -2916,6 +2916,9 @@ The three row types implement `INotificationInboxRow`, `INotificationUnreachedRo
 their migrations are yours, and the packages state only the columns they need. Each call saves what it changed, so inside a
 transaction you began on the same context an item is committed or rolled back with the change that raised it.
 
+- **Mark generated rows `@internal`.** When the row types are generated entities, put `@internal` on their models: without it the
+  generated registration gives each of them a set on the OData and GraphQL surfaces, and everyone's items are read there past the
+  recipient this package asks for.
 - **Nothing is dropped silently.** An event with no targets, a target kind nobody resolves, or targets that resolve to no active
   user is recorded in the unreached table (the kind is named; the target's value is not) and returned to the caller, with the
   payload the raise attached — so the record says which occurrence reached nobody, not only which event. The payload goes to that
@@ -3075,7 +3078,9 @@ app.MapIyuAIConversations();                                                    
 
 The two entities are the application's own and implement `IConversationRow` (`Id`, `OwnerId`, `Title`, `LastAskedAt`, `DeletedAt`) and
 `IConversationTurnRow` (`Id`, `ConversationId`, `Question`, `AskedAt`, `State`, and the nullable `ReadAs`, `Engine`, `Text`, `Kind`, `Data`,
-`Outcome`, `Diagnostics`, `EndedAt`, `Rating`, `RatingReason`); a generated entity with those fields does it in a partial class. `Text`, `Data` and
+`Outcome`, `Diagnostics`, `EndedAt`, `Rating`, `RatingReason`); a generated entity with those fields does it in a partial class. **Mark the
+models of generated ones `@internal`:** without it the generated registration gives both a set on the OData and GraphQL surfaces, where
+everyone's conversations are read past the owner these routes ask for. `Text`, `Data` and
 `Diagnostics` need columns without a length limit. Index the conversations over (`OwnerId`, `LastAskedAt`) and the turns over
 (`ConversationId`, `AskedAt`) — and over `AskedAt` alone when the operator's routes are open. An owner kept as a `Guid`, `int` or `long` implements the string member explicitly, as the interface's
 documentation shows. The host does not start when the context does not map them, when there is no engine, or when there are several and nothing chooses among them.
@@ -3405,6 +3410,8 @@ var citations = await documentQuery.SearchAsync(question, scopesOfThisCaller);
   One process reconciles at a time (a PostgreSQL advisory lock); a document that fails is counted and tried again next time.
   `ReconcileAsync()` runs a pass on demand and says what it did. `IDocumentSource.GetAsync` must answer for every document,
   whoever asks: one it leaves out is taken for deleted, and its passages go until it is listed again.
+- **The extension is yours to install** (`Iyu.DocumentQuery.FluxIndex`). The index makes its own tables, not the extension, which a database
+  owner adds once: `CREATE EXTENSION vector`. Until then nothing is indexed and search is closed, with the reason in the log.
 - **Search closes rather than answer wrongly** (`Iyu.DocumentQuery.FluxIndex`). When the database's pgvector is older than 0.8 (a
   filtered search could return fewer passages than asked), search returns nothing and reconcile does not run, with the reason logged.
 - **Changing the embedding model moves the index.** When the stored vectors were made by another embedding model than the configured
