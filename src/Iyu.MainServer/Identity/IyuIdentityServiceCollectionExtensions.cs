@@ -3,6 +3,7 @@ using Iyu.Core.Identity;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Infrastructure;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -117,12 +118,21 @@ public static class IyuIdentityServiceCollectionExtensions
                 .AddAuthenticationSchemes(CookieAuthenticationDefaults.AuthenticationScheme)
                 .RequireAuthenticatedUser()
                 .AddRequirements(SessionCookieRequirement.Instance));
-            opts.FallbackPolicy = new AuthorizationPolicyBuilder(
+            var signedIn = new AuthorizationPolicyBuilder(
                     CookieAuthenticationDefaults.AuthenticationScheme, JwtBearerDefaults.AuthenticationScheme)
                 .RequireAuthenticatedUser().Build();
+            opts.FallbackPolicy = signedIn;
+            // What a bare RequireAuthorization() asks for — every module's routes among them. Left as the platform's, it names
+            // no scheme and so asks the default one, the cookie: the application's own token would open an endpoint that asks for
+            // nothing and be refused by one that asks for a signed-in caller. One the application chose is its own.
+            if (IsPlatformDefault(opts.DefaultPolicy)) opts.DefaultPolicy = signedIn;
         });
         return services;
     }
+
+    /// <summary>The default policy nobody has set: an authenticated user, by whichever scheme is the default.</summary>
+    private static bool IsPlatformDefault(AuthorizationPolicy policy)
+        => policy.AuthenticationSchemes.Count == 0 && policy.Requirements is [DenyAnonymousAuthorizationRequirement];
 
     /// <summary>
     /// The one way this application's bearer tokens are validated — its own scheme, and each resource's

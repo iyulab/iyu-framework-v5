@@ -462,6 +462,11 @@ the rule that a service client never exceeds its owner (an owner holding `orders
 A code named outside the catalog, or two codes implying each other, is refused at registration.
 <!-- pinned-by: PermissionImplicationTests.A_broader_code_satisfies_the_narrower_policy_and_not_the_reverse, PermissionImplicationTests.An_owner_may_delegate_a_code_they_hold_through_implication -->
 
+**An endpoint that names no code** — `RequireAuthorization()`, or nothing at all — takes any signed-in caller: the session cookie or
+the application's own bearer token, a service client's among them. One that is for a person in a browser asks for the cookie with
+`IyuIdentityServiceCollectionExtensions.CookiePolicyName`.
+<!-- pinned-by: DefaultPolicyTests.The_applications_own_token_is_a_signed_in_caller, DefaultPolicyTests.The_session_cookie_still_is_and_nobody_is_not, DefaultPolicyTests.A_default_policy_the_application_set_first_is_kept -->
+
 **What the framework does own is the step after: opening the session.** Once the app knows which
 account it is, it names that account's subject and the framework assembles the session —
 `UserSessionService.SignInAsync(http, subject)` for the session cookie,

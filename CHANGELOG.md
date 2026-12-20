@@ -32,7 +32,18 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.Server.OData` · `Iyu.MainServer` · `Iyu.Server.GraphQL` · `Iyu.Data.SqlServer` · `Iyu.UBoard.IronHive` (versions of what they need) · `Iyu.VaultAI` (its report viewer).
+**Packages affected:** `Iyu.MainServer` (what a bare `RequireAuthorization()` accepts) · `Iyu.Server.OData` · `Iyu.Server.GraphQL` · `Iyu.Data.SqlServer` · `Iyu.UBoard.IronHive` (versions of what they need) · `Iyu.VaultAI` (its report viewer).
+
+### Fixed
+
+- **The application's own bearer token opens the modules' routes** (🔇 no build-time signal). `AddIyuIdentity` set the fallback policy to
+  the session cookie or a bearer token and left the default policy to the platform, which asks the default scheme alone — the cookie. So
+  a token that read `/odata` was answered `401` by every route that asks for a signed-in caller with `RequireAuthorization()`: the
+  conversations, forms, board and VaultAI widget routes unless a policy was named for them, and the application's own. The default
+  policy now takes both, as the fallback policy does. One the application set before calling `AddIyuIdentity`, or sets after it, is kept.
+  **Check your own endpoints:** one that relied on a bare `RequireAuthorization()` to keep tokens out — a service client's included —
+  or to redirect a browser to a sign-in page names the cookie policy instead,
+  `RequireAuthorization(IyuIdentityServiceCollectionExtensions.CookiePolicyName)`.
 
 ### Changed
 

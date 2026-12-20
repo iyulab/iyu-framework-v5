@@ -203,9 +203,9 @@ public class ResourceTokenTests
             var status = await host.BearerStatusAsync(path, token);
             Assert.True(status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden, $"{path}: {status}");
         }
-        // The control: the application's own token does pass where a bearer token may - the fallback policy and a
-        // permission's policy ("/signed-in" uses the default policy, which names the cookie scheme alone).
-        Assert.Equal(["/orders", "/whoami"], openToAppToken.Order().ToArray());
+        // The control: the application's own token does pass where a bearer token may - the fallback policy, the default
+        // policy and a permission's policy.
+        Assert.Equal(["/orders", "/signed-in", "/whoami"], openToAppToken.Order().ToArray());
     }
 
     [Fact]
