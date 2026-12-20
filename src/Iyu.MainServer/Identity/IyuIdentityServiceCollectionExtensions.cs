@@ -118,14 +118,15 @@ public static class IyuIdentityServiceCollectionExtensions
                 .AddAuthenticationSchemes(CookieAuthenticationDefaults.AuthenticationScheme)
                 .RequireAuthenticatedUser()
                 .AddRequirements(SessionCookieRequirement.Instance));
-            var signedIn = new AuthorizationPolicyBuilder(
+            opts.FallbackPolicy = new AuthorizationPolicyBuilder(
                     CookieAuthenticationDefaults.AuthenticationScheme, JwtBearerDefaults.AuthenticationScheme)
                 .RequireAuthenticatedUser().Build();
-            opts.FallbackPolicy = signedIn;
             // What a bare RequireAuthorization() asks for — every module's routes among them. Left as the platform's, it names
-            // no scheme and so asks the default one, the cookie: the application's own token would open an endpoint that asks for
-            // nothing and be refused by one that asks for a signed-in caller. One the application chose is its own.
-            if (IsPlatformDefault(opts.DefaultPolicy)) opts.DefaultPolicy = signedIn;
+            // no scheme and so asks the default one, the cookie: a person's token would open an endpoint that asks for nothing and
+            // be refused by one that asks for a signed-in caller. A service client is let in by a code, not by its owner's name
+            // (SignedInPersonRequirement). A policy the application chose is its own.
+            if (IsPlatformDefault(opts.DefaultPolicy))
+                opts.DefaultPolicy = new AuthorizationPolicyBuilder(opts.FallbackPolicy).AddRequirements(new SignedInPersonRequirement()).Build();
         });
         return services;
     }

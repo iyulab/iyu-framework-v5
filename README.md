@@ -462,10 +462,11 @@ the rule that a service client never exceeds its owner (an owner holding `orders
 A code named outside the catalog, or two codes implying each other, is refused at registration.
 <!-- pinned-by: PermissionImplicationTests.A_broader_code_satisfies_the_narrower_policy_and_not_the_reverse, PermissionImplicationTests.An_owner_may_delegate_a_code_they_hold_through_implication -->
 
-**An endpoint that names no code** — `RequireAuthorization()`, or nothing at all — takes any signed-in caller: the session cookie or
-the application's own bearer token, a service client's among them. One that is for a person in a browser asks for the cookie with
-`IyuIdentityServiceCollectionExtensions.CookiePolicyName`.
-<!-- pinned-by: DefaultPolicyTests.The_applications_own_token_is_a_signed_in_caller, DefaultPolicyTests.The_session_cookie_still_is_and_nobody_is_not, DefaultPolicyTests.A_default_policy_the_application_set_first_is_kept -->
+**An endpoint that names no code.** `RequireAuthorization()` takes a person, by the session cookie or by the application's own bearer
+token; a service client is refused with `403`, since its token names its owner and nothing there holds it to the codes it was given. One
+for a person in a browser asks for the cookie with `IyuIdentityServiceCollectionExtensions.CookiePolicyName`. An endpoint that says
+nothing at all is under the fallback policy, which takes any signed-in caller, a service client among them.
+<!-- pinned-by: DefaultPolicyTests.The_applications_own_token_is_a_signed_in_caller, DefaultPolicyTests.The_session_cookie_still_is_and_nobody_is_not, DefaultPolicyTests.A_default_policy_the_application_set_first_is_kept, DefaultPolicyTests.A_service_client_is_let_in_by_a_code_and_not_by_its_owner_s_name -->
 
 **What the framework does own is the step after: opening the session.** Once the app knows which
 account it is, it names that account's subject and the framework assembles the session —

@@ -36,13 +36,14 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ### Fixed
 
-- **The application's own bearer token opens the modules' routes** (🔇 no build-time signal). `AddIyuIdentity` set the fallback policy to
+- **A person's bearer token opens the modules' routes** (🔇 no build-time signal). `AddIyuIdentity` set the fallback policy to
   the session cookie or a bearer token and left the default policy to the platform, which asks the default scheme alone — the cookie. So
   a token that read `/odata` was answered `401` by every route that asks for a signed-in caller with `RequireAuthorization()`: the
   conversations, forms, board and VaultAI widget routes unless a policy was named for them, and the application's own. The default
-  policy now takes both, as the fallback policy does. One the application set before calling `AddIyuIdentity`, or sets after it, is kept.
-  **Check your own endpoints:** one that relied on a bare `RequireAuthorization()` to keep tokens out — a service client's included —
-  or to redirect a browser to a sign-in page names the cookie policy instead,
+  policy now takes a person by either. A service client's token is still refused there, now with `403` (it was `401`): it is let in where a
+  policy is named. A default policy the application set before calling `AddIyuIdentity`, or sets after it, is kept.
+  **Check your own endpoints:** one that relied on a bare `RequireAuthorization()` to keep people's tokens out, or to redirect a browser
+  to a sign-in page, names the cookie policy instead,
   `RequireAuthorization(IyuIdentityServiceCollectionExtensions.CookiePolicyName)`.
 
 ### Changed

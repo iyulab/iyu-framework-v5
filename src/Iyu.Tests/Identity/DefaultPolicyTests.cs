@@ -14,7 +14,7 @@ namespace Iyu.Tests.Identity;
 
 /// <summary>
 /// An endpoint that asks only for a signed-in caller (<c>RequireAuthorization()</c>, which every module's routes use unless told
-/// otherwise) takes what an endpoint that asks for nothing takes: the session cookie or the application's own bearer token.
+/// otherwise) takes a person by the session cookie or by the application's own bearer token.
 /// </summary>
 public class DefaultPolicyTests
 {
@@ -78,5 +78,41 @@ public class DefaultPolicyTests
         using var http = await WithTokenAsync(app);
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/signed-in")).StatusCode);
+    }
+
+    /// <summary>
+    /// A service client acts in its owner's name with the codes it was given and no others. An endpoint that names no code has nothing to
+    /// hold it to — the owner's conversations, the owner's password — so it is let in only where something is asked for by name.
+    /// </summary>
+    [Fact]
+    public async Task A_service_client_is_let_in_by_a_code_and_not_by_its_owner_s_name()
+    {
+        var store = new FakeIdentityStore();
+        var owner = store.AddUser("owner", "Owner", perms: ["orders.read"]);
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton<IServiceClientStore>(store);
+        builder.Services.AddSingleton(store.Claims);
+        builder.Services.AddIyuIdentity(new IdentityTokenOptions { SigningKey = new string('k', 32) }, permissionCatalog: ["orders.read"]);
+        builder.Services.AddIyuServiceClients();
+        await using var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapGet("/signed-in", () => "in").RequireAuthorization();
+        app.MapGet("/orders", () => "orders").RequireAuthorization("orders.read");
+        // A group that asks for a signed-in caller, and an endpoint in it that asks for a code.
+        app.MapGroup("/group").RequireAuthorization().MapGet("/orders", () => "orders").RequireAuthorization("orders.read");
+        await app.StartAsync();
+
+        var (clientId, secret, hash) = ServiceClientSecrets.Generate();
+        store.AddClient(clientId, hash, owner, expiresAt: null, perms: ["orders.read"]);
+        await using var scope = app.Services.CreateAsyncScope();
+        var issued = await scope.ServiceProvider.GetRequiredService<ServiceClientTokenService>().IssueClientCredentialsAsync(clientId, secret, default);
+        using var http = app.GetTestServer().CreateClient();
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", issued.AccessToken);
+
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/orders")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/group/orders")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/signed-in")).StatusCode);
     }
 }
