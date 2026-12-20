@@ -103,6 +103,7 @@ public class ResourceTokenTests
         var accounts = new FakeUserClaimsSource();
         accounts.Set(Account, "orders.read");
         accounts.Set("u2");
+        accounts.Set("u3", "orders.read");
 
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -127,6 +128,8 @@ public class ResourceTokenTests
         app.MapGet("/orders", () => "orders").RequireAuthorization("orders.read");
         app.MapGet("/signed-in", () => "any").RequireAuthorization();
         app.MapGet("/cookie-only", () => "cookie").RequireAuthorization(IyuIdentityServiceCollectionExtensions.CookiePolicyName);
+        app.MapGet("/both", () => "both").RequireAuthorization(IyuIdentityServiceCollectionExtensions.CookiePolicyName)
+            .RequireAuthorization(IyuTokenResource.PolicyFor(Resource)).RequireAuthorization("orders.read");
 
         // The resource's own group.
         var resource = app.MapGroup("/resource").RequireAuthorization(IyuTokenResource.PolicyFor(Resource));
@@ -272,6 +275,33 @@ public class ResourceTokenTests
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", without);
         using var response = await host.Http.SendAsync(request);
         Assert.NotEqual(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    /// <summary>
+    /// An endpoint that asks for the session cookie and for the resource's token asks for both, of one person, who meets the endpoint's
+    /// other policies.
+    /// </summary>
+    [Fact]
+    public async Task An_endpoint_that_asks_for_the_session_cookie_too_takes_the_two_together()
+    {
+        await using var host = await StartAsync();
+        var cookies = await host.SignInAsync();
+        var token = await host.ResourceTokenAsync(cookies);
+        async Task<HttpStatusCode> WithBothAsync(string cookie)
+        {
+            using var request = With(HttpMethod.Get, "/both", cookie);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var response = await host.Http.SendAsync(request);
+            return response.StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.OK, await WithBothAsync(cookies));
+        Assert.NotEqual(HttpStatusCode.OK, await host.BearerStatusAsync("/both", token));
+        Assert.NotEqual(HttpStatusCode.OK, await host.CookieStatusAsync("/both", cookies));
+        // Another account's cookie beside the token: that account does not hold the permission.
+        Assert.Equal(HttpStatusCode.Forbidden, await WithBothAsync(await host.SignInAsync("u2")));
+        // One that does hold it is still somebody else: whom would the endpoint act for?
+        Assert.Equal(HttpStatusCode.Forbidden, await WithBothAsync(await host.SignInAsync("u3")));
     }
 
     [Fact]

@@ -8,8 +8,8 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Iyu.MainServer.Identity;
 
 /// <summary>
-/// Met only by a request that carries a valid session cookie whose person meets every other authorization requirement
-/// the endpoint carries — what <see cref="IyuIdentityServiceCollectionExtensions.CookiePolicyName"/> requires.
+/// Met only by a request that carries a valid session cookie whose person meets the endpoint's other authorization
+/// requirements, those that name a credential aside (<see cref="EndpointRequirements"/>) — what <see cref="IyuIdentityServiceCollectionExtensions.CookiePolicyName"/> requires.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -39,7 +39,7 @@ internal sealed class SessionCookieRequirement : AuthorizationHandler<SessionCoo
     {
         if (context.Resource is not HttpContext http) return;
         var session = await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-        if (session.Succeeded && await EndpointRequirements.MetByAsync(http, session.Principal!, r => r is SessionCookieRequirement))
+        if (session.Succeeded && await EndpointRequirements.MetByAsync(http, session.Principal!))
             context.Succeed(requirement);
     }
 

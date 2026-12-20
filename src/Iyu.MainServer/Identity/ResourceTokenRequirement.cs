@@ -6,7 +6,7 @@ namespace Iyu.MainServer.Identity;
 
 /// <summary>
 /// Met only by a request whose token for the resource (<see cref="IyuTokenResource.PolicyFor"/>) is valid and whose person
-/// alone meets every other authorization requirement the endpoint carries.
+/// alone meets the endpoint's other authorization requirements, those that name a credential aside (<see cref="EndpointRequirements"/>).
 /// </summary>
 /// <remarks>
 /// The policy names the resource's scheme, but when an endpoint carries another policy too — a permission's, which lists
@@ -24,7 +24,7 @@ internal sealed class ResourceTokenRequirementHandler : AuthorizationHandler<Res
     {
         if (context.Resource is not HttpContext http) return;
         var token = await http.AuthenticateAsync(requirement.Scheme);
-        if (token.Succeeded && await EndpointRequirements.MetByAsync(http, token.Principal!, r => r is ResourceTokenRequirement))
+        if (token.Succeeded && await EndpointRequirements.MetByAsync(http, token.Principal!))
             context.Succeed(requirement);
     }
 }

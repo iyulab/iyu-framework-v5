@@ -32,6 +32,16 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.MainServer` (an endpoint that asks for the session cookie and for a resource's token).
+
+### Fixed
+
+- **An endpoint that carries both the session cookie's policy and a resource's no longer ends the process.** With
+  `RequireAuthorization` naming `IyuIdentityServiceCollectionExtensions.CookiePolicyName` and `IyuTokenResource.PolicyFor(…)` on one
+  endpoint — a route group's and the endpoint's own, for instance — a request that carried a valid cookie and a valid token for the
+  resource overflowed the stack: the two requirements asked each other without end. Such an endpoint now takes a request that carries
+  both, of the same person, who must meet its other policies.
+
 ## [0.65.1] - 2026-12-20
 
 **Packages affected:** `Iyu.MainServer` (which policies let a service client in beside a bare `RequireAuthorization()`).
