@@ -32,6 +32,8 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+## [0.65.2] - 2026-12-20
+
 **Packages affected:** `Iyu.MainServer` (an endpoint that asks for the session cookie and for a resource's token).
 
 ### Fixed
