@@ -12,6 +12,8 @@ move theirs. The other `Iyu.*` packages share one number among themselves (see t
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
 ### Added
 
 - **Letting an error through with a reason**: a target marks an error `Approvable`, and `ApproveAsync(jobId, issues, reason, userId)` makes its
