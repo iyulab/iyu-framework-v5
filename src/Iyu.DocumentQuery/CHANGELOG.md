@@ -5,6 +5,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `Iyu.DocumentQuery.FluxIndex` depends on FluxIndex 0.114.0 (was 0.113.0). Its tables may now live in a schema other than `public`.
+- The README says what a change of embedding model needs when `AutoMigrate` is off.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added

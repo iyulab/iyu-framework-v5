@@ -26,7 +26,8 @@ public sealed class FluxIndexDocumentQueryOptions
 
     /// <summary>
     /// Whether FluxIndex creates its tables. Default true. Turn it off when a schema tool owns the database; FluxIndex then expects the
-    /// tables to exist.
+    /// tables to exist. A change of embedding model needs one more, whose name depends on the model: until the schema's owner has made it,
+    /// the reconcile is skipped with an exception that names it, and search stays closed.
     /// </summary>
     public bool AutoMigrate { get; set; } = true;
 
