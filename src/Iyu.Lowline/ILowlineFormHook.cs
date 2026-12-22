@@ -58,7 +58,8 @@ public interface ILowlineFormHook
 
     /// <summary>
     /// Which of the settled records a proposal rests on <paramref name="user"/> may know of. The engine can say that a
-    /// suggestion rests on a record like this one, by that record's id; records that learn together are not always open to the
+    /// suggestion rests on a record like this one, by that record's id, and which record settled the suggested value under
+    /// another field's value last; records that learn together are not always open to the
     /// same people, and only the application knows who may see which. An id left out of the answer is taken out of the proposal
     /// before it leaves the server; the suggestion and the rest of what it rests on stay. The default names none.
     /// </summary>

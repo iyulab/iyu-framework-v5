@@ -2736,11 +2736,11 @@ stay as the engine's host writes them. A choice out of use is never named.
 <!-- pinned-by: IyuLowlineEndpointTests.Propose_takes_the_values_the_hook_makes_and_names_the_suggestion_by_the_screens_key_and_name, IyuLowlineEndpointTests.A_choice_out_of_use_is_never_suggested_and_never_named, IyuLowlineEndpointTests.The_values_are_not_made_for_a_record_the_hook_does_not_open -->
 
 **The records a suggestion rests on.** A suggestion made from a settled record like the one being written says which record, by
-its id in `basis`. Records that learn together are not always open to the same people, so the id leaves the server only when the
+its `id` in `basis`; one that rests on another field's value names the record that settled it there last, in `record`. Records that learn together are not always open to the same people, so either id leaves the server only when the
 hook's `ViewableRecordsAsync(recordIds, context, user, ct)` names it: it is asked once per proposal, with every id the proposals
-name, and only when there is one. The default names none — the suggestion and its similarity stay, the id is `null`. Implement it
+name, and only when there is one. The default names none — the suggestion and its similarity stay, both ids are `null`. Implement it
 (one query over the ids) when your screen links to the record.
-<!-- pinned-by: IyuLowlineNamedRecordsTests.A_record_the_hook_does_not_name_is_left_out_and_the_suggestion_stays, IyuLowlineNamedRecordsTests.A_record_the_hook_names_keeps_its_id_and_the_others_lose_theirs -->
+<!-- pinned-by: IyuLowlineNamedRecordsTests.A_record_the_hook_does_not_name_is_left_out_and_the_suggestion_stays, IyuLowlineNamedRecordsTests.A_record_the_hook_names_keeps_its_id_and_the_others_lose_theirs, IyuLowlineNamedRecordsTests.A_record_behind_a_value_leaves_only_when_the_hook_names_it -->
 
 **Proposing without the route.** `IyuLowlineProposeService.ProposeAsync(form, recordId, values, user)` (scoped) is for a host
 that calls the engine from a route of its own, with values it derived itself; the route calls `ProposeRequestedAsync`, which is

@@ -196,15 +196,15 @@ public sealed class IyuLowlineProposeService(
         return new(IyuLowlineProposeStatus.Proposed, shown, Choices: context.Choices);
     }
 
-    /// <summary>The settled records the proposals name in what they rest on.</summary>
+    /// <summary>The settled records the proposals name in what they rest on: one like the record asked about, or the one that
+    /// settled the suggested value under another field's value last.</summary>
     internal static IReadOnlySet<string> RecordsNamed(IReadOnlyList<Proposal> proposals) =>
-        proposals.SelectMany(p => p.Basis).Select(b => b.Id).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        proposals.SelectMany(p => p.Basis).SelectMany(b => new[] { b.Id, b.Record }).OfType<string>().ToHashSet(StringComparer.Ordinal);
 
     /// <summary>The proposals with every record id outside <paramref name="viewable"/> taken out of what they rest on.</summary>
-    internal static IReadOnlyList<Proposal> NamingOnly(IReadOnlyList<Proposal> proposals, IReadOnlySet<string> viewable) =>
-        proposals
-            .Select(p => p.Basis.Any(b => b.Id is { } id && !viewable.Contains(id))
-                ? p with { Basis = p.Basis.Select(b => b.Id is { } id && !viewable.Contains(id) ? b with { Id = null } : b).ToList() }
-                : p)
-            .ToList();
+    internal static IReadOnlyList<Proposal> NamingOnly(IReadOnlyList<Proposal> proposals, IReadOnlySet<string> viewable)
+    {
+        string? Known(string? id) => id is not null && viewable.Contains(id) ? id : null;
+        return [.. proposals.Select(p => p with { Basis = [.. p.Basis.Select(b => b with { Id = Known(b.Id), Record = Known(b.Record) })] })];
+    }
 }

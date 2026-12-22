@@ -15,6 +15,19 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+### Changed
+
+- **The engine is `Lowline` 0.17.0** (from 0.16.0) (🔇 no build-time signal). **Before you deploy**: while a host on this
+  version and one on an earlier version share a store, the earlier one fails every proposal, because it cannot read the
+  tuning this one stores — replace all of them together rather than one after another. Before going back to an earlier
+  version, delete the stored tunings; the engine chooses them again. From this version on, neither is needed.
+- A suggestion that rests on another field's value names the record that settled it there last: `record` beside `field` and
+  `value` in a proposal's `basis`. It leaves the server only when the form's hook names that record in
+  `ViewableRecordsAsync`, as the `id` of a record like the one being written does; the default names none, and then it is
+  `null`. A hook that implements the method is now asked for more proposals and with more ids — answer it from one query.
+- Thresholds are chosen again when the settlements of one field that teach grew or shrank by a tenth, though the number of
+  records stayed.
+
 ## [0.56.0] - 2026-12-20
 
 ### Changed

@@ -18,8 +18,12 @@ public sealed class IyuLowlineNamedRecordsTests : IAsyncLifetime
     private const string TicketForm =
         """{"form":{"fields":[{"name":"note","kind":"text"},{"name":"team","kind":"choice","choices":["printing","network"]}]}}""";
 
+    private const string DeviceForm =
+        """{"form":{"fields":[{"name":"note","kind":"choice","choices":["printer","router"]},{"name":"team","kind":"choice","choices":["printing","network"]}]}}""";
+
     private readonly string _file = Path.Combine(Path.GetTempPath(), $"iyu-lowline-{Guid.NewGuid():N}.db");
     private readonly TicketHook _hook = new();
+    private readonly TicketHook _devices = new("device");
     private ServiceProvider _provider = null!;
 
     public async Task InitializeAsync()
@@ -27,8 +31,13 @@ public sealed class IyuLowlineNamedRecordsTests : IAsyncLifetime
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddDbContext<LowlineTestDb>(o => o.UseSqlite($"Data Source={_file}"));
-        services.AddIyuLowline<LowlineTestDb, LowlineTestRecord, LowlineTestTuning>(o => o.Engine.Form("ticket", TicketForm));
+        services.AddIyuLowline<LowlineTestDb, LowlineTestRecord, LowlineTestTuning>(o =>
+        {
+            o.Engine.Form("ticket", TicketForm);
+            o.Engine.Form("device", DeviceForm);
+        });
         services.AddScoped<ILowlineFormHook>(_ => _hook);
+        services.AddScoped<ILowlineFormHook>(_ => _devices);
         _provider = services.BuildServiceProvider(validateScopes: true);
         await using var scope = _provider.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<LowlineTestDb>().Database.EnsureCreated();
@@ -89,15 +98,43 @@ public sealed class IyuLowlineNamedRecordsTests : IAsyncLifetime
         Assert.Equal([known], proposal.Basis.Select(b => b.Id).OfType<string>().Distinct());
     }
 
+    /// <summary>A suggestion that rests on another field's value names the record that settled it there last.</summary>
+    [Fact]
+    public async Task A_record_behind_a_value_leaves_only_when_the_hook_names_it()
+    {
+        await using var scope = _provider.CreateAsyncScope();
+        var settle = scope.ServiceProvider.GetRequiredService<IyuLowlineSettleService>();
+        for (var i = 0; i < 60; i++)
+        {
+            _devices.Rows[$"d{i}"] = i % 2 == 0 ? ("printer", "printing") : ("router", "network");
+            Assert.True((await settle.SettleAsync("device", $"d{i}", draft: null, Alice)).Settled);
+        }
+        await _provider.GetRequiredService<LowlineForms>().WhenTunedAsync(new LowlineScope("device", "plant-a"));
+        var propose = scope.ServiceProvider.GetRequiredService<IyuLowlineProposeService>();
+        async Task<Proposal> Team() => (await propose.ProposeAsync(
+            "device", "new", new Dictionary<string, FieldValue> { ["note"] = "printer" }, Alice)).Proposals!.Single(p => p.Field == "team");
+
+        var hidden = await Team();
+
+        Assert.Equal("printing", hidden.Suggestion?.Value);
+        Assert.Contains(hidden.Basis, b => b is { Kind: "value", Field: "note", Value: "printer" });
+        Assert.All(hidden.Basis, b => Assert.Null(b.Record));
+        var named = Assert.Single(_devices.Asked.Single());
+        Assert.Equal("printer", _devices.Rows[named].Note);
+
+        _devices.Viewable = [named];
+        Assert.Contains((await Team()).Basis, b => b.Kind == "value" && b.Record == named);
+    }
+
     /// <summary>
     /// The filter knows the basis by its members. One the engine adds may carry a record id of its own, so a new engine
     /// version stops here until someone has looked.
     /// </summary>
     [Fact]
     public void Every_member_of_a_basis_is_one_the_filter_was_written_for() =>
-        Assert.Equal(["Field", "Id", "Kind", "Similarity", "Value"], typeof(Basis).GetProperties().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["Field", "Id", "Kind", "Record", "Similarity", "Value"], typeof(Basis).GetProperties().Select(p => p.Name).Order(StringComparer.Ordinal));
 
-    private sealed class TicketHook : ILowlineFormHook
+    private sealed class TicketHook(string form = "ticket") : ILowlineFormHook
     {
         public Dictionary<string, (string Note, string Team)> Rows { get; } = [];
 
@@ -106,7 +143,7 @@ public sealed class IyuLowlineNamedRecordsTests : IAsyncLifetime
 
         public List<IReadOnlySet<string>> Asked { get; } = [];
 
-        public string Form => "ticket";
+        public string Form => form;
 
         public Task<LowlineFormContext?> OpenAsync(string recordId, ClaimsPrincipal user, CancellationToken cancellationToken) =>
             Task.FromResult<LowlineFormContext?>(new("plant-a"));
