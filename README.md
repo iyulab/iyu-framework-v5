@@ -3502,12 +3502,17 @@ await imports.RevertAsync(job.Id, user);   // later, if the upload was wrong: un
   `DbContext` (register it scoped — the committer's transaction runs on the same context), saving as often as it likes; the
   committer watches the context save and records every entity added, changed or deleted, with its key, its values before and
   after (as the database stored them), and its concurrency token. A revert checks each record against the token when it has one, and against every value the
-  commit wrote when it does not, inside a serializable transaction so nothing changes between the check and the undo. Writes
-  that bypass the change tracker (`ExecuteUpdate`, raw SQL) are not seen and cannot be reverted; putting back a deleted record
-  re-inserts its key, which a database-generated key column may refuse.
+  commit wrote when it does not, inside a serializable transaction so nothing changes between the check and the undo. Records
+  the database deletes, or whose reference it empties, along with one the target deletes are recorded too, as the model declares the
+  reference. Writes that bypass the change tracker (`ExecuteUpdate`, raw SQL), and what a trigger does to other records, are not seen
+  and cannot be reverted; putting back a deleted record
+  re-inserts its key, which a database-generated key column may refuse. A write the record cannot hold — an owned type, a many-to-many
+  link without a class of its own, an entity with complex properties — refuses the commit with `not_revertible`.
 - **Failures keep the job.** A target that refuses a row on write, or throws, leaves nothing written and the job back where it
   was, with the issue on the row (or a `failed` issue on the job, whose message does not carry the exception — that goes to the
-  host log). The next attempt clears a `failed` issue; an issue of the target's own, on a row or on the job (row 0), is cleared by the
+  host log). A validation that throws leaves the job `Validated` with `validation_failed`, and it cannot be committed until
+  `RevalidateAsync` goes through. Your `DbContext` may retry on failure (`EnableRetryOnFailure`): the target's write is then run again from
+  the start, so keep effects outside the database out of it. The next attempt clears a `failed` issue; an issue of the target's own, on a row or on the job (row 0), is cleared by the
   next validation.
 - **Input is bounded.** `MaxRows` (default 50,000), `MaxInputChars` (64 million) and `MaxColumns` (1,000) are enforced while
   reading, not after — one enormous row or a quote that never closes stops at the limit; `CsvTable` reads RFC 4180 csv and a

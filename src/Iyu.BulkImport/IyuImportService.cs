@@ -224,7 +224,7 @@ public sealed class IyuImportService
         var row = rows.FirstOrDefault(r => r.Number == rowNumber)
             ?? throw new ArgumentException($"The job has no row {rowNumber}.", nameof(rowNumber));
 
-        var merged = new Dictionary<string, string?>(row.Raw, StringComparer.OrdinalIgnoreCase);
+        var merged = new Dictionary<string, string?>(OfTemplate(template, row.Raw), StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in raw)
             merged[key] = value;
         var restaged = ImportStager.Restage(template, rowNumber, merged, await RulesAsync(template, cancellationToken));
@@ -264,25 +264,38 @@ public sealed class IyuImportService
 
     private async Task ValidateAsync(ImportJob job, CancellationToken cancellationToken)
     {
-        var template = await _templates.FindAsync(job.TemplateKey, job.TemplateVersion, cancellationToken);
-        if (template is null)
+        var stored = await _store.RowsAsync(job.Id, cancellationToken);
+        List<ImportRow> rows;
+        IReadOnlyList<ImportIssue> issues = [];
+        try
         {
-            var stopped = Next(job, ImportJobState.Validated) with { JobIssues = [.. OfLayout(job.JobIssues), TemplateMissing(job)] };
-            await _store.TryUpdateAsync(stopped, job.Version, null, cancellationToken);
+            var template = await _templates.FindAsync(job.TemplateKey, job.TemplateVersion, cancellationToken);
+            if (template is null)
+            {
+                await StopAsync(TemplateMissing(job));
+                return;
+            }
+            var rules = await RulesAsync(template, cancellationToken);
+            // Converted again from the raw text: rules may have changed since the upload, and the conversion is the same function.
+            rows = stored.Select(r => ImportStager.Restage(template, r.Number, OfTemplate(template, r.Raw), rules)).ToList();
+
+            var clean = rows.Where(r => !r.HasErrors).ToList();
+            if (clean.Count > 0)
+            {
+                issues = await Target(template.Target).ValidateAsync(new(job, template), clean, cancellationToken);
+                rows = AttachIssues(rows, issues);
+            }
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Left as it was, the job would be taken again after every lease and no person could correct or discard it.
+            _logger.LogError(ex, "Import job {JobId} could not be validated.", job.Id);
+            await StopAsync(new(0, null, ImportIssueSeverity.Error, ImportIssueCodes.ValidationFailed, "The validation failed. The host log has the cause."));
             return;
         }
-        var rules = await RulesAsync(template, cancellationToken);
-        // Converted again from the raw text: rules may have changed since the upload, and the conversion is the same function.
-        var stored = await _store.RowsAsync(job.Id, cancellationToken);
-        var rows = stored.Select(r => ImportStager.Restage(template, r.Number, r.Raw, rules)).ToList();
 
-        var clean = rows.Where(r => !r.HasErrors).ToList();
-        IReadOnlyList<ImportIssue> issues = [];
-        if (clean.Count > 0)
-        {
-            issues = await Target(template.Target).ValidateAsync(new(job, template), clean, cancellationToken);
-            rows = AttachIssues(rows, issues);
-        }
+        Task<bool> StopAsync(ImportIssue why) => _store.TryUpdateAsync(
+            Next(job, ImportJobState.Validated) with { JobIssues = [.. OfLayout(job.JobIssues), why] }, job.Version, null, cancellationToken);
 
         var validated = Next(job, ImportJobState.Validated) with
         {
@@ -309,7 +322,7 @@ public sealed class IyuImportService
                 : await _committer.CommitAsync(job, committed, job.ExcludeErrorRows ? [.. rows.Where(r => !r.HasErrors)] : rows,
                     Target(template.Target), new(job, template), cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)   // a timeout of the target's own is a failure too
         {
             _logger.LogError(ex, "Import job {JobId} failed to commit; it is back to validated.", job.Id);
             outcome = new(ImportWorkResult.Refused, [new(0, null, ImportIssueSeverity.Error, ImportIssueCodes.Failed, "The commit failed; nothing was written. The host log has the cause.")]);
@@ -342,7 +355,7 @@ public sealed class IyuImportService
             var target = job.Target ?? (await TemplateOfAsync(job, cancellationToken)).Target;
             outcome = await _committer.RevertAsync(job, reverted, effects, Target(target), cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             _logger.LogError(ex, "Import job {JobId} failed to revert; it is back to committed.", job.Id);
             outcome = new(ImportWorkResult.Refused, [new(0, null, ImportIssueSeverity.Error, ImportIssueCodes.Failed, "The revert failed; nothing was undone. The host log has the cause.")]);
@@ -385,6 +398,11 @@ public sealed class IyuImportService
 
     private static ImportJob Next(ImportJob job, ImportJobState state) =>
         job with { State = state, Version = job.Version + 1, LeaseOwner = null, LeaseUntil = null };
+
+    /// <summary>The stored text of the columns the template has: one it lost since the upload is passed over.</summary>
+    private static Dictionary<string, string?> OfTemplate(ImportTemplate template, IReadOnlyDictionary<string, string?> raw) =>
+        raw.Where(kv => template.Columns.Any(c => string.Equals(c.Key, kv.Key, StringComparison.OrdinalIgnoreCase)))
+            .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
 
     private static bool SaysTheSame(ImportRow a, ImportRow b) =>
         a.Issues.SequenceEqual(b.Issues) && a.Values.Count == b.Values.Count

@@ -202,13 +202,14 @@ internal sealed class ItemTarget(MemoryData data) : IImportTarget
     public string? FailOnWriteCode { get; set; }
     public Exception? Throw { get; set; }
     public ImportIssue? Validation { get; set; }
+    public Exception? ThrowOnValidate { get; set; }
     public ImportIssue? Writing { get; set; }
     public ImportIssue? Reverting { get; set; }
     public ImportTemplate? WrittenWith { get; private set; }
     public int Writes { get; private set; }
 
     public Task<IReadOnlyList<ImportIssue>> ValidateAsync(ImportTargetContext context, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<ImportIssue>>(rows
+        ThrowOnValidate is not null ? throw ThrowOnValidate : Task.FromResult<IReadOnlyList<ImportIssue>>(rows
             .Where(r => r.Get<string>("code") == ForbiddenCode)
             .Select(r => new ImportIssue(r.Number, "code", ImportIssueSeverity.Error, "forbidden", "This code cannot be imported."))
             .Concat(Validation is null ? [] : [Validation])

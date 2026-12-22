@@ -78,15 +78,14 @@ public sealed class EFImportJobStore<TContext>(TContext db, ImportTemplateCatalo
         ImportJob job, long expectedVersion, IReadOnlyList<ImportRow>? rows = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(job);
-        var own = db.Database.CurrentTransaction is null && rows is { Count: > 0 }
-            ? await db.Database.BeginTransactionAsync(cancellationToken)
-            : null;
-        try
+        if (rows is not { Count: > 0 })
+            return await ImportRows.TryWriteJobAsync(db, job, expectedVersion, cancellationToken);
+        return await InTransactionAsync(async ct =>
         {
-            if (!await ImportRows.TryWriteJobAsync(db, job, expectedVersion, cancellationToken))
+            if (!await ImportRows.TryWriteJobAsync(db, job, expectedVersion, ct))
                 return false;
 
-            foreach (var row in rows ?? [])
+            foreach (var row in rows)
             {
                 var r = ImportRows.ToRow(job.Id, row);
                 await db.Set<IyuImportRowRow>()
@@ -95,18 +94,28 @@ public sealed class EFImportJobStore<TContext>(TContext db, ImportTemplateCatalo
                         .SetProperty(x => x.Raw, r.Raw)
                         .SetProperty(x => x.Values, r.Values)
                         .SetProperty(x => x.Issues, r.Issues)
-                        .SetProperty(x => x.HasErrors, r.HasErrors), cancellationToken);
+                        .SetProperty(x => x.HasErrors, r.HasErrors), ct);
             }
-
-            if (own is not null)
-                await own.CommitAsync(cancellationToken);
             return true;
-        }
-        finally
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Runs the work inside the caller's transaction when there is one, and otherwise in one of its own, kept when the work says so.
+    /// Through the context's execution strategy, without which a context that retries does not take a transaction.
+    /// </summary>
+    private async Task<bool> InTransactionAsync(Func<CancellationToken, Task<bool>> work, CancellationToken cancellationToken)
+    {
+        if (db.Database.CurrentTransaction is not null)
+            return await work(cancellationToken);
+        return await db.Database.CreateExecutionStrategy().ExecuteAsync(async ct =>
         {
-            if (own is not null)
-                await own.DisposeAsync();
-        }
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            if (!await work(ct))
+                return false;
+            await transaction.CommitAsync(ct);
+            return true;
+        }, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -122,26 +131,24 @@ public sealed class EFImportJobStore<TContext>(TContext db, ImportTemplateCatalo
     {
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(rows);
-        var own = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(cancellationToken) : null;
         var rowRows = rows.Select(r => ImportRows.ToRow(job.Id, r)).ToList();
-        try
+        return await InTransactionAsync(async ct =>
         {
-            if (!await ImportRows.TryWriteJobAsync(db, job, expectedVersion, cancellationToken))
-                return false;
-            await db.Set<IyuImportRowRow>().Where(r => r.JobId == job.Id).ExecuteDeleteAsync(cancellationToken);
-            db.Set<IyuImportRowRow>().AddRange(rowRows);
-            await db.SaveChangesAsync(cancellationToken);
-            if (own is not null)
-                await own.CommitAsync(cancellationToken);
-            return true;
-        }
-        finally
-        {
-            foreach (var row in rowRows)
-                db.Entry(row).State = EntityState.Detached;
-            if (own is not null)
-                await own.DisposeAsync();
-        }
+            try
+            {
+                if (!await ImportRows.TryWriteJobAsync(db, job, expectedVersion, ct))
+                    return false;
+                await db.Set<IyuImportRowRow>().Where(r => r.JobId == job.Id).ExecuteDeleteAsync(ct);
+                db.Set<IyuImportRowRow>().AddRange(rowRows);
+                await db.SaveChangesAsync(ct);
+                return true;
+            }
+            finally
+            {
+                foreach (var row in rowRows)
+                    db.Entry(row).State = EntityState.Detached;
+            }
+        }, cancellationToken);
     }
 
     /// <inheritdoc />

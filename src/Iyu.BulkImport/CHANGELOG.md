@@ -40,6 +40,11 @@ Raise the three packages together.
   does not take is refused with the new code `mapping`.
 - 🔇 no build-time signal: an input whose headers are not in the template's row, but in one of the first 20, is staged from there with
   a `header_moved` warning.
+- 🔇 no build-time signal: a commit whose target writes an owned type, a many-to-many link without a class of its own, or an entity with
+  complex properties is refused with a `not_revertible` issue. It was committed, and its revert failed or left those values as they
+  were while the job said reverted. Give such a link a class, or map those values as columns of the entity.
+- 🔇 no build-time signal: a revert is refused (`changed_since_commit`) when a record written since refers, by a cascading or an emptied
+  reference, to one the revert would remove. The database deleted that record, or emptied its reference, without a word.
 - An input that names no column of a template without required columns is refused as `no_header`; it became rows without a value.
 
 ### Fixed
@@ -51,6 +56,17 @@ Raise the three packages together.
 - A validation wrote every row of the job back, one statement each, also when nothing about it had changed,
   and a revert read every record with a query of its own. For 3,000 rows that was about a minute each; the validation writes only the
   rows it changed, and the revert reads the records in groups.
+- **A revert of a record the target changed without reading it restored the wrong values.** `db.Update(new Item { … })` recorded the new
+  values as the ones before, and `db.Remove(new Item { Id = … })` recorded defaults; the revert wrote those and the job said reverted.
+  The values before are read from the database now. 🔇 no build-time signal. A job already committed that way keeps what it recorded:
+  do not revert it.
+- Records the database deletes, or whose reference it empties, along with one the target deletes were not recorded and did not come
+  back with a revert.
+- Every commit, revert and mapping failed on a context that retries (`EnableRetryOnFailure`), and so did a validation that changed a row.
+- A validation that threw left the job `Validating` for good, taken again after every lease. The job is `Validated` with a
+  `validation_failed` issue, which blocks the commit, until it is validated again. The same goes for a job staged before its
+  template lost a column: that column is passed over.
+- A timeout inside the target (`TaskCanceledException`) left the job `Committing` or `Reverting`; it is a failure like any other now.
 - A job whose template is not declared any more was taken by the worker again and again. It stops with a `template_missing` issue.
 
 ## [0.3.0] - 2026-12-20

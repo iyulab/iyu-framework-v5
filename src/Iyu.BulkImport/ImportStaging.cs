@@ -54,6 +54,12 @@ public static class ImportIssueCodes
     /// <summary>The commit or revert failed for a reason outside the rows (the message says which).</summary>
     public const string Failed = "failed";
 
+    /// <summary>The validation did not finish: the target, the value rules or the templates failed. The job waits until it is validated again.</summary>
+    public const string ValidationFailed = "validation_failed";
+
+    /// <summary>The target wrote something a revert could not undo, so the commit was refused (the message says what).</summary>
+    public const string NotRevertible = "not_revertible";
+
     /// <summary>Whether the code is about the input's layout, and so lasts as long as the layout does.</summary>
     internal static bool IsOfLayout(string code) =>
         code is MissingColumn or DuplicateColumn or UnknownColumn or NoHeader or NoRows or HeaderMoved;

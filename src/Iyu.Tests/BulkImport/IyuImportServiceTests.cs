@@ -538,6 +538,61 @@ public class IyuImportServiceTests
     }
 
     [Fact]
+    public async Task A_validation_that_fails_stops_the_job_where_it_can_be_validated_again_or_discarded()
+    {
+        var service = Service();
+        _target.ThrowOnValidate = new InvalidOperationException("secret detail");
+
+        var job = await StagedAndValidated(service, ["A", "Apple"]);
+
+        Assert.Equal((ImportJobState.Validated, false, false), (job.State, job.CanCommit, job.CanCommitWithoutErrorRows));
+        var issue = Assert.Single(job.JobIssues);
+        Assert.Equal(ImportIssueCodes.ValidationFailed, issue.Code);
+        Assert.DoesNotContain("secret", issue.Message);
+        Assert.False(await service.ProcessNextAsync());
+
+        _target.ThrowOnValidate = null;
+        Assert.Null((await service.RevalidateAsync(job.Id)).Refusal);
+        await Drain(service);
+        job = (await service.FindAsync(job.Id))!;
+        Assert.True(job.CanCommit);
+        Assert.Empty(job.JobIssues);
+    }
+
+    [Fact]
+    public async Task A_timeout_of_the_targets_own_is_a_failed_commit_and_not_a_stopped_worker()
+    {
+        var service = Service();
+        var job = await StagedAndValidated(service, ["A", "Apple"]);
+        _target.Throw = new TaskCanceledException("timeout");
+        await service.CommitAsync(job.Id);
+
+        Assert.True(await service.ProcessNextAsync());
+
+        job = (await service.FindAsync(job.Id))!;
+        Assert.Equal(ImportJobState.Validated, job.State);
+        Assert.Equal(ImportIssueCodes.Failed, Assert.Single(job.JobIssues).Code);
+    }
+
+    [Fact]
+    public async Task A_job_staged_before_its_template_lost_a_column_is_validated_and_edited_without_it()
+    {
+        var service = SourceService();
+        _source.Add("1", new("code", "Code", Required: true), new("name", "Name"));
+        var job = await service.StageAsync("lists", [["Code", "Name"], ["A", "Apple"]]);
+        await Drain(service);
+        _source.Versions.Clear();
+        _source.Add("1", new ImportColumn("code", "Code", Required: true));
+
+        await service.RevalidateAsync(job.Id);
+        await Drain(service);
+
+        Assert.True((await service.FindAsync(job.Id))!.CanCommit);
+        Assert.Null((await service.EditRowAsync(job.Id, 2, new Dictionary<string, string?> { ["code"] = "B" })).Refusal);
+        Assert.Equal("B", Assert.Single(await service.RowsAsync(job.Id)).Get<string>("code"));
+    }
+
+    [Fact]
     public async Task Hosted_worker_works_the_queue()
     {
         var services = new ServiceCollection().AddLogging();
