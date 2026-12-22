@@ -8,7 +8,7 @@ public enum ImportIssueSeverity
     /// <summary>The row can still be committed; a person may want to look.</summary>
     Warning,
 
-    /// <summary>The row cannot be committed until it is fixed; the job only without it.</summary>
+    /// <summary>The row cannot be committed until it is fixed or the issue is approved; the job only without it.</summary>
     Error,
 }
 
@@ -71,7 +71,31 @@ public static class ImportIssueCodes
 /// <param name="Severity">Whether it blocks the commit.</param>
 /// <param name="Code">A stable code (<see cref="ImportIssueCodes"/>, or the target's own).</param>
 /// <param name="Message">What a person reads.</param>
-public sealed record ImportIssue(int Row, string? Column, ImportIssueSeverity Severity, string Code, string Message);
+public sealed record ImportIssue(int Row, string? Column, ImportIssueSeverity Severity, string Code, string Message)
+{
+    /// <summary>
+    /// Whether a person may let the row through in spite of this error, with a reason (<see cref="IyuImportService.ApproveAsync"/>).
+    /// Set by the target on an error that is a rule of the business rather than a value it could not write.
+    /// </summary>
+    public bool Approvable { get; init; }
+
+    /// <summary>Who let it through, when and why; null while nobody has. Kept by the import: one a target sets is dropped.</summary>
+    public ImportApproval? Approval { get; init; }
+
+    /// <summary>Whether it stands in the way of a commit: an error nobody approved.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Blocks => Severity == ImportIssueSeverity.Error && Approval is null;
+
+    /// <summary>Whether both say the same about the same place — what a person who approved one has read of the other.</summary>
+    internal bool SaysWhat(ImportIssue other) =>
+        Row == other.Row && Column == other.Column && Severity == other.Severity && Code == other.Code && Message == other.Message;
+}
+
+/// <summary>A person's decision to let a row through in spite of an error.</summary>
+/// <param name="By">Who; null when the host did not say.</param>
+/// <param name="At">When.</param>
+/// <param name="Reason">Why.</param>
+public sealed record ImportApproval(string? By, DateTimeOffset At, string Reason);
 
 /// <summary>One data row of a job: the text as it came, the converted values, and what is wrong with it.</summary>
 /// <param name="Number">The 1-based row number in the input — what a person finds in the sheet.</param>
@@ -84,8 +108,16 @@ public sealed record ImportRow(
     IReadOnlyDictionary<string, object?> Values,
     IReadOnlyList<ImportIssue> Issues)
 {
-    /// <summary>Whether the row has an issue of <see cref="ImportIssueSeverity.Error"/>.</summary>
-    public bool HasErrors => Issues.Any(i => i.Severity == ImportIssueSeverity.Error);
+    /// <summary>Whether the row has an issue of <see cref="ImportIssueSeverity.Error"/> that nobody approved.</summary>
+    public bool HasErrors => Issues.Any(i => i.Blocks);
+
+    /// <summary>
+    /// Whether a person approved this very issue: one of the row that says the same — row, column, severity, code and message. A target
+    /// that checks again while it writes asks this of what it finds; one that reads differently by then was approved by nobody. An
+    /// error returned from the write refuses the commit, approved before or not.
+    /// </summary>
+    /// <param name="issue">The issue as the target finds it now.</param>
+    public bool IsApproved(ImportIssue issue) => Issues.Any(i => i.Approval is not null && i.SaysWhat(issue));
 
     /// <summary>The converted value of <paramref name="column"/>, or the default when the cell was empty.</summary>
     /// <typeparam name="T">The type the column's kind converts to (<see cref="ImportValueKind"/>).</typeparam>

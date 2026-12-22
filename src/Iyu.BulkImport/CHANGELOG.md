@@ -12,6 +12,13 @@ move theirs. The other `Iyu.*` packages share one number among themselves (see t
 
 ## [Unreleased]
 
+### Added
+
+- **Letting an error through with a reason**: a target marks an error `Approvable`, and `ApproveAsync(jobId, issues, reason, userId)` makes its
+  row committable; `WithdrawApprovalAsync` takes that back. Who, when and why stay on the issue (`ImportIssue.Approval`), through later
+  validations while the target says the same about the same values. A target that checks again while it writes asks
+  `ImportRow.IsApproved(issue)`. The tables do not change, and a target that marks nothing works as before.
+
 ## [0.4.0] - 2026-12-23
 
 Raise the three packages together.

@@ -199,6 +199,9 @@ internal sealed class ItemTarget(MemoryData data) : IImportTarget
 {
     public string Key => "items";
     public string? ForbiddenCode { get; set; }
+    public bool ForbiddenIsApprovable { get; set; }
+    public string ForbiddenMessage { get; set; } = "This code cannot be imported.";
+    public ImportApproval? SelfApproval { get; set; }
     public string? FailOnWriteCode { get; set; }
     public Exception? Throw { get; set; }
     public ImportIssue? Validation { get; set; }
@@ -211,7 +214,7 @@ internal sealed class ItemTarget(MemoryData data) : IImportTarget
     public Task<IReadOnlyList<ImportIssue>> ValidateAsync(ImportTargetContext context, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default) =>
         ThrowOnValidate is not null ? throw ThrowOnValidate : Task.FromResult<IReadOnlyList<ImportIssue>>(rows
             .Where(r => r.Get<string>("code") == ForbiddenCode)
-            .Select(r => new ImportIssue(r.Number, "code", ImportIssueSeverity.Error, "forbidden", "This code cannot be imported."))
+            .Select(r => new ImportIssue(r.Number, "code", ImportIssueSeverity.Error, "forbidden", ForbiddenMessage) { Approvable = ForbiddenIsApprovable, Approval = SelfApproval })
             .Concat(Validation is null ? [] : [Validation])
             .ToList());
 
@@ -226,6 +229,9 @@ internal sealed class ItemTarget(MemoryData data) : IImportTarget
             return Task.FromResult<IReadOnlyList<ImportIssue>>([Writing]);
         foreach (var row in rows)
         {
+            var forbidden = new ImportIssue(row.Number, "code", ImportIssueSeverity.Error, "forbidden", ForbiddenMessage);
+            if (row.Get<string>("code") == ForbiddenCode && !row.IsApproved(forbidden))
+                return Task.FromResult<IReadOnlyList<ImportIssue>>([forbidden]);
             data.Put(row.Get<string>("code")!, row.Get<string>("name") ?? "");
             if (Throw is not null)
                 throw Throw;

@@ -85,6 +85,8 @@ internal sealed class ItemsTarget(ImportTestDb db) : IImportTarget
         var stamped = await db.Stamped.Where(s => codes.Contains(s.Code)).Select(s => s.Code).ToListAsync(cancellationToken);
         return rows.Where(r => stamped.Contains(r.Get<string>("code")!))
             .Select(r => new ImportIssue(r.Number, "code", ImportIssueSeverity.Warning, "stamped", "Also a stamped item."))
+            .Concat(rows.Where(r => r.Get<decimal>("qty") > 1000)
+                .Select(r => new ImportIssue(r.Number, "qty", ImportIssueSeverity.Error, "over_limit", "More than 1,000.") { Approvable = true }))
             .ToList();
     }
 
@@ -423,6 +425,31 @@ public sealed class EFBulkImportTests : IDisposable
         Assert.Equal((ImportJobState.Committed, 1), (job.State, job.ExcludedRowCount));
         Assert.Equal(["A", "C"], (await Items()).Select(i => i.Code));
         Assert.Equal([3], (await In((s, _) => s.RowsAsync(id))).Where(r => r.HasErrors).Select(r => r.Number));
+    }
+
+    [Fact]
+    public async Task An_approved_error_is_kept_by_the_store_through_a_validation_and_its_row_is_committed()
+    {
+        var id = await Validated("Code,Name,Qty,Day\nA,Apple,1,2026-12-01\nB,Banana,5000.50,2026-12-02\n");
+        var row = (await In((s, _) => s.RowsAsync(id))).Single(r => r.Number == 3);
+        Assert.True(row.HasErrors);
+
+        Assert.True((await In((s, _) => s.ApproveAsync(id, row.Issues, "A one-off order", "lee"))).Accepted);
+        Assert.False(await In((_, db) => db.Set<IyuImportRowRow>().AnyAsync(r => r.JobId == id && r.HasErrors)));
+
+        await In((s, _) => s.RevalidateAsync(id));
+        await Drain();
+        var approval = Assert.Single((await In((s, _) => s.RowsAsync(id))).Single(r => r.Number == 3).Issues).Approval;
+        Assert.Equal(("lee", "A one-off order"), (approval!.By, approval.Reason));
+
+        Assert.True((await In((s, _) => s.CommitAsync(id))).Accepted);
+        await Drain();
+        Assert.Equal(["A", "B"], (await Items()).Select(i => i.Code));
+        Assert.NotNull(Assert.Single((await In((s, _) => s.RowsAsync(id))).Single(r => r.Number == 3).Issues).Approval);
+
+        await In((s, _) => s.RevertAsync(id));
+        await Drain();
+        Assert.Empty(await Items());
     }
 
     [Fact]

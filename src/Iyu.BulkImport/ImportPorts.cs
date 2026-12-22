@@ -24,6 +24,8 @@ public interface IImportTarget
     /// <summary>
     /// The issues the data finds in the rows. Called with the rows that converted cleanly, after every staging and every edit.
     /// Writes nothing. An issue with row 0 is about the input as a whole and stays on the job until the next validation.
+    /// An error a person may let through says so with <see cref="ImportIssue.Approvable"/>. The approval is kept by the import and
+    /// found again by what the issue says, so its message should change only when what a person has to judge changes.
     /// </summary>
     /// <param name="context">The job and template.</param>
     /// <param name="rows">The rows.</param>
@@ -32,8 +34,9 @@ public interface IImportTarget
         ImportTargetContext context, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Writes the rows. Called inside the commit's one transaction with every row of the job, none with an error — rows that had one
-    /// were left out by the request (<see cref="ImportJob.ExcludeErrorRows"/>). An issue of
+    /// Writes the rows. Called inside the commit's one transaction with every row of the job, none with an error nobody approved — rows
+    /// that had one were left out by the request (<see cref="ImportJob.ExcludeErrorRows"/>). A row let through carries the approved
+    /// issue (<see cref="ImportRow.IsApproved"/>): a target that checks again here passes over it. An issue of
     /// <see cref="ImportIssueSeverity.Error"/> returned here (the data changed since validation) rolls the whole commit back and
     /// sends the job back to <see cref="ImportJobState.Validated"/> with that issue on its row; so does an exception, with the
     /// message kept in the host log.

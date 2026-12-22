@@ -3480,6 +3480,14 @@ await imports.RevertAsync(job.Id, user);   // later, if the upload was wrong: un
   are then read from the input again.
 - **The wrong rows can stay behind.** `CommitAsync(job.Id, user, excludeErrorRows: true)` writes the rows without an error; the others
   stay on the job with their issues, counted by `ExcludedRowCount`, and are never written by it — the person uploads those again.
+- **A person can let an error through, with a reason.** A target marks an error that is a rule of the business, not a value it could not
+  write, with `Approvable = true`; `ApproveAsync(job.Id, issues, reason, user)` then makes the row committable, and who, when and why stay
+  on the issue. It takes the issues as they were read, so one that says something else by now is refused (`stale`). The approval lasts through
+  later validations while the target says the same about the same values: editing the row, or a message that reads differently, asks
+  again — keep a figure out of the message unless it matters to the decision. `WithdrawApprovalAsync` takes it back before the commit.
+  A target that checks again in `WriteAsync` asks `row.IsApproved(issue)` of what it finds (`context.Job.IsApproved` for row 0) and returns
+  only what was not approved: an error returned from the write always refuses.
+  Who may approve is yours to decide before the call.
 - **Templates can live outside the code.** Register an `IImportTemplateSource` for templates people edit while the host runs. Each has a
   `Version`; a job remembers the one it was staged against and is validated and committed with it, so the source keeps every version
   that was used. A version that is gone stops the job with a `template_missing` issue; a committed job can still be reverted.

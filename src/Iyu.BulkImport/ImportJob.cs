@@ -56,6 +56,9 @@ public enum ImportJobRequest
 
     /// <summary>Read the input again with other headers or columns.</summary>
     Map,
+
+    /// <summary>Let issues through with a reason, or take that back.</summary>
+    Approve,
 }
 
 /// <summary>The codes a refused request carries — each one a conflict with the job's state (HTTP 409).</summary>
@@ -87,6 +90,9 @@ public static class ImportRefusalCodes
 
     /// <summary>Someone else changed the job between the read and the write; read it again.</summary>
     public const string Stale = "stale";
+
+    /// <summary>An issue is not one the target lets a person approve (<see cref="ImportIssue.Approvable"/>).</summary>
+    public const string NotApprovable = "not_approvable";
 }
 
 /// <summary>A job: one input staged against one template, and what has happened to it.</summary>
@@ -123,11 +129,15 @@ public sealed record ImportJob(string Id, string TemplateKey, ImportJobState Sta
     /// <summary>The number of data rows.</summary>
     public int RowCount { get; init; }
 
-    /// <summary>The rows with an error.</summary>
+    /// <summary>The rows with an error that nobody approved.</summary>
     public int ErrorRowCount { get; init; }
 
     /// <summary>The issues of the input as a whole — its header, and the last commit or revert that failed.</summary>
     public IReadOnlyList<ImportIssue> JobIssues { get; init; } = [];
+
+    /// <summary>Whether a person approved this very issue of the input as a whole (row 0), as <see cref="ImportRow.IsApproved"/> does for a row's.</summary>
+    /// <param name="issue">The issue as the target finds it now.</param>
+    public bool IsApproved(ImportIssue issue) => JobIssues.Any(i => i.Approval is not null && i.SaysWhat(issue));
 
     /// <summary>Who committed it, and when.</summary>
     public string? CommittedBy { get; init; }
@@ -157,7 +167,7 @@ public sealed record ImportJob(string Id, string TemplateKey, ImportJobState Sta
     public bool CanCommitWithoutErrorRows => ErrorRowCount < RowCount && InputCanCommit;
 
     private bool InputCanCommit => State == ImportJobState.Validated
-        && !JobIssues.Any(i => i.Severity == ImportIssueSeverity.Error && i.Code is not (ImportIssueCodes.Failed or ImportIssueCodes.ChangedSinceCommit));
+        && !JobIssues.Any(i => i.Blocks && i.Code is not (ImportIssueCodes.Failed or ImportIssueCodes.ChangedSinceCommit));
 }
 
 /// <summary>
@@ -190,6 +200,11 @@ public static class ImportJobTransitions
             ImportJobRequest.EditRow or ImportJobRequest.Validate => job.State switch
             {
                 ImportJobState.Validated => (ImportJobState.Validating, null),
+                _ => (null, busy),
+            },
+            ImportJobRequest.Approve => job.State switch
+            {
+                ImportJobState.Validated => (ImportJobState.Validated, null),
                 _ => (null, busy),
             },
             ImportJobRequest.Discard or ImportJobRequest.Map => job.State switch

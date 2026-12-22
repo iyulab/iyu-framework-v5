@@ -228,7 +228,78 @@ public sealed class IyuImportService
         foreach (var (key, value) in raw)
             merged[key] = value;
         var restaged = ImportStager.Restage(template, rowNumber, merged, await RulesAsync(template, cancellationToken));
-        return await RequestAsync(jobId, ImportJobRequest.EditRow, j => j, [restaged], cancellationToken, job);
+        // What was approved about the input as a whole was approved of the input as it was.
+        return await RequestAsync(jobId, ImportJobRequest.EditRow, j => j with { JobIssues = [.. j.JobIssues.Select(NotApproved)] },
+            [restaged], cancellationToken, job);
+    }
+
+    /// <summary>
+    /// Lets issues through with a reason: a row whose errors are all approved is committed like a clean one. All of
+    /// <paramref name="issues"/> or none. Who may approve is the host's to decide before it calls this.
+    /// </summary>
+    /// <remarks>
+    /// The approval stays on the issue, also after the commit, and through later validations as long as the target says the same about
+    /// the same values. Editing the row, linking the columns again or a value rule that changes the row's values drops it, and so does
+    /// a message that reads differently: a person approved what they read. One about the input as a whole (row 0) is dropped by a change to any row.
+    /// </remarks>
+    /// <param name="jobId">The job.</param>
+    /// <param name="issues">The issues as they were read from the job or its rows, compared by row, column, severity, code and message.</param>
+    /// <param name="reason">Why; kept with the issue.</param>
+    /// <param name="userId">Who approves; null when the host does not say.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>
+    /// Refused with <see cref="ImportRefusalCodes.NotApprovable"/> when the target does not let an issue be approved, and with
+    /// <see cref="ImportRefusalCodes.Stale"/> when the job does not have it (any more). One approved before keeps that approval.
+    /// </returns>
+    /// <exception cref="ArgumentException">There is no reason, or no issue.</exception>
+    public Task<ImportRequestResult> ApproveAsync(
+        string jobId, IReadOnlyCollection<ImportIssue> issues, string reason, string? userId = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        var approval = new ImportApproval(userId, _time.GetUtcNow(), reason);
+        return SetApprovalAsync(jobId, issues, issue => issue with { Approval = issue.Approval ?? approval }, cancellationToken);
+    }
+
+    /// <summary>Takes approvals back before the commit; the rows have their errors again. All of <paramref name="issues"/> or none.</summary>
+    /// <param name="jobId">The job.</param>
+    /// <param name="issues">The issues, as for <see cref="ApproveAsync"/>.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <exception cref="ArgumentException">There is no issue.</exception>
+    public Task<ImportRequestResult> WithdrawApprovalAsync(
+        string jobId, IReadOnlyCollection<ImportIssue> issues, CancellationToken cancellationToken = default) =>
+        SetApprovalAsync(jobId, issues, NotApproved, cancellationToken);
+
+    private async Task<ImportRequestResult> SetApprovalAsync(
+        string jobId, IReadOnlyCollection<ImportIssue> issues, Func<ImportIssue, ImportIssue> set, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(issues);
+        if (issues.Count == 0)
+            throw new ArgumentException("No issue is given.", nameof(issues));
+        var job = await _store.FindAsync(jobId, cancellationToken);
+        if (job is null)
+            return new(null, null);
+        var (next, refusal) = ImportJobTransitions.Apply(job, ImportJobRequest.Approve);
+        if (next is null)
+            return new(job, refusal);
+
+        var rows = await _store.RowsAsync(jobId, cancellationToken);
+        var held = rows.SelectMany(r => r.Issues).Concat(job.JobIssues).ToLookup(i => (i.Row, i.Code));
+        foreach (var issue in issues)
+        {
+            var same = held[(issue.Row, issue.Code)].Where(issue.SaysWhat).ToList();
+            if (same.Count == 0)
+                return new(job, ImportRefusalCodes.Stale);
+            if (same.Any(i => i is not { Approvable: true, Severity: ImportIssueSeverity.Error }))
+                return new(job, ImportRefusalCodes.NotApprovable);
+        }
+
+        var wanted = issues.ToLookup(i => (i.Row, i.Code));
+        IReadOnlyList<ImportIssue> Set(IReadOnlyList<ImportIssue> of) => [.. of.Select(i => wanted[(i.Row, i.Code)].Any(i.SaysWhat) ? set(i) : i)];
+        var after = rows.Select(r => r with { Issues = Set(r.Issues) }).ToList();
+        var changed = Next(job, next.Value) with { ErrorRowCount = after.Count(r => r.HasErrors), JobIssues = Set(job.JobIssues) };
+        return await _store.TryUpdateAsync(changed, job.Version, after.Where((r, i) => !SaysTheSame(r, rows[i])).ToList(), cancellationToken)
+            ? new(changed, null)
+            : new(await _store.FindAsync(jobId, cancellationToken) ?? job, ImportRefusalCodes.Stale);
     }
 
     /// <summary>
@@ -282,9 +353,14 @@ public sealed class IyuImportService
             var clean = rows.Where(r => !r.HasErrors).ToList();
             if (clean.Count > 0)
             {
-                issues = await Target(template.Target).ValidateAsync(new(job, template), clean, cancellationToken);
+                issues = [.. (await Target(template.Target).ValidateAsync(new(job, template), clean, cancellationToken)).Select(NotApproved)];
                 rows = AttachIssues(rows, issues);
             }
+            // What a person approved holds as long as the values it was approved for do.
+            var moved = rows.Where((r, i) => !SameValues(r, stored[i])).Select(r => r.Number).ToHashSet();
+            rows = [.. rows.Select((r, i) => moved.Contains(r.Number) ? r : r with { Issues = Approved(r.Issues, stored[i].Issues) })];
+            if (moved.Count == 0)
+                issues = Approved(issues, job.JobIssues);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -311,7 +387,7 @@ public sealed class IyuImportService
     private async Task CommitClaimedAsync(ImportJob job, CancellationToken cancellationToken)
     {
         var rows = await _store.RowsAsync(job.Id, cancellationToken);
-        var committed = Next(job, ImportJobState.Committed) with { CommittedAt = _time.GetUtcNow(), JobIssues = [] };
+        var committed = Next(job, ImportJobState.Committed) with { CommittedAt = _time.GetUtcNow(), JobIssues = [.. ApprovedOf(job)] };
 
         ImportWorkOutcome outcome;
         try
@@ -332,12 +408,12 @@ public sealed class IyuImportService
             return;
 
         var touched = outcome.Issues.Where(i => i.Row > 0).Select(i => i.Row).ToHashSet();
-        var merged = AttachIssues(rows, outcome.Issues);
+        var merged = AttachIssues(rows, [.. outcome.Issues.Select(NotApproved)]);
         var back = Next(job, ImportJobState.Validated) with
         {
             CommittedBy = null,
             ExcludeErrorRows = false,
-            JobIssues = [.. job.JobIssues, .. outcome.Issues.Where(i => i.Row <= 0)],
+            JobIssues = [.. job.JobIssues, .. outcome.Issues.Where(i => i.Row <= 0).Select(NotApproved)],
             ErrorRowCount = merged.Count(r => r.HasErrors),
         };
         await _store.TryUpdateAsync(back, job.Version, merged.Where(r => touched.Contains(r.Number)).ToList(), cancellationToken);
@@ -346,7 +422,7 @@ public sealed class IyuImportService
     private async Task RevertClaimedAsync(ImportJob job, CancellationToken cancellationToken)
     {
         var effects = await _store.EffectsAsync(job.Id, cancellationToken);
-        var reverted = Next(job, ImportJobState.Reverted) with { RevertedAt = _time.GetUtcNow(), JobIssues = [] };
+        var reverted = Next(job, ImportJobState.Reverted) with { RevertedAt = _time.GetUtcNow(), JobIssues = [.. ApprovedOf(job)] };
 
         ImportWorkOutcome outcome;
         try
@@ -364,7 +440,7 @@ public sealed class IyuImportService
         if (outcome.Result != ImportWorkResult.Refused)
             return;
 
-        var back = Next(job, ImportJobState.Committed) with { RevertedBy = null, JobIssues = outcome.Issues };
+        var back = Next(job, ImportJobState.Committed) with { RevertedBy = null, JobIssues = [.. ApprovedOf(job), .. outcome.Issues.Select(NotApproved)] };
         await _store.TryUpdateAsync(back, job.Version, null, cancellationToken);
     }
 
@@ -404,8 +480,23 @@ public sealed class IyuImportService
         raw.Where(kv => template.Columns.Any(c => string.Equals(c.Key, kv.Key, StringComparison.OrdinalIgnoreCase)))
             .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
 
-    private static bool SaysTheSame(ImportRow a, ImportRow b) =>
-        a.Issues.SequenceEqual(b.Issues) && a.Values.Count == b.Values.Count
+    // What was let through on the way to the commit is part of what happened to the job, and stays with it.
+    private static IEnumerable<ImportIssue> ApprovedOf(ImportJob job) => job.JobIssues.Where(i => i.Approval is not null);
+
+    private static ImportIssue NotApproved(ImportIssue issue) => issue.Approval is null ? issue : issue with { Approval = null };
+
+    // The issues with the approvals given to those that said the same before; an issue that may not be approved any more loses its.
+    private static IReadOnlyList<ImportIssue> Approved(IReadOnlyList<ImportIssue> issues, IReadOnlyList<ImportIssue> before)
+    {
+        var approved = before.Where(b => b.Approval is not null).ToList();
+        return approved.Count == 0 ? issues
+            : [.. issues.Select(i => i.Approvable && approved.Find(i.SaysWhat) is { } b ? i with { Approval = b.Approval } : i)];
+    }
+
+    private static bool SaysTheSame(ImportRow a, ImportRow b) => a.Issues.SequenceEqual(b.Issues) && SameValues(a, b);
+
+    private static bool SameValues(ImportRow a, ImportRow b) =>
+        a.Values.Count == b.Values.Count
         && a.Values.All(v => b.Values.TryGetValue(v.Key, out var other) && Equals(v.Value, other));
 
     private static List<ImportRow> AttachIssues(IReadOnlyList<ImportRow> rows, IReadOnlyList<ImportIssue> issues)
