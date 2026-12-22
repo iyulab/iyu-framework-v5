@@ -74,6 +74,7 @@ public sealed class IyuLowlineEndpointTests : IAsyncLifetime
         builder.Services.AddIyuLowline<LowlineTestDb, LowlineTestRecord, LowlineTestTuning>(o =>
         {
             o.Engine.Form("order", OrderForm);
+            o.Engine.Form("hookless", OrderForm);
             configure?.Invoke(o);
         });
         builder.Services.AddScoped<ILowlineFormHook>(_ => _hook);
@@ -197,6 +198,17 @@ public sealed class IyuLowlineEndpointTests : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.NotFound, propose.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, settle.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_form_with_no_hook_is_404_on_both_routes()
+    {
+        var propose = await _client.SendAsync(Post("/lowline/hookless/propose", """{"id":"r1","values":{}}"""));
+        var settle = await _client.SendAsync(Post("/lowline/hookless/settle", SettleBody));
+
+        Assert.Equal(HttpStatusCode.NotFound, propose.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, settle.StatusCode);
+        Assert.Equal(0, _hook.Reads);
     }
 
     [Fact]

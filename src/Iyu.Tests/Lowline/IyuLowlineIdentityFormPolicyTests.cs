@@ -31,6 +31,8 @@ public sealed class IyuLowlineIdentityFormPolicyTests : IAsyncLifetime
     private readonly OrderHook _order = new();
     private WebApplication? _app;
     private HttpClient _client = null!;
+    private string _clientId = "";
+    private string _clientSecret = "";
 
     public Task InitializeAsync() => Task.CompletedTask;
 
@@ -62,6 +64,13 @@ public sealed class IyuLowlineIdentityFormPolicyTests : IAsyncLifetime
         builder.Services.AddIyuIdentity(new IdentityTokenOptions { SigningKey = new string('k', 32) },
             permissionCatalog: ["order.write", "order.admin", "quote.write"],
             permissionImplications: [new PermissionImplication("order.admin", "order.write")]);
+        var store = new FakeIdentityStore();
+        (_clientId, _clientSecret, var hash) = ServiceClientSecrets.Generate();
+        var toolOwner = store.AddUser("owner", "Owner", perms: ["order.write"]);
+        store.AddClient(_clientId, hash, toolOwner, perms: ["order.write"]);
+        accounts.Set(toolOwner.ToString(), "order.write");
+        builder.Services.AddSingleton<IServiceClientStore>(store);
+        builder.Services.AddIyuServiceClients();
         builder.Services.AddDbContext<LowlineTestDb>(o => o.UseSqlite($"Data Source={_file}"));
         builder.Services.AddIyuLowline<LowlineTestDb, LowlineTestRecord, LowlineTestTuning>(o =>
         {
@@ -94,6 +103,30 @@ public sealed class IyuLowlineIdentityFormPolicyTests : IAsyncLifetime
         request.Headers.Add("Sec-Fetch-Site", "same-origin");
         using var response = await _client.SendAsync(request);
         return response.StatusCode;
+    }
+
+    [Fact]
+    public async Task A_service_client_s_token_is_403_on_the_settle_route_and_nothing_is_read()
+    {
+        await StartAsync("order.write");
+        _order.Save("r1", "tool", "plant-a", "acme", "red");
+        string token;
+        await using (var scope = _app!.Services.CreateAsyncScope())
+            token = (await scope.ServiceProvider.GetRequiredService<ServiceClientTokenService>()
+                .IssueClientCredentialsAsync(_clientId, _clientSecret, default)).AccessToken!;
+        var request = new HttpRequestMessage(HttpMethod.Post, "/lowline/order/settle")
+        {
+            Content = new StringContent("""{"id":"r1","draft":null}""", Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Authorization = new("Bearer", token);
+
+        using var response = await _client.SendAsync(request);
+        using var body = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        // The route's own refusal, not the policy's: the token holds the permission.
+        Assert.Equal("machine_caller", body.RootElement.GetProperty("code").GetString());
+        Assert.Equal(0, _order.Reads);
     }
 
     [Theory]

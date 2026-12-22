@@ -102,6 +102,8 @@ public class PropertyReadPolicyEndToEndTests
         $"{Orders}?$filter=Name eq '{OrderName}'&$select=Id",
         $"{Orders}/$count?$filter=startswith(Name,'a-')",
         $"{Orders}?$apply=filter(Name eq '{OrderName}')/aggregate($count as n)",
+        $"{Orders}?$search=behind&$select=Id",
+        $"{Orders}/$count?$search=behind",
         // Ordered: the sequence follows the restricted values.
         $"{Orders}?$orderby=Name&$select=Id",
         // The same options without the dollar, and in another letter case.

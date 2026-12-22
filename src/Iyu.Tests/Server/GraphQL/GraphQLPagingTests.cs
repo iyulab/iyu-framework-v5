@@ -36,7 +36,7 @@ public class GraphQLPagingTests
 
     private static async Task<IRequestExecutor> BuildAsync(
         string dbName, int maxPageSize, int defaultPageSize, Func<int, Guid>? idOf = null,
-        Action<IyuGraphQLSchemaBuilder>? configure = null)
+        Action<IyuGraphQLSchemaBuilder>? configure = null, int rows = RowCount)
     {
         var graphql = new IyuGraphQLSchemaBuilder { MaxPageSize = maxPageSize, DefaultPageSize = defaultPageSize };
         graphql.AddEntityPair<Item, Item>("items", "item");
@@ -52,7 +52,7 @@ public class GraphQLPagingTests
         using (var scope = sp.CreateScope())
         {
             var ctx = scope.ServiceProvider.GetRequiredService<PagingContext>();
-            for (var i = 0; i < RowCount; i++)
+            for (var i = 0; i < rows; i++)
             {
                 ctx.Items.Add(new Item { Id = idOf?.Invoke(i) ?? Guid.NewGuid(), Name = $"item-{i}" });
                 ctx.Notes.Add(new Note { Text = $"note-{i}" });
@@ -75,6 +75,23 @@ public class GraphQLPagingTests
         var items = Data(json, "items");
         Assert.Equal(2, items.GetProperty("nodes").GetArrayLength());
         Assert.True(items.GetProperty("pageInfo").GetProperty("hasNextPage").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_host_that_sets_no_bounds_answers_100_rows_and_refuses_more_than_1000()
+    {
+        var unset = new IyuGraphQLSchemaBuilder();
+        var executor = await BuildAsync(nameof(A_host_that_sets_no_bounds_answers_100_rows_and_refuses_more_than_1000),
+            unset.MaxPageSize, unset.DefaultPageSize, rows: 101);
+
+        var unnamed = (await executor.ExecuteAsync("{ items { nodes { name } } }")).ToJson();
+        var most = (await executor.ExecuteAsync("{ items(first: 1000) { nodes { name } } }")).ToJson();
+        var over = (await executor.ExecuteAsync("{ items(first: 1001) { nodes { name } } }")).ToJson();
+
+        Assert.Equal(100, Data(unnamed, "items").GetProperty("nodes").GetArrayLength());
+        Assert.Equal(101, Data(most, "items").GetProperty("nodes").GetArrayLength());
+        Assert.Contains("\"errors\"", over, StringComparison.Ordinal);
+        Assert.DoesNotContain("item-", over, StringComparison.Ordinal);
     }
 
     [Fact]

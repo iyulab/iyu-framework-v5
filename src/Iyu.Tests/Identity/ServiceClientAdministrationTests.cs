@@ -237,6 +237,37 @@ public class ServiceClientAdministrationTests
         Assert.Empty(await host.Store.ListServiceClientsByOwnerAsync(host.Other, default));
     }
 
+    /// <summary>A leaked secret must not be able to issue, rotate or widen credentials — its own included.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(OrdersRead)]     // a policy the token itself meets
+    public async Task A_service_client_s_token_manages_no_service_client(string? groupPolicy)
+    {
+        await using var host = await StartAsync(app =>
+        {
+            if (groupPolicy is null) app.MapIyuIdentity();
+            else app.MapGroup("").RequireAuthorization(groupPolicy).MapIyuIdentity();
+        });
+        var (id, token) = await IssueAsync(host, host.Owner);
+        Assert.Equal(HttpStatusCode.OK, (await host.SendAsync(HttpMethod.Get, "/orders", bearer: token)).StatusCode);
+        var before = Assert.Single(await host.Store.ListServiceClientsByOwnerAsync(host.Owner, default));
+
+        var answers = new[]
+        {
+            await host.SendAsync(HttpMethod.Get, "/api/service-clients", bearer: token),
+            await host.SendAsync(HttpMethod.Post, "/api/service-clients", bearer: token, content: NewClient),
+            await host.SendAsync(HttpMethod.Post, $"/api/service-clients/{id}/rotate", bearer: token),
+            await host.SendAsync(HttpMethod.Patch, $"/api/service-clients/{id}/permissions", bearer: token,
+                content: JsonContent.Create(new { permissions = new[] { OrdersRead, AdminPermission } })),
+            await host.SendAsync(HttpMethod.Delete, $"/api/service-clients/{id}", bearer: token),
+        };
+
+        Assert.All(answers, a => Assert.Contains(a.StatusCode, new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden }));
+        var after = Assert.Single(await host.Store.ListServiceClientsByOwnerAsync(host.Owner, default));
+        Assert.Equal((before.Id, before.IsActive, before.SecretRotatedAt), (after.Id, after.IsActive, after.SecretRotatedAt));
+        Assert.Equal(before.Permissions, after.Permissions);
+    }
+
     [Fact]
     public async Task Narrowing_the_owner_endpoints_with_a_permission_policy_does_not_open_them_to_a_bearer_token()
     {

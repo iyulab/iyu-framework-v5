@@ -84,6 +84,27 @@ public sealed class FileGatewayLiveHostTests : IAsyncLifetime
         Assert.Equal("version two", await File.ReadAllTextAsync(stored));
     }
 
+    /// <summary>The token names the object; nothing else in the request does.</summary>
+    [Theory]
+    [InlineData("/files?key=2026/07/theirs&token={0}")]
+    [InlineData("/files?storageKey=2026/07/theirs&token={0}")]
+    [InlineData("/files/2026/07/theirs?token={0}")]
+    public async Task A_request_cannot_name_another_object_than_its_token(string url)
+    {
+        string Path_(string name) => EnsureDir(Path.Combine(_root, "2026", "07", name));
+        string Url(FileTokenOp op) => string.Format(url, new FileAccessTokenService().Sign(
+            new FileAccessToken(Guid.NewGuid(), "2026/07/mine", op, "mine.txt", "text/plain", DateTimeOffset.UtcNow.AddMinutes(5)), Key));
+        await File.WriteAllTextAsync(Path_("mine"), "mine");
+        await File.WriteAllTextAsync(Path_("theirs"), "theirs");
+
+        var read = await _client.GetAsync(Url(FileTokenOp.Download));
+        await _client.PutAsync(Url(FileTokenOp.Replace), new StringContent("written"));
+        await _client.DeleteAsync(Url(FileTokenOp.Delete));
+
+        Assert.NotEqual("theirs", await read.Content.ReadAsStringAsync());
+        Assert.Equal("theirs", await File.ReadAllTextAsync(Path_("theirs")));
+    }
+
     [Fact]
     public async Task Upload_above_the_host_default_limit_but_within_MaxBytes_succeeds()
     {

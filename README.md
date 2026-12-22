@@ -399,6 +399,7 @@ the host narrows the group with a permission policy that accepts bearer tokens
 (`app.MapGroup("").RequireAuthorization("identity.admin").MapIyuIdentity()` narrows who; it does not widen how).
 The host's policy is met by the person whose session it is — the person the endpoints act for: a bearer token
 that holds the permission, presented beside the session cookie of someone who does not, is answered `403`.
+<!-- pinned-by: ServiceClientAdministrationTests.A_service_client_s_token_manages_no_service_client, ServiceClientAdministrationTests.Narrowing_the_owner_endpoints_with_a_permission_policy_does_not_open_them_to_a_bearer_token -->
 
 **An administrator's view of every owner's service clients** is mapped separately, behind a policy the host
 names — the framework knows no administrator:
@@ -621,6 +622,7 @@ it those accounts cannot sign in (a hash it cannot parse is `CredentialFailure.U
 error). What follows a check stays yours: `check.Failure` says why it failed (count `WrongPassword` toward a
 lockout, but answer the person the same way for all), and a non-null `check.UpgradedPasswordHash` — the hash
 was made with older settings — is the value to store in its place.
+<!-- pinned-by: UserCredentialServiceTests.An_unknown_name_costs_one_verification_like_a_real_one, UserCredentialServiceTests.An_account_without_a_password_answers_like_a_wrong_one, UserCredentialServiceTests.An_inactive_account_is_told_apart_only_with_its_password -->
 
 **A lockout is the application's to build** — the runtime checks a password and keeps no counter. The parts that
 are easy to get wrong:
@@ -866,6 +868,7 @@ next access token and the refresh token that replaces the one it sent. What the 
   reused refresh token, a changed security stamp or a declined account. `RevokeAllAsync` ends the refresh
   tokens only; the access tokens of every sign-in at once end with the security stamp
   (`ValidateUserAccessTokens`). Otherwise access tokens already issued run out on their own.
+  <!-- pinned-by: SessionEndTests.A_sign_in_ended_by_a_changed_stamp_or_a_declined_account_takes_its_access_tokens_with_it, UserAccessTokenValidationTests.A_token_issued_before_the_stamp_changed_is_refused_and_one_issued_after_is_not -->
 - **Lifetime**: `IdentityTokenOptions.RefreshTokenLifetime` (30 days by default), renewed at every
   refresh — a client used at least that often stays signed in.
 - **The store** keeps only the token's hash (`UserTokenService.HashRefreshToken`) and must make
@@ -1177,6 +1180,7 @@ not test it (`$filter`), not sort by it (`$orderby`), not search it (`$search` t
 policy the caller does not satisfy is left out of the search, as it is for the target set's own read policy). A
 request that would print every property of the entity — no `$select`, `$select=*`, an `$expand` without a nested `$select` — is
 refused to that caller too, so name the properties you may read:
+<!-- pinned-by: PropertyReadPolicyEndToEndTests.A_caller_who_fails_the_policy_cannot_read_the_property_any_way -->
 
 ```http
 GET /$data/Customers?$select=Id,Name       # 200 — neither names Phone
@@ -1207,6 +1211,7 @@ enforced by an `AuthorizeFilter` on the restricted set's own controller action, 
 reaches the set through a navigation is served by the *addressed* set's action without ever entering
 the other one. So the check runs separately, against each set a navigation in the query reaches, at
 any depth and in whichever option names it:
+<!-- pinned-by: DeepExpandAuthorizationEndToEndTests.A_set_several_navigations_away_is_held_to_its_read_policy, NavigationPathAuthorizationEndToEndTests.A_caller_who_may_not_read_the_set_cannot_reach_it_through_a_path -->
 
 ```http
 GET /$data/Orders?$expand=Customer
@@ -1800,6 +1805,7 @@ collection inside another set's `$expand`.
 names no `first`/`last` gets **100** rows, and one asking for more than **1000** is refused. The two
 surfaces name a collection differently — a set on one, a query field on the other — so each is
 configured on its own builder, and setting a set's OData page does not change its GraphQL field:
+<!-- pinned-by: GraphQLPagingTests.A_host_that_sets_no_bounds_answers_100_rows_and_refuses_more_than_1000 -->
 
 ```csharp
 options.GraphQL.MaxPageSize     = 2000;
@@ -2068,6 +2074,7 @@ A standalone host that moves bytes and nothing else. It holds no database: every
 request carries an HMAC-SHA256-signed `FileAccessToken` minted by whoever owns
 the attachment metadata, and the token names the storage key, so the gateway
 cannot be redirected to another object.
+<!-- pinned-by: FileGatewayLiveHostTests.A_request_cannot_name_another_object_than_its_token -->
 
 ```csharp
 builder.Services.AddIyuFileGateway(
@@ -2758,6 +2765,7 @@ mode — and a request must be JSON within `IyuLowlineOptions.MaxRequestBytes` (
 the page's own requests away. A form that is not defined, a form with no hook, and a record the hook does not
 return for the caller are all 404; a refused settle is 400 without the engine's words, which can quote a stored value.
 The package now references the ASP.NET Core shared framework.
+<!-- pinned-by: IyuLowlineEndpointTests.Both_routes_refuse_a_caller_who_is_not_signed_in, IyuLowlineEndpointTests.A_form_with_no_hook_is_404_on_both_routes, IyuLowlineEndpointTests.A_form_that_is_not_defined_is_404_on_both_routes, IyuLowlineEndpointTests.A_request_from_another_site_is_403_and_nothing_is_stored -->
 
 **A form's own permission, and refusals in your shape.** Forms whose callers need different permissions name a policy each
 in `IyuLowlineOptions.FormPolicies` (form → policy name), required on top of `Policy`. The routes judge it before the body
@@ -2791,6 +2799,7 @@ settlement to new ids**, so do not rotate it casually. Without a salt no settler
 but too short stops the host from starting. A caller who carries the service-client claim (`Settler.IsServiceAccount`) is a
 machine: only a person settles a record, and the route answers 403. With a salt, a signed-in caller who has no account id
 claim cannot settle.
+<!-- pinned-by: IyuLowlineIdentityFormPolicyTests.A_service_client_s_token_is_403_on_the_settle_route_and_nothing_is_read, IyuLowlineSettlerIdentityTests.With_a_salt_a_caller_with_no_account_id_cannot_settle_and_nothing_is_stored -->
 
 **Checking the suggestions.** A field that is suggested well ends up settled mostly by taking the suggestion, and the
 values the engine counts its precision on — those settled with nothing in view — run out. So with a settler salt the

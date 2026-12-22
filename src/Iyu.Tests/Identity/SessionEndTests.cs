@@ -322,6 +322,26 @@ public class SessionEndTests
         Assert.InRange(keepUntil, before + TimeSpan.FromHours(1), DateTimeOffset.UtcNow + TimeSpan.FromHours(1));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_sign_in_ended_by_a_changed_stamp_or_a_declined_account_takes_its_access_tokens_with_it(bool declined)
+    {
+        await using var host = await StartAsync();
+        var accounts = (FakeUserClaimsSource)host.App.Services.GetRequiredService<IUserClaimsSource>();
+        accounts.Stamp(Account, "before");
+        var app = await host.MobileSignInAsync();
+        Assert.Equal(HttpStatusCode.OK, await host.BearerStatusAsync(app.AccessToken));
+
+        if (declined) accounts.Set(Account, null);
+        else accounts.Stamp(Account, "after");
+        // The refused refresh is what ends the sign-in; the access token itself is not asked about the account here.
+        Assert.Equal(HttpStatusCode.OK, await host.BearerStatusAsync(app.AccessToken));
+        Assert.Null(await host.RefreshAsync(app.RefreshToken));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await host.BearerStatusAsync(app.AccessToken));
+    }
+
     [Fact]
     public async Task A_sign_in_opened_from_a_provider_s_session_ends_with_it_at_the_next_refresh()
     {
