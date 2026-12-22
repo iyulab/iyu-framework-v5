@@ -12,6 +12,8 @@ move theirs. The other `Iyu.*` packages share one number among themselves (see t
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-23
+
 Raise the three packages together.
 
 ### Added

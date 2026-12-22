@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-23
+
 ### Changed
 
 - `Iyu.DocumentQuery.FluxIndex` depends on FluxIndex 0.114.0 (was 0.113.0). Its tables may now live in a schema other than `public`.
