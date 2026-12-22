@@ -32,6 +32,14 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.UBoard.IronHive`.
+
+### Security
+
+- `Iyu.UBoard.IronHive` needs `IronHive.Agent` 0.100.0 (was 0.98.0), which brings YamlDotNet 18.1.2. The version before it, 18.1.1, has a
+  known high severity vulnerability (GHSA-r5w3-c3gf-w53h), and a build that treats NuGet audit warnings as errors did not restore. An
+  application that also uses `Iyu.AI.IronHive` raises it to the release made with this one: the two share exact dependency versions.
+
 ## [0.65.2] - 2026-12-20
 
 **Packages affected:** `Iyu.MainServer` (an endpoint that asks for the session cookie and for a resource's token).
