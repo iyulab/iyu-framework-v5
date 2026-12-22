@@ -14,6 +14,7 @@ public sealed class IyuImportService
     private readonly IImportCommitter _committer;
     private readonly IEnumerable<IImportTarget> _targets;
     private readonly IImportRuleSource? _rules;
+    private readonly ImportTemplateCatalog _templates;
     private readonly IyuBulkImportOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger<IyuImportService> _logger;
@@ -26,12 +27,14 @@ public sealed class IyuImportService
         IOptions<IyuBulkImportOptions> options,
         TimeProvider time,
         ILogger<IyuImportService> logger,
-        IImportRuleSource? rules = null)
+        IImportRuleSource? rules = null,
+        IImportTemplateSource? templates = null)
     {
         _store = store;
         _committer = committer;
         _targets = targets;
         _rules = rules;
+        _templates = new ImportTemplateCatalog(options, templates);
         _options = options.Value;
         _time = time;
         _logger = logger;
@@ -39,14 +42,16 @@ public sealed class IyuImportService
 
     /// <summary>
     /// Stages <paramref name="table"/> against the template and queues its validation. The job is returned in
-    /// <see cref="ImportJobState.Validating"/>; its conversion issues are already on its rows.
+    /// <see cref="ImportJobState.Validating"/>; its conversion issues are already on its rows. When no row of the input links every
+    /// required column it is returned in <see cref="ImportJobState.Mapping"/> instead, with the best guess in
+    /// <see cref="ImportJob.Layout"/>, and waits for <see cref="MapAsync"/>.
     /// </summary>
-    /// <param name="templateKey">A declared template.</param>
+    /// <param name="templateKey">A template, declared in code or kept by the <see cref="IImportTemplateSource"/>.</param>
     /// <param name="table">The cells, row by row.</param>
     /// <param name="source">The input's name, for a person (a file name); null for none.</param>
     /// <param name="userId">Who uploaded it; null when the host does not say.</param>
     /// <param name="cancellationToken">Cancels the staging.</param>
-    /// <exception cref="ArgumentException">No template is declared under <paramref name="templateKey"/>.</exception>
+    /// <exception cref="ArgumentException">There is no template <paramref name="templateKey"/>.</exception>
     /// <exception cref="ImportInputException">The table has more rows than <see cref="IyuBulkImportOptions.MaxRows"/>, or a row more
     /// cells than <see cref="IyuBulkImportOptions.MaxColumns"/>. A reader that builds the table bounds its own input before this.</exception>
     public async Task<ImportJob> StageAsync(
@@ -54,25 +59,81 @@ public sealed class IyuImportService
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(table);
-        var template = Template(templateKey);
-        if (table.Count - template.HeaderRow > _options.MaxRows)
-            throw new ImportInputException(ImportInputException.TooManyRows, $"The input has more than {_options.MaxRows} data rows.");
+        var template = await _templates.FindAsync(templateKey, null, cancellationToken) ?? throw NoTemplate(templateKey);
+        Target(template.Target); // before anything is stored: a job no target writes could only fail later
         if (table.Any(r => r.Count > _options.MaxColumns))
             throw new ImportInputException(ImportInputException.TooLarge, $"A row has more than {_options.MaxColumns} cells.");
 
         var staged = ImportStager.Stage(template, table, await RulesAsync(template, cancellationToken));
-        var job = new ImportJob(Guid.NewGuid().ToString("N"), template.Key, ImportJobState.Validating, 1)
+        if (table.Count - staged.Layout.HeaderRow > _options.MaxRows)
+            throw new ImportInputException(ImportInputException.TooManyRows, $"The input has more than {_options.MaxRows} data rows.");
+        var job = Staged(new ImportJob(Guid.NewGuid().ToString("N"), template.Key, ImportJobState.Validating, 1)
         {
+            TemplateVersion = template.Version,
+            Target = template.Target,
             CreatedBy = userId,
             CreatedAt = _time.GetUtcNow(),
             Source = source,
-            RowCount = staged.Rows.Count,
-            ErrorRowCount = staged.Rows.Count(r => r.HasErrors),
-            JobIssues = staged.InputIssues,
-        };
-        await _store.AddAsync(job, staged.Rows, cancellationToken);
+        }, staged);
+        await _store.AddAsync(job, RowsOf(job, staged), table, cancellationToken);
         return job;
     }
+
+    /// <summary>
+    /// Reads the job's input again with the headers and columns where a person says they are, and queues its validation — for a job
+    /// in <see cref="ImportJobState.Mapping"/>, or a validated one whose columns were linked wrongly. Rows edited before are read
+    /// again from the input. When a required column is still not linked the job is in <see cref="ImportJobState.Mapping"/>, its issues
+    /// naming the column.
+    /// </summary>
+    /// <param name="jobId">The job.</param>
+    /// <param name="layout">Where the headers and the columns are.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <exception cref="ArgumentException">The layout names a column the template does not have, or a row or column the input does not have.</exception>
+    /// <exception cref="ImportInputException">More rows follow the header row than <see cref="IyuBulkImportOptions.MaxRows"/>.</exception>
+    /// <exception cref="InvalidOperationException">The job's template or its input is not there any more.</exception>
+    public async Task<ImportRequestResult> MapAsync(string jobId, ImportLayout layout, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(layout);
+        var job = await _store.FindAsync(jobId, cancellationToken);
+        if (job is null)
+            return new(null, null);
+        var (next, refusal) = ImportJobTransitions.Apply(job, ImportJobRequest.Map);
+        if (next is null)
+            return new(job, refusal);
+
+        var template = await TemplateOfAsync(job, cancellationToken);
+        var table = await _store.InputAsync(jobId, cancellationToken)
+            ?? throw new InvalidOperationException($"The input of import job '{jobId}' was not kept; upload it again.");
+        var staged = ImportStager.Stage(template, table, await RulesAsync(template, cancellationToken), layout);
+        if (table.Count - staged.Layout.HeaderRow > _options.MaxRows)
+            throw new ImportInputException(ImportInputException.TooManyRows, $"The input has more than {_options.MaxRows} data rows.");
+        var mapped = Staged(Next(job, next.Value), staged);
+        return await _store.TryReplaceRowsAsync(mapped, job.Version, RowsOf(mapped, staged), cancellationToken)
+            ? new(mapped, null)
+            : new(await _store.FindAsync(jobId, cancellationToken) ?? job, ImportRefusalCodes.Stale);
+    }
+
+    /// <summary>The first rows of the job's input as they came, for a person to point at the headers and columns; empty when there is none.</summary>
+    /// <param name="jobId">The job.</param>
+    /// <param name="rows">How many.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    public async Task<IReadOnlyList<IReadOnlyList<string?>>> InputAsync(
+        string jobId, int rows = ImportStager.HeaderSearchRows, CancellationToken cancellationToken = default) =>
+        [.. (await _store.InputAsync(jobId, cancellationToken) ?? []).Take(rows)];
+
+    // The job as an input was staged for it: queued for validation, or waiting for its columns — then without rows, which a wrong
+    // column would have filled with issues that say nothing.
+    private static ImportJob Staged(ImportJob job, ImportStageResult staged) => job with
+    {
+        State = staged.InputHasErrors ? ImportJobState.Mapping : ImportJobState.Validating,
+        Layout = staged.Layout,
+        RowCount = staged.InputHasErrors ? 0 : staged.Rows.Count,
+        ErrorRowCount = staged.InputHasErrors ? 0 : staged.Rows.Count(r => r.HasErrors),
+        JobIssues = staged.InputIssues,
+    };
+
+    private static IReadOnlyList<ImportRow> RowsOf(ImportJob job, ImportStageResult staged) =>
+        job.State == ImportJobState.Mapping ? [] : staged.Rows;
 
     /// <summary>Stages comma-separated text — <see cref="CsvTable"/> then <see cref="StageAsync"/>.</summary>
     /// <param name="templateKey">A declared template.</param>
@@ -102,12 +163,30 @@ public sealed class IyuImportService
     public Task<IReadOnlyList<ImportRow>> RowsAsync(string jobId, CancellationToken cancellationToken = default) =>
         _store.RowsAsync(jobId, cancellationToken);
 
-    /// <summary>Queues the commit. Refused unless the job is validated with no error.</summary>
+    /// <summary>
+    /// Queues the commit. Refused unless the job is validated with no error — or, with <paramref name="excludeErrorRows"/>, unless it
+    /// is validated with at least one row that has none.
+    /// </summary>
     /// <param name="jobId">The job.</param>
     /// <param name="userId">Who commits it.</param>
+    /// <param name="excludeErrorRows">
+    /// Leaves out the rows with an error instead of refusing. They stay on the job with their issues, counted by
+    /// <see cref="ImportJob.ExcludedRowCount"/>, and are not written later: a person uploads them again.
+    /// </param>
     /// <param name="cancellationToken">Cancels the request.</param>
-    public Task<ImportRequestResult> CommitAsync(string jobId, string? userId = null, CancellationToken cancellationToken = default) =>
-        RequestAsync(jobId, ImportJobRequest.Commit, job => job with { CommittedBy = userId }, null, cancellationToken);
+    public Task<ImportRequestResult> CommitAsync(
+        string jobId, string? userId = null, bool excludeErrorRows = false, CancellationToken cancellationToken = default) =>
+        RequestAsync(jobId, excludeErrorRows ? ImportJobRequest.CommitWithoutErrorRows : ImportJobRequest.Commit,
+            job => job with { CommittedBy = userId, ExcludeErrorRows = excludeErrorRows }, null, cancellationToken);
+
+    /// <summary>
+    /// Queues the validation of a validated job again, as it stands: after a value rule or the application's data changed, or its
+    /// template came back.
+    /// </summary>
+    /// <param name="jobId">The job.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    public Task<ImportRequestResult> RevalidateAsync(string jobId, CancellationToken cancellationToken = default) =>
+        RequestAsync(jobId, ImportJobRequest.Validate, job => job, null, cancellationToken);
 
     /// <summary>Queues the revert. Refused unless the job is committed — in particular while its commit is still running.</summary>
     /// <param name="jobId">The job.</param>
@@ -116,7 +195,7 @@ public sealed class IyuImportService
     public Task<ImportRequestResult> RevertAsync(string jobId, string? userId = null, CancellationToken cancellationToken = default) =>
         RequestAsync(jobId, ImportJobRequest.Revert, job => job with { RevertedBy = userId }, null, cancellationToken);
 
-    /// <summary>Throws a validated job away. Refused once it is committed.</summary>
+    /// <summary>Throws a job away before its commit. Refused once it is committed.</summary>
     /// <param name="jobId">The job.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
     public Task<ImportRequestResult> DiscardAsync(string jobId, CancellationToken cancellationToken = default) =>
@@ -138,7 +217,9 @@ public sealed class IyuImportService
         var job = await _store.FindAsync(jobId, cancellationToken);
         if (job is null)
             return new(null, null);
-        var template = Template(job.TemplateKey);
+        if (ImportJobTransitions.Apply(job, ImportJobRequest.EditRow).Refusal is { } refusal)
+            return new(job, refusal);
+        var template = await TemplateOfAsync(job, cancellationToken);
         var rows = await _store.RowsAsync(jobId, cancellationToken);
         var row = rows.FirstOrDefault(r => r.Number == rowNumber)
             ?? throw new ArgumentException($"The job has no row {rowNumber}.", nameof(rowNumber));
@@ -183,37 +264,50 @@ public sealed class IyuImportService
 
     private async Task ValidateAsync(ImportJob job, CancellationToken cancellationToken)
     {
-        var template = Template(job.TemplateKey);
+        var template = await _templates.FindAsync(job.TemplateKey, job.TemplateVersion, cancellationToken);
+        if (template is null)
+        {
+            var stopped = Next(job, ImportJobState.Validated) with { JobIssues = [.. OfLayout(job.JobIssues), TemplateMissing(job)] };
+            await _store.TryUpdateAsync(stopped, job.Version, null, cancellationToken);
+            return;
+        }
         var rules = await RulesAsync(template, cancellationToken);
         // Converted again from the raw text: rules may have changed since the upload, and the conversion is the same function.
-        var rows = (await _store.RowsAsync(job.Id, cancellationToken)).Select(r => ImportStager.Restage(template, r.Number, r.Raw, rules)).ToList();
+        var stored = await _store.RowsAsync(job.Id, cancellationToken);
+        var rows = stored.Select(r => ImportStager.Restage(template, r.Number, r.Raw, rules)).ToList();
 
         var clean = rows.Where(r => !r.HasErrors).ToList();
+        IReadOnlyList<ImportIssue> issues = [];
         if (clean.Count > 0)
         {
-            var issues = await Target(template).ValidateAsync(new(job, template), clean, cancellationToken);
+            issues = await Target(template.Target).ValidateAsync(new(job, template), clean, cancellationToken);
             rows = AttachIssues(rows, issues);
         }
 
         var validated = Next(job, ImportJobState.Validated) with
         {
             ErrorRowCount = rows.Count(r => r.HasErrors),
-            JobIssues = WithoutWorkIssues(job.JobIssues),
+            JobIssues = [.. OfLayout(job.JobIssues), .. issues.Where(i => i.Row <= 0)],
         };
-        if (!await _store.TryUpdateAsync(validated, job.Version, rows, cancellationToken))
+        // Only what this validation changed: most rows come out as they were staged, and a store writes them one by one.
+        var changed = rows.Where((r, i) => !SaysTheSame(r, stored[i])).ToList();
+        if (!await _store.TryUpdateAsync(validated, job.Version, changed, cancellationToken))
             _logger.LogInformation("Import job {JobId} changed while it was validated; the next worker validates it again.", job.Id);
     }
 
     private async Task CommitClaimedAsync(ImportJob job, CancellationToken cancellationToken)
     {
-        var template = Template(job.TemplateKey);
         var rows = await _store.RowsAsync(job.Id, cancellationToken);
         var committed = Next(job, ImportJobState.Committed) with { CommittedAt = _time.GetUtcNow(), JobIssues = [] };
 
         ImportWorkOutcome outcome;
         try
         {
-            outcome = await _committer.CommitAsync(job, committed, rows, Target(template), new(job, template), cancellationToken);
+            var template = await _templates.FindAsync(job.TemplateKey, job.TemplateVersion, cancellationToken);
+            outcome = template is null
+                ? new(ImportWorkResult.Refused, [TemplateMissing(job)])
+                : await _committer.CommitAsync(job, committed, job.ExcludeErrorRows ? [.. rows.Where(r => !r.HasErrors)] : rows,
+                    Target(template.Target), new(job, template), cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -229,6 +323,7 @@ public sealed class IyuImportService
         var back = Next(job, ImportJobState.Validated) with
         {
             CommittedBy = null,
+            ExcludeErrorRows = false,
             JobIssues = [.. job.JobIssues, .. outcome.Issues.Where(i => i.Row <= 0)],
             ErrorRowCount = merged.Count(r => r.HasErrors),
         };
@@ -243,7 +338,9 @@ public sealed class IyuImportService
         ImportWorkOutcome outcome;
         try
         {
-            outcome = await _committer.RevertAsync(job, reverted, effects, cancellationToken);
+            // By the name the job kept: its template may be gone since, and what was committed can still be undone.
+            var target = job.Target ?? (await TemplateOfAsync(job, cancellationToken)).Target;
+            outcome = await _committer.RevertAsync(job, reverted, effects, Target(target), cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -277,11 +374,21 @@ public sealed class IyuImportService
             : new(await _store.FindAsync(jobId, cancellationToken) ?? job, ImportRefusalCodes.Stale);
     }
 
+    // What a validation says is said anew by the next one; what was read from the header stays with the layout.
+    private static IEnumerable<ImportIssue> OfLayout(IReadOnlyList<ImportIssue> issues) => issues.Where(i => ImportIssueCodes.IsOfLayout(i.Code));
+
+    private static ImportIssue TemplateMissing(ImportJob job) => new(0, null, ImportIssueSeverity.Error, ImportIssueCodes.TemplateMissing,
+        $"The template '{job.TemplateKey}'{(job.TemplateVersion is { } v ? $" version '{v}'" : "")} is not there any more.");
+
     private static List<ImportIssue> WithoutWorkIssues(IReadOnlyList<ImportIssue> issues) =>
         issues.Where(i => i.Code is not (ImportIssueCodes.Failed or ImportIssueCodes.ChangedSinceCommit)).ToList();
 
     private static ImportJob Next(ImportJob job, ImportJobState state) =>
         job with { State = state, Version = job.Version + 1, LeaseOwner = null, LeaseUntil = null };
+
+    private static bool SaysTheSame(ImportRow a, ImportRow b) =>
+        a.Issues.SequenceEqual(b.Issues) && a.Values.Count == b.Values.Count
+        && a.Values.All(v => b.Values.TryGetValue(v.Key, out var other) && Equals(v.Value, other));
 
     private static List<ImportRow> AttachIssues(IReadOnlyList<ImportRow> rows, IReadOnlyList<ImportIssue> issues)
     {
@@ -293,18 +400,27 @@ public sealed class IyuImportService
     /// The limits a reader applies while it builds the table for <paramref name="templateKey"/> — the same ones
     /// <see cref="StageCsvAsync"/> uses — so a reader in another package (a spreadsheet reader) stops at a limit instead of after it.
     /// </summary>
-    /// <param name="templateKey">A declared template.</param>
-    /// <exception cref="ArgumentException">No template is declared under <paramref name="templateKey"/>.</exception>
-    public ImportReadLimits LimitsFor(string templateKey) =>
-        new(_options.MaxRows + Template(templateKey).HeaderRow, _options.MaxInputChars, _options.MaxColumns);
+    /// <param name="templateKey">The template.</param>
+    /// <exception cref="ArgumentException">There is no template <paramref name="templateKey"/>, as far as is known without asking an
+    /// <see cref="IImportTemplateSource"/>.</exception>
+    public ImportReadLimits LimitsFor(string templateKey)
+    {
+        var declared = _templates.Declared(templateKey);
+        if (declared is null && !_templates.HasSource)
+            throw NoTemplate(templateKey);
+        // Room for the rows above the data, wherever the headers turn out to be; staging counts the data rows themselves.
+        return new(_options.MaxRows + Math.Max(declared?.HeaderRow ?? 1, ImportStager.HeaderSearchRows), _options.MaxInputChars, _options.MaxColumns);
+    }
 
-    private ImportTemplate Template(string templateKey) =>
-        _options.Templates.FirstOrDefault(t => string.Equals(t.Key, templateKey, StringComparison.OrdinalIgnoreCase))
-        ?? throw new ArgumentException($"No import template '{templateKey}' is declared.", nameof(templateKey));
+    private static ArgumentException NoTemplate(string templateKey) => new($"There is no import template '{templateKey}'.", nameof(templateKey));
 
-    private IImportTarget Target(ImportTemplate template) =>
-        _targets.LastOrDefault(t => string.Equals(t.Key, template.Target, StringComparison.OrdinalIgnoreCase))
-        ?? throw new InvalidOperationException($"No import target '{template.Target}' is registered for template '{template.Key}'.");
+    private async Task<ImportTemplate> TemplateOfAsync(ImportJob job, CancellationToken cancellationToken) =>
+        await _templates.FindAsync(job.TemplateKey, job.TemplateVersion, cancellationToken)
+        ?? throw new InvalidOperationException(TemplateMissing(job).Message);
+
+    private IImportTarget Target(string key) =>
+        _targets.LastOrDefault(t => string.Equals(t.Key, key, StringComparison.OrdinalIgnoreCase))
+        ?? throw new InvalidOperationException($"No import target '{key}' is registered.");
 
     private async Task<IReadOnlyList<ImportValueRule>> RulesAsync(ImportTemplate template, CancellationToken cancellationToken) =>
         _rules is null ? [] : await _rules.RulesAsync(template.Key, cancellationToken);

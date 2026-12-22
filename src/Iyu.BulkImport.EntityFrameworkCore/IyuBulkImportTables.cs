@@ -13,6 +13,18 @@ public class IyuImportJobRow
     /// <summary>The template.</summary>
     public string TemplateKey { get; set; } = "";
 
+    /// <summary>The version of the template.</summary>
+    public string? TemplateVersion { get; set; }
+
+    /// <summary>The target its rows are written through.</summary>
+    public string? Target { get; set; }
+
+    /// <summary>Where the headers and columns are in the input, as JSON.</summary>
+    public string? Layout { get; set; }
+
+    /// <summary>Whether the commit leaves out the rows with an error.</summary>
+    public bool ExcludeErrorRows { get; set; }
+
     /// <summary>The state, by name.</summary>
     public ImportJobState State { get; set; }
 
@@ -78,6 +90,16 @@ public class IyuImportRowRow
     public bool HasErrors { get; set; }
 }
 
+/// <summary>A job's input as it came, in the table the library ships (<c>IyuImportInputs</c>); keyed by job.</summary>
+public class IyuImportInputRow
+{
+    /// <summary>The job.</summary>
+    public string JobId { get; set; } = "";
+
+    /// <summary>The cells, row by row, as compressed JSON.</summary>
+    public byte[] Cells { get; set; } = [];
+}
+
 /// <summary>What a commit changed, in the table the library ships (<c>IyuImportEffects</c>); keyed by job and sequence.</summary>
 public class IyuImportEffectRow
 {
@@ -113,9 +135,10 @@ public static class IyuBulkImportTablesExtensions
     public const int MaxKeyLength = 200;
 
     /// <summary>
-    /// Maps <see cref="IyuImportJobRow"/>, <see cref="IyuImportRowRow"/> and <see cref="IyuImportEffectRow"/> to the tables
-    /// <c>IyuImportJobs</c>, <c>IyuImportRows</c> and <c>IyuImportEffects</c>, with the keys the store relies on (<c>Id</c>;
-    /// <c>JobId</c> and <c>Number</c>; <c>JobId</c> and <c>Sequence</c>) and an index the worker's queue read uses. Call it from
+    /// Maps <see cref="IyuImportJobRow"/>, <see cref="IyuImportInputRow"/>, <see cref="IyuImportRowRow"/> and
+    /// <see cref="IyuImportEffectRow"/> to the tables <c>IyuImportJobs</c>, <c>IyuImportInputs</c>, <c>IyuImportRows</c> and
+    /// <c>IyuImportEffects</c>, with the keys the store relies on (<c>Id</c>; <c>JobId</c>; <c>JobId</c> and <c>Number</c>;
+    /// <c>JobId</c> and <c>Sequence</c>) and an index the worker's queue read uses. Call it from
     /// <c>OnModelCreating</c> of a context you write; for a generated context that cannot be edited, use
     /// <see cref="UseIyuBulkImportTables"/>. The migrations are yours, like every other table of the context.
     /// </summary>
@@ -131,6 +154,8 @@ public static class IyuBulkImportTablesExtensions
             job.HasKey(j => j.Id);
             job.Property(j => j.Id).HasMaxLength(64);
             job.Property(j => j.TemplateKey).HasMaxLength(MaxKeyLength);
+            job.Property(j => j.TemplateVersion).HasMaxLength(MaxKeyLength);
+            job.Property(j => j.Target).HasMaxLength(MaxKeyLength);
             job.Property(j => j.State).HasConversion<string>().HasMaxLength(32);
             job.Property(j => j.CreatedBy).HasMaxLength(MaxKeyLength);
             job.Property(j => j.Source).HasMaxLength(MaxKeyLength);
@@ -138,6 +163,12 @@ public static class IyuBulkImportTablesExtensions
             job.Property(j => j.RevertedBy).HasMaxLength(MaxKeyLength);
             job.Property(j => j.LeaseOwner).HasMaxLength(MaxKeyLength);
             job.HasIndex(j => new { j.State, j.CreatedAt });
+        });
+        modelBuilder.Entity<IyuImportInputRow>(input =>
+        {
+            input.ToTable("IyuImportInputs");
+            input.HasKey(i => i.JobId);
+            input.Property(i => i.JobId).HasMaxLength(64);
         });
         modelBuilder.Entity<IyuImportRowRow>(row =>
         {

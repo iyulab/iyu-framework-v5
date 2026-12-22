@@ -1,6 +1,6 @@
+using System.IO.Compression;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 
 namespace Iyu.BulkImport.EntityFrameworkCore;
 
@@ -10,19 +10,23 @@ namespace Iyu.BulkImport.EntityFrameworkCore;
 /// this process, decides which of two writers wins.
 /// </summary>
 /// <typeparam name="TContext">The application's context.</typeparam>
-public sealed class EFImportJobStore<TContext>(TContext db, IOptions<IyuBulkImportOptions> options) : IImportJobStore
+public sealed class EFImportJobStore<TContext>(TContext db, ImportTemplateCatalog templates) : IImportJobStore
     where TContext : DbContext
 {
     private static readonly ImportJobState[] Queued = [ImportJobState.Validating, ImportJobState.Committing, ImportJobState.Reverting];
 
     /// <inheritdoc />
-    public async Task AddAsync(ImportJob job, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default)
+    public async Task AddAsync(
+        ImportJob job, IReadOnlyList<ImportRow> rows, IReadOnlyList<IReadOnlyList<string?>> input, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(rows);
+        ArgumentNullException.ThrowIfNull(input);
+        var inputRow = new IyuImportInputRow { JobId = job.Id, Cells = ImportRows.Pack(input) };
         var jobRow = ImportRows.ToRow(job);
         var rowRows = rows.Select(r => ImportRows.ToRow(job.Id, r)).ToList();
         db.Set<IyuImportJobRow>().Add(jobRow);
+        db.Set<IyuImportInputRow>().Add(inputRow);
         db.Set<IyuImportRowRow>().AddRange(rowRows);
         try
         {
@@ -32,6 +36,7 @@ public sealed class EFImportJobStore<TContext>(TContext db, IOptions<IyuBulkImpo
         {
             // The context is the application's: leave nothing of ours tracked in it.
             db.Entry(jobRow).State = EntityState.Detached;
+            db.Entry(inputRow).State = EntityState.Detached;
             foreach (var row in rowRows)
                 db.Entry(row).State = EntityState.Detached;
         }
@@ -47,10 +52,10 @@ public sealed class EFImportJobStore<TContext>(TContext db, IOptions<IyuBulkImpo
     /// <inheritdoc />
     public async Task<IReadOnlyList<ImportRow>> RowsAsync(string jobId, CancellationToken cancellationToken = default)
     {
-        var job = await db.Set<IyuImportJobRow>().AsNoTracking().Where(j => j.Id == jobId).Select(j => j.TemplateKey).FirstOrDefaultAsync(cancellationToken);
+        var job = await db.Set<IyuImportJobRow>().AsNoTracking().Where(j => j.Id == jobId).Select(j => new { j.TemplateKey, j.TemplateVersion }).FirstOrDefaultAsync(cancellationToken);
         if (job is null)
             return [];
-        var template = options.Value.Templates.FirstOrDefault(t => string.Equals(t.Key, job, StringComparison.OrdinalIgnoreCase));
+        var template = await templates.FindAsync(job.TemplateKey, job.TemplateVersion, cancellationToken);
         var rows = await db.Set<IyuImportRowRow>().AsNoTracking().Where(r => r.JobId == jobId).OrderBy(r => r.Number).ToListAsync(cancellationToken);
         return rows.Select(r => ImportRows.ToImportRow(r, template)).ToList();
     }
@@ -105,6 +110,41 @@ public sealed class EFImportJobStore<TContext>(TContext db, IOptions<IyuBulkImpo
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<IReadOnlyList<string?>>?> InputAsync(string jobId, CancellationToken cancellationToken = default)
+    {
+        var cells = await db.Set<IyuImportInputRow>().AsNoTracking().Where(i => i.JobId == jobId).Select(i => i.Cells).FirstOrDefaultAsync(cancellationToken);
+        return cells is null ? null : ImportRows.Unpack(cells);
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> TryReplaceRowsAsync(
+        ImportJob job, long expectedVersion, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        ArgumentNullException.ThrowIfNull(rows);
+        var own = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(cancellationToken) : null;
+        var rowRows = rows.Select(r => ImportRows.ToRow(job.Id, r)).ToList();
+        try
+        {
+            if (!await ImportRows.TryWriteJobAsync(db, job, expectedVersion, cancellationToken))
+                return false;
+            await db.Set<IyuImportRowRow>().Where(r => r.JobId == job.Id).ExecuteDeleteAsync(cancellationToken);
+            db.Set<IyuImportRowRow>().AddRange(rowRows);
+            await db.SaveChangesAsync(cancellationToken);
+            if (own is not null)
+                await own.CommitAsync(cancellationToken);
+            return true;
+        }
+        finally
+        {
+            foreach (var row in rowRows)
+                db.Entry(row).State = EntityState.Detached;
+            if (own is not null)
+                await own.DisposeAsync();
+        }
+    }
+
+    /// <inheritdoc />
     public async Task<ImportJob?> ClaimNextAsync(string owner, DateTimeOffset now, DateTimeOffset leaseUntil, CancellationToken cancellationToken = default)
     {
         // A handful of candidates, so a worker that loses the race for the first takes the next rather than going idle.
@@ -135,10 +175,29 @@ internal static class ImportRows
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
+    /// <summary>The input's cells as compressed JSON: they are kept whole, read whole and never queried.</summary>
+    public static byte[] Pack(IReadOnlyList<IReadOnlyList<string?>> input)
+    {
+        using var packed = new MemoryStream();
+        using (var gzip = new GZipStream(packed, CompressionLevel.Fastest))
+            JsonSerializer.Serialize(gzip, input, Json);
+        return packed.ToArray();
+    }
+
+    public static IReadOnlyList<IReadOnlyList<string?>> Unpack(byte[] cells)
+    {
+        using var gzip = new GZipStream(new MemoryStream(cells), CompressionMode.Decompress);
+        return JsonSerializer.Deserialize<List<List<string?>>>(gzip, Json) ?? [];
+    }
+
     public static IyuImportJobRow ToRow(ImportJob job) => new()
     {
         Id = job.Id,
         TemplateKey = job.TemplateKey,
+        TemplateVersion = job.TemplateVersion,
+        Target = job.Target,
+        Layout = job.Layout is null ? null : JsonSerializer.Serialize(job.Layout, Json),
+        ExcludeErrorRows = job.ExcludeErrorRows,
         State = job.State,
         Version = job.Version,
         CreatedBy = job.CreatedBy,
@@ -157,6 +216,10 @@ internal static class ImportRows
 
     public static ImportJob ToJob(IyuImportJobRow row) => new(row.Id, row.TemplateKey, row.State, row.Version)
     {
+        TemplateVersion = row.TemplateVersion,
+        Target = row.Target,
+        Layout = row.Layout is null ? null : JsonSerializer.Deserialize<ImportLayout>(row.Layout, Json),
+        ExcludeErrorRows = row.ExcludeErrorRows,
         CreatedBy = row.CreatedBy,
         CreatedAt = row.CreatedAt,
         Source = row.Source,
@@ -205,6 +268,8 @@ internal static class ImportRows
             .ExecuteUpdateAsync(s => s
                 .SetProperty(j => j.State, r.State)
                 .SetProperty(j => j.Version, r.Version)
+                .SetProperty(j => j.Layout, r.Layout)
+                .SetProperty(j => j.ExcludeErrorRows, r.ExcludeErrorRows)
                 .SetProperty(j => j.RowCount, r.RowCount)
                 .SetProperty(j => j.ErrorRowCount, r.ErrorRowCount)
                 .SetProperty(j => j.JobIssues, r.JobIssues)

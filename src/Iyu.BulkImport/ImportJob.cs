@@ -25,13 +25,22 @@ public enum ImportJobState
 
     /// <summary>Thrown away before a commit. Final.</summary>
     Discarded,
+
+    /// <summary>
+    /// Waits for a person to say where the headers are and which column of the input is which: no row links every required column.
+    /// It has no rows yet; <see cref="IyuImportService.MapAsync"/> moves it on.
+    /// </summary>
+    Mapping,
 }
 
 /// <summary>What a person asks of a job.</summary>
 public enum ImportJobRequest
 {
-    /// <summary>Write the rows.</summary>
+    /// <summary>Write the rows. Refused while a row has an error.</summary>
     Commit,
+
+    /// <summary>Write the rows without an error and leave the others out.</summary>
+    CommitWithoutErrorRows,
 
     /// <summary>Undo what the commit wrote.</summary>
     Revert,
@@ -41,6 +50,12 @@ public enum ImportJobRequest
 
     /// <summary>Throw the job away before a commit.</summary>
     Discard,
+
+    /// <summary>Validate again as it stands — the value rules or the application's data changed.</summary>
+    Validate,
+
+    /// <summary>Read the input again with other headers or columns.</summary>
+    Map,
 }
 
 /// <summary>The codes a refused request carries — each one a conflict with the job's state (HTTP 409).</summary>
@@ -49,7 +64,10 @@ public static class ImportRefusalCodes
     /// <summary>The job is being validated; ask again when it is <see cref="ImportJobState.Validated"/>.</summary>
     public const string Validating = "validating";
 
-    /// <summary>Some rows (or the input) have errors.</summary>
+    /// <summary>The job waits for its columns to be linked (<see cref="ImportJobState.Mapping"/>).</summary>
+    public const string Mapping = "mapping";
+
+    /// <summary>Some rows (or the input) have errors — or, leaving the wrong rows out, every row has.</summary>
     public const string HasErrors = "has_errors";
 
     /// <summary>The commit is queued or running.</summary>
@@ -78,6 +96,21 @@ public static class ImportRefusalCodes
 /// <param name="Version">Bumped by every change; a store writes a change only over the version it was read at.</param>
 public sealed record ImportJob(string Id, string TemplateKey, ImportJobState State, long Version)
 {
+    /// <summary>The version of the template the input was staged against (<see cref="ImportTemplate.Version"/>); the job keeps to it.</summary>
+    public string? TemplateVersion { get; init; }
+
+    /// <summary>The <see cref="IImportTarget.Key"/> its rows are written through; null on a job stored before this was kept.</summary>
+    public string? Target { get; init; }
+
+    /// <summary>Where the headers and the columns are in the input; null on a job stored before this was kept.</summary>
+    public ImportLayout? Layout { get; init; }
+
+    /// <summary>Whether the commit leaves out the rows with an error. Set by the request and cleared when the commit is refused.</summary>
+    public bool ExcludeErrorRows { get; init; }
+
+    /// <summary>The rows the commit left out: the ones that still have an error (<see cref="ImportRow.HasErrors"/>).</summary>
+    public int ExcludedRowCount => ExcludeErrorRows ? ErrorRowCount : 0;
+
     /// <summary>Who uploaded the input; null when the host did not say.</summary>
     public string? CreatedBy { get; init; }
 
@@ -118,7 +151,12 @@ public sealed record ImportJob(string Id, string TemplateKey, ImportJobState Sta
     /// Whether the job can be committed as it stands: validated, no row has an error, and the input has none. A failed commit's
     /// issue (<see cref="ImportIssueCodes.Failed"/>) does not count — it reports the last attempt and is cleared by the next one.
     /// </summary>
-    public bool CanCommit => State == ImportJobState.Validated && ErrorRowCount == 0
+    public bool CanCommit => ErrorRowCount == 0 && InputCanCommit;
+
+    /// <summary>Whether the rows without an error can be committed and the others left out: <see cref="CanCommit"/>, with at least one row clean.</summary>
+    public bool CanCommitWithoutErrorRows => ErrorRowCount < RowCount && InputCanCommit;
+
+    private bool InputCanCommit => State == ImportJobState.Validated
         && !JobIssues.Any(i => i.Severity == ImportIssueSeverity.Error && i.Code is not (ImportIssueCodes.Failed or ImportIssueCodes.ChangedSinceCommit));
 }
 
@@ -137,9 +175,9 @@ public static class ImportJobTransitions
         var busy = Busy(job.State);
         return request switch
         {
-            ImportJobRequest.Commit => job.State switch
+            ImportJobRequest.Commit or ImportJobRequest.CommitWithoutErrorRows => job.State switch
             {
-                ImportJobState.Validated => job.CanCommit ? (ImportJobState.Committing, null) : (null, ImportRefusalCodes.HasErrors),
+                ImportJobState.Validated => (request == ImportJobRequest.Commit ? job.CanCommit : job.CanCommitWithoutErrorRows) ? (ImportJobState.Committing, null) : (null, ImportRefusalCodes.HasErrors),
                 ImportJobState.Committed => (null, ImportRefusalCodes.Committed),
                 _ => (null, busy),
             },
@@ -149,9 +187,15 @@ public static class ImportJobTransitions
                 ImportJobState.Validated => (null, ImportRefusalCodes.NotCommitted),
                 _ => (null, busy),
             },
-            ImportJobRequest.EditRow or ImportJobRequest.Discard => job.State switch
+            ImportJobRequest.EditRow or ImportJobRequest.Validate => job.State switch
             {
-                ImportJobState.Validated => (request == ImportJobRequest.EditRow ? ImportJobState.Validating : ImportJobState.Discarded, null),
+                ImportJobState.Validated => (ImportJobState.Validating, null),
+                _ => (null, busy),
+            },
+            ImportJobRequest.Discard or ImportJobRequest.Map => job.State switch
+            {
+                ImportJobState.Validated or ImportJobState.Mapping =>
+                    (request == ImportJobRequest.Map ? ImportJobState.Validating : ImportJobState.Discarded, null),
                 _ => (null, busy),
             },
             _ => throw new ArgumentOutOfRangeException(nameof(request)),
@@ -165,6 +209,7 @@ public static class ImportJobTransitions
 
     private static string Busy(ImportJobState state) => state switch
     {
+        ImportJobState.Mapping => ImportRefusalCodes.Mapping,
         ImportJobState.Validating => ImportRefusalCodes.Validating,
         ImportJobState.Committing => ImportRefusalCodes.Committing,
         ImportJobState.Committed => ImportRefusalCodes.Committed,

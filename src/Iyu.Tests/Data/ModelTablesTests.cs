@@ -13,7 +13,7 @@ namespace Iyu.Tests.Data;
 public class ModelTablesTests
 {
     private static readonly string[] Both =
-        ["IyuBoardPublications", "IyuBoardRevisions", "IyuBoards", "IyuImportEffects", "IyuImportJobs", "IyuImportRows", "Notes"];
+        ["IyuBoardPublications", "IyuBoardRevisions", "IyuBoards", "IyuImportEffects", "IyuImportInputs", "IyuImportJobs", "IyuImportRows", "Notes"];
 
     private static string[] Tables(DbContextOptions<GeneratedDb> options)
     {

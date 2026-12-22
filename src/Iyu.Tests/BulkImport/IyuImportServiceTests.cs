@@ -23,6 +23,12 @@ public class IyuImportServiceTests
 
     public IyuImportServiceTests() => _target = new ItemTarget(_data);
 
+    private readonly TemplateSource _source = new();
+
+    /// <summary>A service whose templates come from the source alone.</summary>
+    private IyuImportService SourceService() => new(_store, new MemoryCommitter(_store, _data), [_target], Options.Create(new IyuBulkImportOptions()), _time,
+        NullLogger<IyuImportService>.Instance, templates: _source);
+
     private IyuImportService Service(string worker = "w1", TimeSpan? lease = null)
     {
         var options = new IyuBulkImportOptions { WorkerName = worker, LeaseDuration = lease ?? TimeSpan.FromMinutes(10) }.AddTemplate(Template);
@@ -309,12 +315,226 @@ public class IyuImportServiceTests
     }
 
     [Fact]
-    public void Options_refuse_no_template_and_a_template_declared_twice()
+    public void Options_refuse_a_template_declared_twice()
     {
         var validator = new IyuBulkImportOptionsValidator();
 
-        Assert.True(validator.Validate(null, new IyuBulkImportOptions()).Failed);
         Assert.Contains("declared twice", validator.Validate(null, new IyuBulkImportOptions().AddTemplate(Template).AddTemplate(Template)).FailureMessage);
+    }
+
+    [Fact]
+    public void A_host_without_a_template_starts_only_with_a_template_source()
+    {
+        ServiceCollection Host()
+        {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton<IImportJobStore>(_store);
+            services.AddSingleton<IImportCommitter>(new MemoryCommitter(_store, _data));
+            services.AddIyuBulkImport(_ => { });
+            return services;
+        }
+
+        using var none = Host().BuildServiceProvider();
+        Assert.Contains("IImportTemplateSource", Assert.Throws<InvalidOperationException>(() => none.GetServices<IHostedService>().ToList()).Message);
+
+        using var some = Host().AddSingleton<IImportTemplateSource>(_source).BuildServiceProvider();
+        Assert.NotEmpty(some.GetServices<IHostedService>().ToList());
+    }
+
+    [Fact]
+    public async Task A_job_keeps_to_the_template_version_it_was_staged_against()
+    {
+        _source.Add("1", new ImportColumn("code", "Code", Required: true));
+        var service = SourceService();
+        var job = await service.StageAsync("lists", [["Code"], ["A"]]);
+        _source.Add("2", new ImportColumn("code", "Code", Required: true), new ImportColumn("name", "Name", Required: true));
+
+        await Drain(service);
+        job = (await service.FindAsync(job.Id))!;
+        Assert.Equal(("1", "items", true), (job.TemplateVersion, job.Target, job.CanCommit));
+        await service.CommitAsync(job.Id);
+        await Drain(service);
+        Assert.Equal("1", _target.WrittenWith!.Version);
+
+        Assert.Equal(ImportJobState.Mapping, (await service.StageAsync("lists", [["Code"], ["B"]])).State);   // version 2 wants the name too
+    }
+
+    [Fact]
+    public async Task A_template_that_is_gone_stops_the_job_with_an_issue_and_leaves_a_committed_one_revertible()
+    {
+        _source.Add("1", new ImportColumn("code", "Code", Required: true));
+        var service = SourceService();
+        var committed = await service.StageAsync("lists", [["Code"], ["A"]]);
+        await Drain(service);
+        await service.CommitAsync(committed.Id);
+        await Drain(service);
+        var waiting = await service.StageAsync("lists", [["Code"], ["B"]]);
+        var versions = _source.Versions.ToList();
+        _source.Versions.Clear();
+
+        await Drain(service);
+        var job = (await service.FindAsync(waiting.Id))!;
+        Assert.Equal((ImportJobState.Validated, ImportIssueCodes.TemplateMissing), (job.State, Assert.Single(job.JobIssues).Code));
+        Assert.Equal(ImportRefusalCodes.HasErrors, (await service.CommitAsync(job.Id, excludeErrorRows: true)).Refusal);
+
+        await service.RevertAsync(committed.Id);
+        await Drain(service);
+        Assert.Equal(ImportJobState.Reverted, (await service.FindAsync(committed.Id))!.State);
+
+        _source.Versions.AddRange(versions);
+        await service.RevalidateAsync(job.Id);
+        await Drain(service);
+        Assert.True((await service.FindAsync(job.Id))!.CanCommit);
+    }
+
+    [Fact]
+    public async Task A_template_source_has_to_name_the_version()
+    {
+        _source.Add(null, new ImportColumn("code", "Code"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => SourceService().StageAsync("lists", [["Code"], ["A"]]));
+        await Assert.ThrowsAsync<ArgumentException>(() => SourceService().StageAsync("nothing", [["Code"], ["A"]]));
+        Assert.Empty(_store.Jobs);
+    }
+
+    [Fact]
+    public async Task A_job_waiting_for_its_columns_refuses_everything_but_the_link_and_the_discard()
+    {
+        var service = Service();
+        var job = await service.StageAsync("items-upload", [["Product", "Name"], ["A", "Apple"]]);
+
+        Assert.Equal((ImportJobState.Mapping, 0), (job.State, job.RowCount));
+        Assert.Equal((1, 2), (job.Layout!.HeaderRow, Assert.Single(job.Layout.Columns).Value));   // the guess: «name» is column 2
+        Assert.Contains(job.JobIssues, i => i is { Code: ImportIssueCodes.MissingColumn, Column: "code" });
+        Assert.False(await service.ProcessNextAsync());
+        Assert.Equal(ImportRefusalCodes.Mapping, (await service.CommitAsync(job.Id)).Refusal);
+        Assert.Equal(ImportRefusalCodes.Mapping, (await service.RevertAsync(job.Id)).Refusal);
+        Assert.Equal(ImportRefusalCodes.Mapping, (await service.RevalidateAsync(job.Id)).Refusal);
+        Assert.Equal(ImportRefusalCodes.Mapping, (await service.EditRowAsync(job.Id, 2, new Dictionary<string, string?>())).Refusal);
+
+        var still = await service.MapAsync(job.Id, new(1, new Dictionary<string, int> { ["name"] = 2 }));
+        Assert.Equal((true, ImportJobState.Mapping), (still.Accepted, still.Job!.State));
+        await Assert.ThrowsAsync<ArgumentException>(() => service.MapAsync(job.Id, new(1, new Dictionary<string, int> { ["code"] = 3 })));
+        await Assert.ThrowsAsync<ArgumentException>(() => service.MapAsync(job.Id, new(9, new Dictionary<string, int> { ["code"] = 1 })));
+        await Assert.ThrowsAsync<ArgumentException>(() => service.MapAsync(job.Id, new(1, new Dictionary<string, int> { ["colour"] = 1 })));
+
+        Assert.True((await service.MapAsync(job.Id, new(1, new Dictionary<string, int> { ["code"] = 1, ["name"] = 2 }))).Accepted);
+        await Drain(service);
+        Assert.True((await service.FindAsync(job.Id))!.CanCommit);
+        Assert.Equal("Apple", Assert.Single(await service.RowsAsync(job.Id)).Get<string>("name"));
+    }
+
+    [Fact]
+    public async Task A_waiting_job_can_be_thrown_away_and_a_committed_one_cannot_be_linked_again()
+    {
+        var service = Service();
+        var waiting = await service.StageAsync("items-upload", [["Product"], ["A"]]);
+        Assert.Equal(ImportJobState.Discarded, (await service.DiscardAsync(waiting.Id)).Job!.State);
+
+        var job = await StagedAndValidated(service, ["A", "Apple"]);
+        await service.CommitAsync(job.Id);
+        await Drain(service);
+        Assert.Equal(ImportRefusalCodes.Committed, (await service.MapAsync(job.Id, job.Layout!)).Refusal);
+        Assert.Equal(ImportRefusalCodes.Committed, (await service.RevalidateAsync(job.Id)).Refusal);
+    }
+
+    [Fact]
+    public async Task Leaving_the_wrong_rows_out_needs_a_right_one()
+    {
+        _target.ForbiddenCode = "X";
+        var service = Service();
+        var job = await StagedAndValidated(service, ["X", "Forbidden"]);
+
+        Assert.False(job.CanCommitWithoutErrorRows);
+        Assert.Equal(ImportRefusalCodes.HasErrors, (await service.CommitAsync(job.Id, excludeErrorRows: true)).Refusal);
+    }
+
+    [Fact]
+    public async Task A_refused_commit_forgets_that_rows_were_to_be_left_out()
+    {
+        _target.ForbiddenCode = "X";
+        _target.FailOnWriteCode = "A";
+        var service = Service();
+        var job = await StagedAndValidated(service, ["A", "Apple"], ["X", "Forbidden"], ["C", "Cherry"]);
+        await service.CommitAsync(job.Id, excludeErrorRows: true);
+        await Drain(service);
+
+        job = (await service.FindAsync(job.Id))!;
+        Assert.Equal((ImportJobState.Validated, false, 2, 0), (job.State, job.ExcludeErrorRows, job.ErrorRowCount, job.ExcludedRowCount));
+
+        await service.CommitAsync(job.Id, excludeErrorRows: true);   // without the row the write refused as well
+        await Drain(service);
+        Assert.Equal(["C"], _data.Records.Keys);
+        Assert.Equal(2, (await service.FindAsync(job.Id))!.ExcludedRowCount);
+    }
+
+    [Fact]
+    public async Task An_issue_of_the_whole_input_from_the_target_blocks_the_commit_until_the_next_validation()
+    {
+        var closed = new ImportIssue(0, null, ImportIssueSeverity.Error, "closed", "The period is closed.");
+        _target.Validation = closed;
+        var service = Service();
+        var job = await StagedAndValidated(service, ["A", "Apple"]);
+        Assert.Equal("closed", Assert.Single(job.JobIssues).Code);
+        Assert.False(job.CanCommit);
+
+        _target.Validation = null;
+        await service.RevalidateAsync(job.Id);
+        await Drain(service);
+        Assert.True((await service.FindAsync(job.Id))!.CanCommit);
+
+        _target.Writing = closed;   // closed between the validation and the write
+        await service.CommitAsync(job.Id);
+        await Drain(service);
+        Assert.Equal("closed", Assert.Single((await service.FindAsync(job.Id))!.JobIssues).Code);
+
+        _target.Writing = null;
+        await service.RevalidateAsync(job.Id);
+        await Drain(service);
+        Assert.True((await service.FindAsync(job.Id))!.CanCommit);
+    }
+
+    [Fact]
+    public async Task A_validation_writes_only_the_rows_it_changed()
+    {
+        _target.ForbiddenCode = "X";
+        var service = Service();
+        var job = await StagedAndValidated(service, ["A", "Apple"], ["X", "Forbidden"], ["C", "Cherry"]);
+        Assert.Equal([3], _store.LastRowsWritten);
+
+        _target.ForbiddenCode = "C";
+        await service.RevalidateAsync(job.Id);
+        await Drain(service);
+        Assert.Equal([3, 4], _store.LastRowsWritten);   // the issue went from one row to the other
+        Assert.Equal([4], (await service.RowsAsync(job.Id)).Where(r => r.HasErrors).Select(r => r.Number));
+    }
+
+    [Fact]
+    public async Task The_target_can_refuse_a_revert()
+    {
+        var service = Service();
+        var job = await StagedAndValidated(service, ["A", "Apple"]);
+        await service.CommitAsync(job.Id);
+        await Drain(service);
+        _target.Reverting = new(0, null, ImportIssueSeverity.Error, "issued", "The stock was issued.");
+
+        await service.RevertAsync(job.Id);
+        await Drain(service);
+
+        job = (await service.FindAsync(job.Id))!;
+        Assert.Equal((ImportJobState.Committed, "issued"), (job.State, Assert.Single(job.JobIssues).Code));
+        Assert.Equal(["A"], _data.Records.Keys);
+    }
+
+    private sealed class TemplateSource : IImportTemplateSource
+    {
+        public List<ImportTemplate> Versions { get; } = [];
+
+        public void Add(string? version, params ImportColumn[] columns) => Versions.Add(new("lists", "items", columns) { Version = version });
+
+        public Task<ImportTemplate?> FindAsync(string templateKey, string? version, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Versions.LastOrDefault(t => t.Key == templateKey && (version is null || t.Version == version)));
     }
 
     [Fact]

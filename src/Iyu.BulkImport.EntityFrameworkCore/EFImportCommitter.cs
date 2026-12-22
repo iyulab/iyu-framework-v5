@@ -71,11 +71,12 @@ public sealed class EFImportCommitter<TContext>(TContext db) : IImportCommitter
 
     /// <inheritdoc />
     public async Task<ImportWorkOutcome> RevertAsync(
-        ImportJob claimed, ImportJob reverted, IReadOnlyList<ImportEffect> effects, CancellationToken cancellationToken = default)
+        ImportJob claimed, ImportJob reverted, IReadOnlyList<ImportEffect> effects, IImportTarget target, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(claimed);
         ArgumentNullException.ThrowIfNull(reverted);
         ArgumentNullException.ThrowIfNull(effects);
+        ArgumentNullException.ThrowIfNull(target);
 
         db.ChangeTracker.Clear();
         // Serializable: the check below reads each record (or its absence) and the undo writes it, so nothing may change in
@@ -85,9 +86,16 @@ public sealed class EFImportCommitter<TContext>(TContext db) : IImportCommitter
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
         try
         {
+            // The target reads through this context; what it tracked must not stand in for the records read below.
+            var objections = await target.CheckRevertAsync(new(claimed, effects), cancellationToken);
+            db.ChangeTracker.Clear();
+            if (objections.Any(i => i.Severity == ImportIssueSeverity.Error))
+                return new(ImportWorkResult.Refused, objections);
+
             // Check first, against the last thing the commit did to each record; undo only when nothing moved.
             var current = new Dictionary<(string, string), object?>();
             var moved = new List<ImportIssue>();
+            await StoredValues.TrackAsync(db, effects, cancellationToken);   // so that the look-ups below find them without a query each
             foreach (var last in effects.GroupBy(e => (e.Model, e.Key)).Select(g => g.MaxBy(e => e.Sequence)!))
             {
                 var type = EntityType(last.Model);
@@ -253,6 +261,18 @@ internal static class StoredValues
             }
         }
         return result;
+    }
+
+    /// <summary>Tracks the records the effects name, as they are now; one that is gone is not tracked.</summary>
+    public static async Task TrackAsync(DbContext db, IReadOnlyList<ImportEffect> effects, CancellationToken cancellationToken)
+    {
+        foreach (var records in effects.GroupBy(e => e.Model))
+        {
+            if (db.Model.FindEntityType(records.Key) is not { } type || type.IsOwned())
+                continue;
+            foreach (var keys in records.Select(e => e.Key).Distinct().Chunk(KeysPerQuery))
+                await LoadAsync(db, type, [.. keys.Select(k => RecordValues.ReadKey(type, k))], cancellationToken);
+        }
     }
 
     /// <summary>Tracks the records of the keys: in one query when the key is one column, otherwise one at a time.</summary>

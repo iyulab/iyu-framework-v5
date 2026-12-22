@@ -8,7 +8,7 @@ public enum ImportIssueSeverity
     /// <summary>The row can still be committed; a person may want to look.</summary>
     Warning,
 
-    /// <summary>The job cannot be committed until the row is fixed (or removed from the sheet).</summary>
+    /// <summary>The row cannot be committed until it is fixed; the job only without it.</summary>
     Error,
 }
 
@@ -39,6 +39,12 @@ public static class ImportIssueCodes
     /// <summary>The input has no header row.</summary>
     public const string NoHeader = "no_header";
 
+    /// <summary>The headers were found in another row than the template's; the rows above it were not read as data.</summary>
+    public const string HeaderMoved = "header_moved";
+
+    /// <summary>The template, or the version of it the job was staged against, is not there any more.</summary>
+    public const string TemplateMissing = "template_missing";
+
     /// <summary>The input has a header but no data row.</summary>
     public const string NoRows = "no_rows";
 
@@ -47,6 +53,10 @@ public static class ImportIssueCodes
 
     /// <summary>The commit or revert failed for a reason outside the rows (the message says which).</summary>
     public const string Failed = "failed";
+
+    /// <summary>Whether the code is about the input's layout, and so lasts as long as the layout does.</summary>
+    internal static bool IsOfLayout(string code) =>
+        code is MissingColumn or DuplicateColumn or UnknownColumn or NoHeader or NoRows or HeaderMoved;
 }
 
 /// <summary>Something about the input or one of its rows a person should see.</summary>
@@ -84,6 +94,9 @@ public sealed record ImportRow(
 /// <param name="InputIssues">Issues of the header (row 0 is not used: they carry the header's row number).</param>
 public sealed record ImportStageResult(IReadOnlyList<ImportRow> Rows, IReadOnlyList<ImportIssue> InputIssues)
 {
+    /// <summary>Where the headers and columns were found; with <see cref="InputHasErrors"/>, the best guess for a person to correct.</summary>
+    public required ImportLayout Layout { get; init; }
+
     /// <summary>Whether the input itself is unusable (a missing required column, no header) — no row can be committed.</summary>
     public bool InputHasErrors => InputIssues.Any(i => i.Severity == ImportIssueSeverity.Error);
 }
@@ -98,39 +111,105 @@ public static class ImportStager
     private static readonly string[] DateFormats = ["yyyy-MM-dd", "yyyy/MM/dd", "yyyy.MM.dd", "yyyyMMdd", "yyyy-M-d", "yyyy/M/d", "yyyy.M.d"];
     private static readonly string[] TimeFormats = ["HH:mm", "HH:mm:ss", "H:mm", "H:mm:ss", "HH:mm:ss.FFFFFFF"];
 
-    /// <summary>Stages <paramref name="table"/> against <paramref name="template"/>.</summary>
+    /// <summary>How many of an input's first rows are searched for the headers.</summary>
+    public const int HeaderSearchRows = 20;
+
+    /// <summary>
+    /// Stages <paramref name="table"/> against <paramref name="template"/>. Without a <paramref name="layout"/> the headers are looked
+    /// for: in the template's <see cref="ImportTemplate.HeaderRow"/>, then — when that row does not link every required column — in the
+    /// first <see cref="HeaderSearchRows"/> rows.
+    /// </summary>
     /// <param name="template">The template.</param>
     /// <param name="table">The cells, row by row, the first row being row 1.</param>
     /// <param name="rules">The value rules; null for none.</param>
+    /// <param name="layout">Where a person says the headers and columns are; null to look for them.</param>
+    /// <exception cref="ArgumentException">The layout names a column the template does not have, or a row or column the input does not have.</exception>
     public static ImportStageResult Stage(
-        ImportTemplate template, IReadOnlyList<IReadOnlyList<string?>> table, IReadOnlyList<ImportValueRule>? rules = null)
+        ImportTemplate template, IReadOnlyList<IReadOnlyList<string?>> table, IReadOnlyList<ImportValueRule>? rules = null, ImportLayout? layout = null)
     {
         ArgumentNullException.ThrowIfNull(template);
         ArgumentNullException.ThrowIfNull(table);
 
-        var inputIssues = new List<ImportIssue>();
-        var headerIndex = template.HeaderRow - 1;
-        if (headerIndex < 0 || headerIndex >= table.Count || IsEmpty(table[headerIndex]))
-        {
-            inputIssues.Add(new(template.HeaderRow, null, ImportIssueSeverity.Error, ImportIssueCodes.NoHeader,
-                $"Row {template.HeaderRow} should hold the column headers and is empty."));
-            return new([], inputIssues);
-        }
-
-        var positions = MapHeader(template, table[headerIndex], template.HeaderRow, inputIssues);
+        var header = layout is null ? FindHeader(template, table) : GivenHeader(template, table, layout);
+        var issues = header.Issues;
         var ruleMap = BuildRules(rules);
 
         var rows = new List<ImportRow>();
-        for (var i = headerIndex + 1; i < table.Count; i++)
+        if (!issues.Any(i => i.Code == ImportIssueCodes.NoHeader))
         {
-            if (IsEmpty(table[i]))
-                continue;
-            rows.Add(StageRow(template, positions, table[i], i + 1, ruleMap));
+            for (var i = header.Row; i < table.Count; i++)
+            {
+                if (IsEmpty(table[i]))
+                    continue;
+                rows.Add(StageRow(template, header.Positions, table[i], i + 1, ruleMap));
+            }
+            if (rows.Count == 0)
+                issues.Add(new(header.Row, null, ImportIssueSeverity.Error, ImportIssueCodes.NoRows, "The input has no data row under the header."));
         }
+        return new(rows, issues)
+        {
+            Layout = new(header.Row, header.Positions.ToDictionary(p => p.Key, p => p.Value + 1, StringComparer.OrdinalIgnoreCase)),
+        };
+    }
 
-        if (rows.Count == 0)
-            inputIssues.Add(new(template.HeaderRow, null, ImportIssueSeverity.Error, ImportIssueCodes.NoRows, "The input has no data row under the header."));
-        return new(rows, inputIssues);
+    /// <summary>A row read as the header: its 1-based number, the columns it links (by 0-based position) and what is wrong with it.</summary>
+    private sealed record Header(int Row, Dictionary<string, int> Positions, List<ImportIssue> Issues)
+    {
+        public bool Usable => Positions.Count > 0 && !Issues.Any(i => i.Severity == ImportIssueSeverity.Error);
+    }
+
+    private static Header FindHeader(ImportTemplate template, IReadOnlyList<IReadOnlyList<string?>> table)
+    {
+        var usual = ReadHeader(template, table, template.HeaderRow);
+        if (usual.Usable)
+            return usual;
+
+        var others = Enumerable.Range(1, Math.Min(HeaderSearchRows, table.Count)).Where(row => row != template.HeaderRow)
+            .Select(row => ReadHeader(template, table, row)).ToList();
+        if (others.Where(h => h.Usable).MaxBy(h => h.Positions.Count) is { } found)
+        {
+            found.Issues.Add(new(found.Row, null, ImportIssueSeverity.Warning, ImportIssueCodes.HeaderMoved,
+                $"The column headers were found in row {found.Row}, not in row {template.HeaderRow}; the rows above it are not data."));
+            return found;
+        }
+        // Nothing to go on with: the row that links the most is the guess a person starts from.
+        return others.Where(h => h.Positions.Count > usual.Positions.Count).MaxBy(h => h.Positions.Count) ?? usual;
+    }
+
+    private static Header ReadHeader(ImportTemplate template, IReadOnlyList<IReadOnlyList<string?>> table, int row)
+    {
+        var issues = new List<ImportIssue>();
+        if (row < 1 || row > table.Count || IsEmpty(table[row - 1]))
+        {
+            issues.Add(new(row, null, ImportIssueSeverity.Error, ImportIssueCodes.NoHeader, $"Row {row} should hold the column headers and is empty."));
+            return new(row, [], issues);
+        }
+        var positions = MapHeader(template, table[row - 1], row, issues);
+        if (positions.Count == 0 && !issues.Any(i => i.Severity == ImportIssueSeverity.Error))
+            issues.Add(new(row, null, ImportIssueSeverity.Error, ImportIssueCodes.NoHeader, $"Row {row} should hold the column headers and names no column of this template."));
+        return new(row, positions, issues);
+    }
+
+    private static Header GivenHeader(ImportTemplate template, IReadOnlyList<IReadOnlyList<string?>> table, ImportLayout layout)
+    {
+        ArgumentNullException.ThrowIfNull(layout.Columns, nameof(layout));
+        if (layout.HeaderRow < 0 || layout.HeaderRow > table.Count)
+            throw new ArgumentException($"The input has no row {layout.HeaderRow}.", nameof(layout));
+
+        var width = table.Count == 0 ? 0 : table.Max(r => r.Count);
+        var positions = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, number) in layout.Columns)
+        {
+            var column = template.Columns.FirstOrDefault(c => string.Equals(c.Key, key, StringComparison.OrdinalIgnoreCase))
+                ?? throw new ArgumentException($"Template '{template.Key}' has no column '{key}'.", nameof(layout));
+            if (number < 1 || number > width)
+                throw new ArgumentException($"The input has no column {number} for '{key}'.", nameof(layout));
+            if (!positions.TryAdd(column.Key, number - 1))
+                throw new ArgumentException($"The layout names the column '{column.Key}' twice.", nameof(layout));
+        }
+        var issues = new List<ImportIssue>();
+        AddMissing(template, positions, layout.HeaderRow, issues);
+        return new(layout.HeaderRow, positions, issues);
     }
 
     /// <summary>Converts one row again from text a person corrected — the same conversion <see cref="Stage"/> applies.</summary>
@@ -181,12 +260,17 @@ public static class ImportStager
             }
         }
 
+        AddMissing(template, positions, headerRow, issues);
+        return positions;
+    }
+
+    private static void AddMissing(ImportTemplate template, Dictionary<string, int> positions, int headerRow, List<ImportIssue> issues)
+    {
         foreach (var column in template.Columns.Where(c => c.Required && !positions.ContainsKey(c.Key)))
         {
             issues.Add(new(headerRow, column.Key, ImportIssueSeverity.Error, ImportIssueCodes.MissingColumn,
                 $"The required column '{column.Header}' is not in the header."));
         }
-        return positions;
     }
 
     private static ImportRow StageRow(

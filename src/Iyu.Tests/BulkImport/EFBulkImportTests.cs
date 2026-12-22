@@ -74,6 +74,9 @@ internal sealed class ItemsTarget(ImportTestDb db) : IImportTarget
 {
     public static string? RefuseCode { get; set; }
 
+    /// <summary>The application's own reason against a revert: an item that was used since.</summary>
+    public static string? UsedCode { get; set; }
+
     public string Key => "items";
 
     public async Task<IReadOnlyList<ImportIssue>> ValidateAsync(ImportTargetContext context, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default)
@@ -83,6 +86,14 @@ internal sealed class ItemsTarget(ImportTestDb db) : IImportTarget
         return rows.Where(r => stamped.Contains(r.Get<string>("code")!))
             .Select(r => new ImportIssue(r.Number, "code", ImportIssueSeverity.Warning, "stamped", "Also a stamped item."))
             .ToList();
+    }
+
+    public async Task<IReadOnlyList<ImportIssue>> CheckRevertAsync(ImportRevertContext context, CancellationToken cancellationToken = default)
+    {
+        Assert.NotNull(db.Database.CurrentTransaction);
+        Assert.NotEmpty(context.Effects);
+        var used = await db.Items.Where(i => i.Code == UsedCode).ToListAsync(cancellationToken);
+        return used.Select(i => new ImportIssue(0, null, ImportIssueSeverity.Error, "used", $"{i.Code} was used since.")).ToList();
     }
 
     public async Task<IReadOnlyList<ImportIssue>> WriteAsync(ImportTargetContext context, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default)
@@ -134,12 +145,15 @@ public sealed class EFBulkImportTests : IDisposable
         new("day", "Day", ImportValueKind.Date),
     ]);
 
+    private static ImportTemplateCatalog Templates => new(Microsoft.Extensions.Options.Options.Create(new IyuBulkImportOptions().AddTemplate(Template)));
+
     private readonly SharedMemorySqlite _sqlite = new();
     private readonly ServiceProvider _provider;
 
     public EFBulkImportTests()
     {
         ItemsTarget.RefuseCode = null;
+        ItemsTarget.UsedCode = null;
         var services = new ServiceCollection().AddLogging();
         services.AddDbContext<ImportTestDb>(o => o.UseSqlite(_sqlite.ConnectionString));
         services.AddScoped<IImportTarget, ItemsTarget>();
@@ -340,11 +354,11 @@ public sealed class EFBulkImportTests : IDisposable
     {
         var id = await Validated("Code,Name,Qty\nA,Apple,1\n");
         await In((s, _) => s.CommitAsync(id));
-        var claimed = (await In((_, db) => new EFImportJobStore<ImportTestDb>(db, Microsoft.Extensions.Options.Options.Create(new IyuBulkImportOptions().AddTemplate(Template)))
+        var claimed = (await In((_, db) => new EFImportJobStore<ImportTestDb>(db, Templates)
             .ClaimNextAsync("w1", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(1))))!;
 
         // A second claim on the same version loses at the database.
-        var store = (ImportTestDb db) => new EFImportJobStore<ImportTestDb>(db, Microsoft.Extensions.Options.Options.Create(new IyuBulkImportOptions().AddTemplate(Template)));
+        var store = (ImportTestDb db) => new EFImportJobStore<ImportTestDb>(db, Templates);
         Assert.False(await In((_, db) => store(db).TryUpdateAsync(claimed with { LeaseOwner = "w2" }, claimed.Version - 1)));
 
         // Someone takes it over (the lease lapsed); w1 finishing with its version writes nothing at all.
@@ -362,7 +376,7 @@ public sealed class EFBulkImportTests : IDisposable
     public async Task Two_claims_of_the_same_queued_job_give_it_to_one_worker()
     {
         var job = await In((s, _) => s.StageCsvAsync("items-upload", new StringReader("Code\nA\n")));
-        var store = (ImportTestDb db) => new EFImportJobStore<ImportTestDb>(db, Microsoft.Extensions.Options.Options.Create(new IyuBulkImportOptions().AddTemplate(Template)));
+        var store = (ImportTestDb db) => new EFImportJobStore<ImportTestDb>(db, Templates);
         var now = DateTimeOffset.UtcNow;
 
         var first = await In((_, db) => store(db).ClaimNextAsync("w1", now, now.AddMinutes(1)));
@@ -375,6 +389,65 @@ public sealed class EFBulkImportTests : IDisposable
     }
 
     [Fact]
+    public async Task The_target_refuses_a_revert_inside_its_transaction_and_nothing_is_undone()
+    {
+        var id = await Validated("Code,Name,Qty\nA,Apple,1\n");
+        await In((s, _) => s.CommitAsync(id));
+        await Drain();
+        ItemsTarget.UsedCode = "A";
+
+        await In((s, _) => s.RevertAsync(id));
+        await Drain();
+
+        var job = (await In((s, _) => s.FindAsync(id)))!;
+        Assert.Equal((ImportJobState.Committed, "used"), (job.State, Assert.Single(job.JobIssues).Code));
+        Assert.Single(await Items());
+
+        ItemsTarget.UsedCode = null;
+        await In((s, _) => s.RevertAsync(id));
+        await Drain();
+        Assert.Equal(ImportJobState.Reverted, (await In((s, _) => s.FindAsync(id)))!.State);
+        Assert.Empty(await Items());
+    }
+
+    [Fact]
+    public async Task A_commit_without_the_wrong_rows_writes_the_others_and_says_how_many_it_left_out()
+    {
+        var id = await Validated("Code,Name,Qty\nA,Apple,1\nB,Banana,many\nC,Cherry,3\n");
+
+        Assert.Equal(ImportRefusalCodes.HasErrors, (await In((s, _) => s.CommitAsync(id))).Refusal);
+        Assert.True((await In((s, _) => s.CommitAsync(id, "lee", excludeErrorRows: true))).Accepted);
+        await Drain();
+
+        var job = (await In((s, _) => s.FindAsync(id)))!;
+        Assert.Equal((ImportJobState.Committed, 1), (job.State, job.ExcludedRowCount));
+        Assert.Equal(["A", "C"], (await Items()).Select(i => i.Code));
+        Assert.Equal([3], (await In((s, _) => s.RowsAsync(id))).Where(r => r.HasErrors).Select(r => r.Number));
+    }
+
+    [Fact]
+    public async Task An_input_whose_columns_are_not_found_waits_for_a_person_and_goes_on_from_the_stored_cells()
+    {
+        var staged = await In((s, _) => s.StageCsvAsync("items-upload", new StringReader("Monthly list,\nProduct,Label\nA,\nB,\"Ba,na\"\n")));
+        Assert.Equal(ImportJobState.Mapping, staged.State);
+        Assert.False(await In((s, _) => s.ProcessNextAsync()));   // nothing for a worker to do
+
+        var input = await In((s, _) => s.InputAsync(staged.Id));
+        Assert.Equal(["Product", "Label"], input[1]);
+        Assert.Equal("Ba,na", input[3][1]);
+
+        var mapped = await In((s, _) => s.MapAsync(staged.Id, new(2, new Dictionary<string, int> { ["CODE"] = 1, ["name"] = 2 })));
+        Assert.Equal(ImportJobState.Validating, mapped.Job!.State);
+        await Drain();
+        var job = (await In((s, _) => s.FindAsync(staged.Id)))!;
+        Assert.Equal((ImportJobState.Validated, 2, 2, 1), (job.State, job.RowCount, job.Layout!.HeaderRow, job.Layout.Columns["code"]));
+
+        // Linked again the other way round: the rows are replaced, not added to.
+        await In((s, _) => s.MapAsync(staged.Id, new(3, new Dictionary<string, int> { ["code"] = 2 })));
+        Assert.Equal([4], (await In((s, _) => s.RowsAsync(staged.Id))).Select(r => r.Number));
+    }
+
+    [Fact]
     public async Task The_tables_can_be_added_to_a_context_the_host_does_not_edit()
     {
         using var sqlite = new SharedMemorySqlite();
@@ -382,6 +455,7 @@ public sealed class EFBulkImportTests : IDisposable
         await using var db = new PlainDb(options);
 
         Assert.NotNull(db.Model.FindEntityType(typeof(IyuImportJobRow)));
+        Assert.NotNull(db.Model.FindEntityType(typeof(IyuImportInputRow)));
         Assert.Equal("IyuImportEffects", db.Model.FindEntityType(typeof(IyuImportEffectRow))!.GetTableName());
         Assert.NotNull(db.Model.FindEntityType(typeof(ImportItem)));
     }

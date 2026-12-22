@@ -5,6 +5,11 @@ namespace Iyu.BulkImport;
 /// <param name="Template">Its template.</param>
 public sealed record ImportTargetContext(ImportJob Job, ImportTemplate Template);
 
+/// <summary>What a target is given when a revert asks it.</summary>
+/// <param name="Job">The job (as the worker holds it).</param>
+/// <param name="Effects">What its commit wrote, in that order.</param>
+public sealed record ImportRevertContext(ImportJob Job, IReadOnlyList<ImportEffect> Effects);
+
 /// <summary>
 /// The application's part: what the rows of a template mean in its data. A target validates rows against the data (a code that
 /// must exist, a period that must be open) and writes them. It writes through the application's own data access — under the
@@ -18,7 +23,7 @@ public interface IImportTarget
 
     /// <summary>
     /// The issues the data finds in the rows. Called with the rows that converted cleanly, after every staging and every edit.
-    /// Writes nothing.
+    /// Writes nothing. An issue with row 0 is about the input as a whole and stays on the job until the next validation.
     /// </summary>
     /// <param name="context">The job and template.</param>
     /// <param name="rows">The rows.</param>
@@ -27,7 +32,8 @@ public interface IImportTarget
         ImportTargetContext context, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Writes the rows. Called inside the commit's one transaction with every row of the job, none with an error. An issue of
+    /// Writes the rows. Called inside the commit's one transaction with every row of the job, none with an error — rows that had one
+    /// were left out by the request (<see cref="ImportJob.ExcludeErrorRows"/>). An issue of
     /// <see cref="ImportIssueSeverity.Error"/> returned here (the data changed since validation) rolls the whole commit back and
     /// sends the job back to <see cref="ImportJobState.Validated"/> with that issue on its row; so does an exception, with the
     /// message kept in the host log.
@@ -37,6 +43,17 @@ public interface IImportTarget
     /// <param name="cancellationToken">Cancels the write.</param>
     Task<IReadOnlyList<ImportIssue>> WriteAsync(
         ImportTargetContext context, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Whether the commit may still be undone. Called inside the revert's one transaction, before anything is undone: the adapter
+    /// checks that the records are as the commit left them, and only the application knows what was built on them since (stock that
+    /// was received by the import and has been issued). An issue of <see cref="ImportIssueSeverity.Error"/> refuses the revert and
+    /// stays on the job. Writes nothing. By default nothing stands in the way.
+    /// </summary>
+    /// <param name="context">The job and what its commit wrote.</param>
+    /// <param name="cancellationToken">Cancels the check.</param>
+    Task<IReadOnlyList<ImportIssue>> CheckRevertAsync(ImportRevertContext context, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<ImportIssue>>([]);
 }
 
 /// <summary>Where jobs, their rows and their effects are kept. The Entity Framework adapter keeps them in the application's tables.</summary>
@@ -47,11 +64,18 @@ public interface IImportTarget
 /// </remarks>
 public interface IImportJobStore
 {
-    /// <summary>Adds a new job with its rows.</summary>
+    /// <summary>Adds a new job with its rows and the input they were read from.</summary>
     /// <param name="job">The job.</param>
-    /// <param name="rows">Its rows.</param>
+    /// <param name="rows">Its rows; none while its columns are not linked.</param>
+    /// <param name="input">The input's cells, row by row, as they came.</param>
     /// <param name="cancellationToken">Cancels the write.</param>
-    Task AddAsync(ImportJob job, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default);
+    Task AddAsync(
+        ImportJob job, IReadOnlyList<ImportRow> rows, IReadOnlyList<IReadOnlyList<string?>> input, CancellationToken cancellationToken = default);
+
+    /// <summary>The cells <see cref="AddAsync"/> was given, or null when the job (or its input) is not there.</summary>
+    /// <param name="jobId">The job.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    Task<IReadOnlyList<IReadOnlyList<string?>>?> InputAsync(string jobId, CancellationToken cancellationToken = default);
 
     /// <summary>The job, or null.</summary>
     /// <param name="jobId">The job.</param>
@@ -79,6 +103,16 @@ public interface IImportJobStore
     /// <param name="cancellationToken">Cancels the write.</param>
     Task<bool> TryUpdateAsync(
         ImportJob job, long expectedVersion, IReadOnlyList<ImportRow>? rows = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// As <see cref="TryUpdateAsync"/>, with <paramref name="rows"/> in place of every row the job has.
+    /// </summary>
+    /// <param name="job">The job as it is to be stored (its version already the next one).</param>
+    /// <param name="expectedVersion">The version it was read at.</param>
+    /// <param name="rows">All its rows.</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    Task<bool> TryReplaceRowsAsync(
+        ImportJob job, long expectedVersion, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Takes the oldest job that waits for a worker — in a queued state (<see cref="ImportJobTransitions.IsQueued"/>) with no
@@ -135,7 +169,7 @@ public interface IImportCommitter
     /// </summary>
     /// <param name="claimed">The job as the worker claimed it.</param>
     /// <param name="committed">The job as it is to be stored when the commit succeeds.</param>
-    /// <param name="rows">The rows.</param>
+    /// <param name="rows">The rows to write.</param>
     /// <param name="target">The target.</param>
     /// <param name="context">The context to give the target.</param>
     /// <param name="cancellationToken">Cancels the commit.</param>
@@ -144,16 +178,69 @@ public interface IImportCommitter
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Undoes the effects in reverse order and stores <paramref name="reverted"/> over <paramref name="claimed"/>'s version — or
-    /// nothing, when a record was changed by another write since the commit (an issue <see cref="ImportIssueCodes.ChangedSinceCommit"/>
+    /// Asks the target (<see cref="IImportTarget.CheckRevertAsync"/>), undoes the effects in reverse order and stores <paramref name="reverted"/> over <paramref name="claimed"/>'s version — or
+    /// nothing, when the target returns an error, when a record was changed by another write since the commit (an issue <see cref="ImportIssueCodes.ChangedSinceCommit"/>
     /// for each) or the version moved on. A revert is never partial.
     /// </summary>
     /// <param name="claimed">The job as the worker claimed it.</param>
     /// <param name="reverted">The job as it is to be stored when the revert succeeds.</param>
     /// <param name="effects">What the commit recorded.</param>
+    /// <param name="target">The target.</param>
     /// <param name="cancellationToken">Cancels the revert.</param>
     Task<ImportWorkOutcome> RevertAsync(
-        ImportJob claimed, ImportJob reverted, IReadOnlyList<ImportEffect> effects, CancellationToken cancellationToken = default);
+        ImportJob claimed, ImportJob reverted, IReadOnlyList<ImportEffect> effects, IImportTarget target, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Where templates are kept that people change while the host runs. Optional: without it the templates are the ones declared in code
+/// (<see cref="IyuBulkImportOptions.AddTemplate"/>), and one declared in code goes before one of the same key here.
+/// </summary>
+/// <remarks>
+/// A version, once an input was staged against it, has to stay readable and unchanged: the job is validated and committed with it,
+/// however many versions came after.
+/// </remarks>
+public interface IImportTemplateSource
+{
+    /// <summary>A template, with its <see cref="ImportTemplate.Version"/> set; null when there is none.</summary>
+    /// <param name="templateKey">The template.</param>
+    /// <param name="version">The version a job was staged against; null for the one new inputs use.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    Task<ImportTemplate?> FindAsync(string templateKey, string? version, CancellationToken cancellationToken = default);
+}
+
+/// <summary>Finds a template among the declared ones and those of the <see cref="IImportTemplateSource"/>. Created by dependency injection.</summary>
+/// <param name="options">The declared templates.</param>
+/// <param name="source">The host's source, when it has one.</param>
+public sealed class ImportTemplateCatalog(Microsoft.Extensions.Options.IOptions<IyuBulkImportOptions> options, IImportTemplateSource? source = null)
+{
+    /// <summary>Whether the host keeps templates outside its code.</summary>
+    public bool HasSource => source is not null;
+
+    /// <summary>The template declared in code under <paramref name="templateKey"/>, or null.</summary>
+    /// <param name="templateKey">The template.</param>
+    public ImportTemplate? Declared(string templateKey) =>
+        options.Value.Templates.FirstOrDefault(t => string.Equals(t.Key, templateKey, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The template, or null. One declared in code has one version, the running one, whatever <paramref name="version"/> says.</summary>
+    /// <param name="templateKey">The template.</param>
+    /// <param name="version">The version a job was staged against; null for the one new inputs use.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <exception cref="InvalidOperationException">The source gave a template without a version, or another one than was asked for.</exception>
+    public async Task<ImportTemplate?> FindAsync(string templateKey, string? version, CancellationToken cancellationToken = default)
+    {
+        if (Declared(templateKey) is { } declared)
+            return declared;
+        if (source is null)
+            return null;
+        var found = await source.FindAsync(templateKey, version, cancellationToken);
+        if (found is null)
+            return null;
+        if (string.IsNullOrWhiteSpace(found.Version))
+            throw new InvalidOperationException($"The template source gave '{templateKey}' without a version; a job has to remember which one it was staged against.");
+        if (version is not null && found.Version != version)
+            throw new InvalidOperationException($"The template source gave version '{found.Version}' of '{templateKey}' for version '{version}'.");
+        return found;
+    }
 }
 
 /// <summary>Where the value rules are kept — the application's table, so a person can add one. Optional: without it there are none.</summary>

@@ -180,4 +180,58 @@ public class ImportStagerTests
         string?[] cells = column == "code" ? [text] : ["A", text];
         return Assert.Single(ImportStager.Stage(Template, Table(head, cells)).Rows);
     }
+
+    private static readonly ImportTemplate Listed = new("listed", "t", [new("code", "Code", Required: true), new("name", "Name")]);
+
+    [Fact]
+    public void Headers_under_title_rows_are_found_and_said_so()
+    {
+        var result = ImportStager.Stage(Listed, [["Monthly list"], [], ["Name", "Code"], ["Apple", "A"]]);
+
+        Assert.False(result.InputHasErrors);
+        Assert.Equal((3, 2), (result.Layout.HeaderRow, result.Layout.Columns["code"]));
+        Assert.Equal((3, ImportIssueSeverity.Warning), result.InputIssues.Where(i => i.Code == ImportIssueCodes.HeaderMoved).Select(i => (i.Row, i.Severity)).Single());
+        Assert.Equal((4, "A"), (Assert.Single(result.Rows).Number, result.Rows[0].Get<string>("code")));
+    }
+
+    [Fact]
+    public void The_templates_own_header_row_goes_first()
+    {
+        var result = ImportStager.Stage(Listed, [["Code"], ["A"], ["Code", "Name"], ["B", "Banana"]]);
+
+        Assert.Equal(1, result.Layout.HeaderRow);
+        Assert.Equal(3, result.Rows.Count);
+        Assert.DoesNotContain(result.InputIssues, i => i.Code == ImportIssueCodes.HeaderMoved);
+    }
+
+    [Fact]
+    public void Headers_are_not_looked_for_below_the_first_rows()
+    {
+        List<string?[]> table = [.. Enumerable.Repeat<string?[]>(["note"], ImportStager.HeaderSearchRows), ["Code"], ["A"]];
+
+        Assert.True(ImportStager.Stage(Listed, table).InputHasErrors);
+        Assert.False(ImportStager.Stage(Listed, table[1..]).InputHasErrors);
+    }
+
+    [Fact]
+    public void An_input_without_a_header_row_is_read_by_position()
+    {
+        var result = ImportStager.Stage(Listed, [["Apple", "A"], ["Banana", "B"]], layout: new(0, new Dictionary<string, int> { ["code"] = 2 }));
+
+        Assert.False(result.InputHasErrors);
+        Assert.Equal([1, 2], result.Rows.Select(r => r.Number));
+        Assert.Equal(["A", "B"], result.Rows.Select(r => r.Get<string>("code")));
+        Assert.All(result.Rows, r => Assert.Null(r.Raw["name"]));
+    }
+
+    [Fact]
+    public void A_row_that_names_no_column_is_no_header_even_when_nothing_is_required()
+    {
+        var optional = new ImportTemplate("optional", "t", [new("code", "Code"), new("name", "Name")]);
+
+        var result = ImportStager.Stage(optional, [["x", "y"], ["1", "2"]]);
+
+        Assert.Contains(result.InputIssues, i => i is { Code: ImportIssueCodes.NoHeader, Severity: ImportIssueSeverity.Error });
+        Assert.Empty(result.Rows);
+    }
 }

@@ -107,9 +107,23 @@ public sealed class ImportTemplate
     /// <summary>The columns.</summary>
     public IReadOnlyList<ImportColumn> Columns { get; }
 
-    /// <summary>The 1-based number of the row that holds the headers; the rows after it are data. Default 1.</summary>
+    /// <summary>
+    /// The 1-based number of the row that usually holds the headers; the rows after it are data. Default 1. When that row does not
+    /// link every required column, the first rows of the input are searched for one that does.
+    /// </summary>
     public int HeaderRow { get; init; } = 1;
+
+    /// <summary>
+    /// The template's version. A job remembers it and is validated and committed with that version. An
+    /// <see cref="IImportTemplateSource"/> sets it on every template it gives; a template declared in code needs none.
+    /// </summary>
+    public string? Version { get; init; }
 }
+
+/// <summary>Where a template's columns are in one input.</summary>
+/// <param name="HeaderRow">The 1-based number of the row that holds the headers, the rows after it being data; 0 when the input has none.</param>
+/// <param name="Columns">The 1-based number of the input's column, by the template's column key. A column left out is empty in every row.</param>
+public sealed record ImportLayout(int HeaderRow, IReadOnlyDictionary<string, int> Columns);
 
 /// <summary>How header texts are compared: trimmed, inner whitespace removed, case ignored.</summary>
 internal static class HeaderText

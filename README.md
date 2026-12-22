@@ -3450,11 +3450,11 @@ builder.Services.AddIyuBulkImport<AppDbContext>(o => o.AddTemplate(new ImportTem
 ])));
 // the context maps the import tables: modelBuilder.ApplyIyuBulkImportTables() in OnModelCreating,
 // or options.UseIyuBulkImportTables() for a generated context you do not edit. Creating the tables is yours: a migration, or —
-// when the schema is kept as SQL files — the three statements db.Database.GenerateCreateScript() prints for them, saved there.
+// when the schema is kept as SQL files — the statements db.Database.GenerateCreateScript() prints for them, saved there.
 
 var job = await imports.StageCsvAsync("stock-count", reader, source: file.FileName, userId: user);   // answers at once
 // the worker validates it; a person reads RowsAsync(job.Id), fixes rows with EditRowAsync, then:
-await imports.CommitAsync(job.Id, user);   // queued; refused (409-shaped) unless every row is clean
+await imports.CommitAsync(job.Id, user);   // queued; refused (409-shaped) unless every row is clean — or excludeErrorRows: true
 await imports.RevertAsync(job.Id, user);   // later, if the upload was wrong: undoes exactly what the commit wrote
 ```
 
@@ -3463,16 +3463,32 @@ await imports.RevertAsync(job.Id, user);   // later, if the upload was wrong: un
   hosted worker (or `ProcessNextAsync` wherever your host runs work) takes it under a lease. A request that conflicts with the
   state — a revert while the commit runs, a commit while it reverts, a second commit — is refused with a code from
   `ImportRefusalCodes`, never queued behind the first.
+- **Headers are found, or a person points at them.** Headers match by text or alias in the template's `HeaderRow`; when that row does
+  not link every required column, the first 20 rows are searched for one that does (a `header_moved` warning says which). When none
+  does, the job waits in `Mapping`, without rows, its `Layout` the best guess: show `InputAsync(job.Id)` — the first rows as they
+  came — and send what the person chose to `MapAsync(job.Id, new ImportLayout(headerRow, columns))`, both numbered from 1 (header row 0:
+  the input has none). The input is kept, so nothing is uploaded again; `MapAsync` also corrects a validated job, whose edited rows
+  are then read from the input again.
+- **The wrong rows can stay behind.** `CommitAsync(job.Id, user, excludeErrorRows: true)` writes the rows without an error; the others
+  stay on the job with their issues, counted by `ExcludedRowCount`, and are never written by it — the person uploads those again.
+- **Templates can live outside the code.** Register an `IImportTemplateSource` for templates people edit while the host runs. Each has a
+  `Version`; a job remembers the one it was staged against and is validated and committed with it, so the source keeps every version
+  that was used. A version that is gone stops the job with a `template_missing` issue; a committed job can still be reverted.
+  A template declared in code goes before one of the same key in the source.
 - **Conversion is a closed list** (`ImportValueKind`): text, whole and decimal numbers (with group separators), yes/no, dates,
   times and date-times in the usual written forms and as spreadsheet serial numbers, and codes from a declared list. A cell that
   does not convert is an issue on that row and column; a required column missing from the header is an issue on the input.
-  Headers match by text or alias, ignoring case and spaces, in any order.
+  Headers are compared ignoring case and spaces, in any order.
 - **Value rules are data.** An `IImportRuleSource` (optional) gives replacements a person can add without a release — «예» →
-  `true`, «주간» → `DAY`. They are applied again at every validation, so a rule added after the upload fixes the rows it covers.
+  `true`, «주간» → `DAY`. They are applied again at every validation, so a rule added after the upload fixes the rows it covers once
+  the job is validated again: `RevalidateAsync(job.Id)`.
 - **Commit and revert are all or nothing.** `IImportCommitter` runs the target's write, records what it changed, and stores the
   job's new state in one transaction, written over the version the worker claimed — so a worker that lost its lease writes
   nothing. A revert undoes the record in reverse order; a record another write changed since the commit refuses the whole revert
   with an issue naming it. A revert is never partial.
+- **The target can object to a revert.** The records may be as the commit left them and something may still have been built on them:
+  received stock that was issued since. `IImportTarget.CheckRevertAsync` runs inside the revert's transaction before anything is undone;
+  an error it returns refuses the revert and stays on the job. The default objects to nothing.
 - **The target does not record how to undo itself.** Under `Iyu.BulkImport.EntityFrameworkCore` the target writes through your
   `DbContext` (register it scoped — the committer's transaction runs on the same context), saving as often as it likes; the
   committer watches the context save and records every entity added, changed or deleted, with its key, its values before and
@@ -3482,7 +3498,8 @@ await imports.RevertAsync(job.Id, user);   // later, if the upload was wrong: un
   re-inserts its key, which a database-generated key column may refuse.
 - **Failures keep the job.** A target that refuses a row on write, or throws, leaves nothing written and the job back where it
   was, with the issue on the row (or a `failed` issue on the job, whose message does not carry the exception — that goes to the
-  host log). The next attempt clears it.
+  host log). The next attempt clears a `failed` issue; an issue of the target's own, on a row or on the job (row 0), is cleared by the
+  next validation.
 - **Input is bounded.** `MaxRows` (default 50,000), `MaxInputChars` (64 million) and `MaxColumns` (1,000) are enforced while
   reading, not after — one enormous row or a quote that never closes stops at the limit; `CsvTable` reads RFC 4180 csv and a
   tab-separated paste. The stager takes a table of cells, so another reader is another package.
@@ -3493,7 +3510,7 @@ await imports.RevertAsync(job.Id, user);   // later, if the upload was wrong: un
   become the text the conversion reads: whole numbers without a decimal point, dates, times and date-times in ISO form, an error
   cell as its error text (so a typed column refuses `#DIV/0!` instead of reading it as empty), a formula as its last value.
   An encrypted workbook — with a password, or with the spreadsheet's default one — or an unreadable file is `ImportInputException` `malformed`; a sheet name that is not there is `no_sheet`.
-- **The host does not start** without a template, with a template declared twice, without an `IImportJobStore` or an
+- **The host does not start** without a template or an `IImportTemplateSource`, with a template declared twice, without an `IImportJobStore` or an
   `IImportCommitter`, or with a template whose target is not registered.
 - **SQLite** cannot compare a `DateTimeOffset` column in SQL, which the worker's queue read does: map those columns as a number
   (`DateTimeOffsetToBinaryConverter`) in a context that runs on SQLite. SQL Server and PostgreSQL need nothing.

@@ -12,6 +12,47 @@ move theirs. The other `Iyu.*` packages share one number among themselves (see t
 
 ## [Unreleased]
 
+Raise the three packages together.
+
+### Added
+
+- **Committing without the wrong rows**: `CommitAsync(jobId, userId, excludeErrorRows: true)`. The rows left out stay on the job with
+  their issues; `ImportJob.ExcludedRowCount` counts them and `CanCommitWithoutErrorRows` says whether the request is possible.
+- **Templates kept outside the code**: `IImportTemplateSource`, and `ImportTemplate.Version`, which a job remembers and keeps to.
+- **Finding the headers, and linking columns by hand**: when the template's header row does not link every required column, the
+  first 20 rows are searched. When none does, the job waits in the new state `Mapping` for `MapAsync(jobId, ImportLayout)`;
+  `InputAsync(jobId)` gives the first rows to show. The input is kept with the job.
+- **A target can object to a revert**: `IImportTarget.CheckRevertAsync`, inside the revert's transaction. It has a default, so a
+  target you have compiles unchanged.
+- `RevalidateAsync(jobId)` — validates a validated job again after a value rule or the data changed.
+
+### Changed
+
+- **Breaking**: the tables changed. `IyuImportJobs` has four new columns — `TemplateVersion`, `Target` (text of 200, nullable),
+  `Layout` (text, nullable) and `ExcludeErrorRows` (boolean, not null: give existing rows false) — and there is a new table,
+  `IyuImportInputs` (`JobId`, text of 64, the key; `Cells`, binary, not null). Add a migration, or take the statements from
+  `db.Database.GenerateCreateScript()`. Jobs stored before keep working; their input was not kept, so `MapAsync` throws for them.
+- **Breaking**: `CommitAsync` takes `excludeErrorRows` before the cancellation token. Migration: pass the token by name.
+- **Breaking** (a store or committer of your own): `IImportJobStore.AddAsync` is given the input, and the store has `InputAsync` and
+  `TryReplaceRowsAsync`; `IImportCommitter.RevertAsync` is given the target. `EFImportJobStore` takes an `ImportTemplateCatalog`.
+- 🔇 no build-time signal: an input that lacks a required column, has no header or has no data row is now in `Mapping` with no rows;
+  it was `Validated` with an error and could only be discarded. A screen that lists states meets the new one, and a request it
+  does not take is refused with the new code `mapping`.
+- 🔇 no build-time signal: an input whose headers are not in the template's row, but in one of the first 20, is staged from there with
+  a `header_moved` warning.
+- An input that names no column of a template without required columns is refused as `no_header`; it became rows without a value.
+
+### Fixed
+
+- An issue with row 0 that a target returned from its validation was dropped, so the job could be committed. It is on the job now
+  and blocks the commit when it is an error. 🔇 no build-time signal.
+- An error with row 0 that a target returned from its write stayed on the job for good, and the job could never be committed. The
+  next validation clears it.
+- A validation wrote every row of the job back, one statement each, also when nothing about it had changed,
+  and a revert read every record with a query of its own. For 3,000 rows that was about a minute each; the validation writes only the
+  rows it changed, and the revert reads the records in groups.
+- A job whose template is not declared any more was taken by the worker again and again. It stops with a `template_missing` issue.
+
 ## [0.3.0] - 2026-12-20
 
 ### Added

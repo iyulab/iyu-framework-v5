@@ -50,7 +50,7 @@ public static class IyuBulkImportServiceCollectionExtensions
 {
     /// <summary>
     /// Declares the templates <paramref name="configure"/> lists and registers <see cref="IyuImportService"/> and its worker. A host
-    /// that declares no template, two templates under one key, a template whose target is not registered, or no
+    /// that declares no template and registers no <see cref="IImportTemplateSource"/>, declares two templates under one key, a template whose target is not registered, or no
     /// <see cref="IImportJobStore"/> or <see cref="IImportCommitter"/>, does not start; the message names what is missing.
     /// </summary>
     /// <param name="services">The service collection.</param>
@@ -70,6 +70,7 @@ public static class IyuBulkImportServiceCollectionExtensions
         services.AddOptions<IyuBulkImportOptions>().ValidateOnStart();
 
         services.TryAddScoped<IyuImportService>();
+        services.TryAddScoped<ImportTemplateCatalog>();
         services.AddHostedService<IyuBulkImportPortsCheck>();
         services.AddHostedService<IyuBulkImportWorker>();
         return services;
@@ -81,8 +82,6 @@ internal sealed class IyuBulkImportOptionsValidator : IValidateOptions<IyuBulkIm
     public ValidateOptionsResult Validate(string? name, IyuBulkImportOptions options)
     {
         var problems = new List<string>();
-        if (options.Templates.Count == 0)
-            problems.Add("declare at least one import template (options.AddTemplate)");
         foreach (var key in options.Templates.GroupBy(t => t.Key, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => g.Key))
             problems.Add($"the import template '{key}' is declared twice");
         if (options.MaxRows < 1)
@@ -119,6 +118,9 @@ internal sealed class IyuBulkImportPortsCheck : IHostedService
             problems.Add("register an IImportJobStore (the Entity Framework adapter keeps jobs in the application's tables)");
         if (provider.GetService<IImportCommitter>() is null)
             problems.Add("register an IImportCommitter (the Entity Framework adapter commits through the application's DbContext)");
+
+        if (options.Templates.Count == 0 && provider.GetService<IImportTemplateSource>() is null)
+            problems.Add("declare at least one import template (options.AddTemplate) or register an IImportTemplateSource");
 
         var targets = provider.GetServices<IImportTarget>().Select(t => t.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var template in options.Templates.Where(t => !targets.Contains(t.Target)))

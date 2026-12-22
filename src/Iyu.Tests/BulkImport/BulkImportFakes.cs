@@ -10,16 +10,36 @@ internal sealed class MemoryJobStore : IImportJobStore
     public Dictionary<string, ImportJob> Jobs { get; } = [];
     public Dictionary<string, List<ImportRow>> Rows { get; } = [];
     public Dictionary<string, List<ImportEffect>> Effects { get; } = [];
+    public IReadOnlyList<int> LastRowsWritten { get; private set; } = [];
+    public Dictionary<string, IReadOnlyList<IReadOnlyList<string?>>> Inputs { get; } = [];
 
-    public Task AddAsync(ImportJob job, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default)
+    public Task AddAsync(ImportJob job, IReadOnlyList<ImportRow> rows, IReadOnlyList<IReadOnlyList<string?>> input, CancellationToken cancellationToken = default)
     {
         lock (_gate)
         {
             Jobs.Add(job.Id, job);
             Rows[job.Id] = [.. rows];
+            Inputs[job.Id] = input;
             Effects[job.Id] = [];
         }
         return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<IReadOnlyList<string?>>?> InputAsync(string jobId, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+            return Task.FromResult(Inputs.GetValueOrDefault(jobId));
+    }
+
+    public Task<bool> TryReplaceRowsAsync(ImportJob job, long expectedVersion, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            if (!TryUpdate(job, expectedVersion))
+                return Task.FromResult(false);
+            Rows[job.Id] = [.. rows];
+            return Task.FromResult(true);
+        }
     }
 
     public Task<ImportJob?> FindAsync(string jobId, CancellationToken cancellationToken = default)
@@ -53,6 +73,7 @@ internal sealed class MemoryJobStore : IImportJobStore
             if (!Jobs.TryGetValue(job.Id, out var stored) || stored.Version != expectedVersion)
                 return false;
             Jobs[job.Id] = job;
+            LastRowsWritten = rows?.Select(r => r.Number).ToList() ?? [];
             foreach (var row in rows ?? [])
             {
                 var list = Rows[job.Id];
@@ -136,15 +157,18 @@ internal sealed class MemoryCommitter(MemoryJobStore store, MemoryData data) : I
         }
     }
 
-    public Task<ImportWorkOutcome> RevertAsync(
-        ImportJob claimed, ImportJob reverted, IReadOnlyList<ImportEffect> effects, CancellationToken cancellationToken = default)
+    public async Task<ImportWorkOutcome> RevertAsync(
+        ImportJob claimed, ImportJob reverted, IReadOnlyList<ImportEffect> effects, IImportTarget target, CancellationToken cancellationToken = default)
     {
+        var objections = await target.CheckRevertAsync(new(claimed, effects), cancellationToken);
+        if (objections.Any(i => i.Severity == ImportIssueSeverity.Error))
+            return new(ImportWorkResult.Refused, objections);
         var moved = effects
             .Where(e => !data.Records.TryGetValue(e.Key, out var now) || now.Token.ToString() != e.TokenAfter)
             .Select(e => new ImportIssue(0, null, ImportIssueSeverity.Error, ImportIssueCodes.ChangedSinceCommit, $"{e.Key} changed since the commit."))
             .ToList();
         if (moved.Count > 0)
-            return Task.FromResult(new ImportWorkOutcome(ImportWorkResult.Refused, moved));
+            return new(ImportWorkResult.Refused, moved);
 
         var snapshot = new Dictionary<string, (string, int)>(data.Records);
         foreach (var effect in effects.OrderByDescending(e => e.Sequence))
@@ -157,9 +181,9 @@ internal sealed class MemoryCommitter(MemoryJobStore store, MemoryData data) : I
         if (!store.TryUpdate(reverted, claimed.Version))
         {
             Restore(snapshot);
-            return Task.FromResult(ImportWorkOutcome.Lost);
+            return ImportWorkOutcome.Lost;
         }
-        return Task.FromResult(ImportWorkOutcome.Done);
+        return ImportWorkOutcome.Done;
     }
 
     private void Restore(Dictionary<string, (string, int)> snapshot)
@@ -177,17 +201,28 @@ internal sealed class ItemTarget(MemoryData data) : IImportTarget
     public string? ForbiddenCode { get; set; }
     public string? FailOnWriteCode { get; set; }
     public Exception? Throw { get; set; }
+    public ImportIssue? Validation { get; set; }
+    public ImportIssue? Writing { get; set; }
+    public ImportIssue? Reverting { get; set; }
+    public ImportTemplate? WrittenWith { get; private set; }
     public int Writes { get; private set; }
 
     public Task<IReadOnlyList<ImportIssue>> ValidateAsync(ImportTargetContext context, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<ImportIssue>>(rows
             .Where(r => r.Get<string>("code") == ForbiddenCode)
             .Select(r => new ImportIssue(r.Number, "code", ImportIssueSeverity.Error, "forbidden", "This code cannot be imported."))
+            .Concat(Validation is null ? [] : [Validation])
             .ToList());
+
+    public Task<IReadOnlyList<ImportIssue>> CheckRevertAsync(ImportRevertContext context, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<ImportIssue>>(Reverting is null ? [] : [Reverting]);
 
     public Task<IReadOnlyList<ImportIssue>> WriteAsync(ImportTargetContext context, IReadOnlyList<ImportRow> rows, CancellationToken cancellationToken = default)
     {
         Writes++;
+        WrittenWith = context.Template;
+        if (Writing is not null)
+            return Task.FromResult<IReadOnlyList<ImportIssue>>([Writing]);
         foreach (var row in rows)
         {
             data.Put(row.Get<string>("code")!, row.Get<string>("name") ?? "");
