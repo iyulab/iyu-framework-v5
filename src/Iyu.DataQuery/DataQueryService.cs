@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Security.Claims;
 using Iyu.AI;
 using Microsoft.Extensions.AI;
@@ -24,7 +25,8 @@ public enum DataQueryOutcome
     /// <summary>The guard refused the statement, after a rewrite where one was worth asking for (<see cref="DataQueryAnswer.Code"/>).</summary>
     Refused,
 
-    /// <summary>The statement could not run (<see cref="DataQueryAnswer.Code"/>, one of <see cref="DataQueryExecutionException"/>'s codes).</summary>
+    /// <summary>The statement could not run (<see cref="DataQueryAnswer.Code"/>, one of <see cref="DataQueryExecutionException"/>'s codes) — or,
+    /// of one part of a <see cref="Branched"/> question, the model call did not give an answer (one of <see cref="AIAnswerException"/>'s codes).</summary>
     Failed,
 
     /// <summary>The caller may query no view.</summary>
@@ -45,7 +47,7 @@ public enum DataQueryOutcome
 /// <param name="Sql">The statement that ran or was refused last; <c>null</c> when none was written.</param>
 /// <param name="Views">The views the statement read.</param>
 /// <param name="Result">The rows, when the statement ran.</param>
-/// <param name="Code">The guard's or the executor's code, on <see cref="DataQueryOutcome.Refused"/> and <see cref="DataQueryOutcome.Failed"/>.</param>
+/// <param name="Code">The guard's or the executor's code, on <see cref="DataQueryOutcome.Refused"/> and <see cref="DataQueryOutcome.Failed"/>; the model call's on a part it failed.</param>
 /// <param name="Unknown">On <see cref="DataQueryOutcome.Unverified"/>, what the withheld answer stated that the result does not hold — or holds of something else: a total it gave to one row.</param>
 public sealed record DataQueryAnswer(
     DataQueryOutcome Outcome,
@@ -290,13 +292,28 @@ public sealed class DataQueryService(
         if (questions.Count < 2) return null;
 
         var parts = new List<DataQueryAnswer>(questions.Count);
+        ExceptionDispatchInfo? modelFailure = null;
         foreach (var part in questions)
         {
             progress?.Report(new DataQueryStage("branch", part));
-            var answer = await AskOneAsync(part, caller, context.Views, allowed, settings, progress: null, maySplit: false, cancellationToken).ConfigureAwait(false);
+            DataQueryAnswer answer;
+            try
+            {
+                answer = await AskOneAsync(part, caller, context.Views, allowed, settings, progress: null, maySplit: false, cancellationToken).ConfigureAwait(false);
+            }
+            // A call that gave no answer says nothing about the other parts. A refusal by the guard and a missing model service do: they
+            // are the host's to handle, for the whole question.
+            catch (AIAnswerException e) when (e.Code is AIAnswerException.Empty or AIAnswerException.Truncated or AIAnswerException.TimedOut)
+            {
+                modelFailure ??= ExceptionDispatchInfo.Capture(e);
+                answer = Ended(DataQueryOutcome.Failed, code: e.Code);
+            }
             parts.Add(answer with { Question = part });
         }
-        return parts.Any(p => p.Outcome is DataQueryOutcome.Answered or DataQueryOutcome.Empty)
+        var answered = parts.Any(p => p.Outcome is DataQueryOutcome.Answered or DataQueryOutcome.Empty);
+        // Asking the parts one at a time is no advice when the model service is what failed.
+        if (!answered) modelFailure?.Throw();
+        return answered
             ? new DataQueryAnswer(DataQueryOutcome.Branched, string.Join("\n\n", parts.Where(p => p.Text is not null).Select(p => p.Text)), null, [.. parts.SelectMany(p => p.Views).Distinct(StringComparer.Ordinal)], null, null, []) { Parts = parts }
             : Ended(DataQueryOutcome.AskSeparately) with { Parts = parts, FollowUps = questions };
     }
@@ -361,16 +378,19 @@ public sealed class DataQueryService(
         // The prompt names only totals that mean something; the check accepts any right value.
         var notAdditive = context.Views.Where(v => read.Contains(v.Name)).SelectMany(v => v.Columns).Where(c => !c.Additive).Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
         var shownTotals = totals.Where(t => !notAdditive.Contains(t.Key)).ToDictionary(t => t.Key, t => t.Value, StringComparer.Ordinal);
+        var rowsInPrompt = Math.Max(1, settings.RowsInAnswerPrompt);
         List<ChatMessage> messages =
         [
             new(ChatRole.System, periodIgnored ? prompts.AnswerInstructions(context) + "\n" + prompts.PeriodNotApplied(context) : prompts.AnswerInstructions(context)),
-            new(ChatRole.User, prompts.AnswerPrompt(context, result, Math.Max(1, settings.RowsInAnswerPrompt), shownTotals)),
+            new(ChatRole.User, prompts.AnswerPrompt(context, result, rowsInPrompt, shownTotals)),
         ];
+        // The prompt says how many rows it shows when that is not all of them, so an answer may repeat it.
+        int? shown = result.Rows.Count > rowsInPrompt ? rowsInPrompt : null;
         // The question's own period may be restated; its days are not the result's, but they are not invented either.
         var period = context.Period is { } p ? new { from = p.From.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), to = p.To.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) } : null;
         object evidence = result.Truncated
             ? new { question = context.Question, period, rows = new PartialList(result.Rows) }
-            : new { question = context.Question, period, rows = result.Rows, count = result.Rows.Count, totals, counted = AnswerEvidence.CountsOf(result.Rows) };
+            : new { question = context.Question, period, rows = result.Rows, count = result.Rows.Count, shown, totals, counted = AnswerEvidence.CountsOf(result.Rows) };
         for (var rewrites = 0; ; rewrites++)
         {
             var reply = await _answers.GetResponseAsync(messages, new ChatOptions().WithPurpose(AnswerPurpose), cancellationToken).ConfigureAwait(false);

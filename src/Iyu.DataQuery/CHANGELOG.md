@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- A question asked in parts lost the parts already answered when a model call of another part timed out, came back empty or was cut
+  off: the exception ended the whole question. That part is now `Failed`, with the call's code (`timed_out`, `empty`, `truncated`) in
+  `Code`, and the others keep their answers. 🔇 no build-time signal: code that reads `Code` of a failed part meets these three beside
+  the executor's. When no part was answered and a model call was among the failures, the exception is thrown as before, and so is
+  `blocked` or `not_configured` of any part.
+- An answer that repeated how many rows it was shown («the first 50 of 120») was withheld as `Unverified`, although the prompt says
+  so. That number is now accepted when the prompt shows fewer rows than the result holds.
+
 ## [0.6.0] - 2026-12-19
 
 ### Fixed

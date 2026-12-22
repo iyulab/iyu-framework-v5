@@ -41,6 +41,10 @@ public sealed class DataQueryServiceTests
         public string AnswerReply { get; set; } = "";
         public Queue<string> AnswerReplies { get; } = new();
         public Queue<string> SplitReplies { get; } = new();
+
+        /// <summary>What the model call throws instead of answering; null answers.</summary>
+        public Func<ScriptedTurn, Exception?> Fails { get; set; } = _ => null;
+
         public Queue<Func<string, DataQueryResult>> Results { get; } = new();
         public IReadOnlyList<DataView> Views { get; set; } = [Expense, Trip];
 
@@ -50,6 +54,7 @@ public sealed class DataQueryServiceTests
             services.AddIyuAI().UseScripted(turn =>
             {
                 Turns.Add(turn);
+                if (Fails(turn) is { } failure) throw failure;
                 return turn.Purpose switch
                 {
                     DataQueryService.SqlPurpose => SqlReplies.Dequeue(),
@@ -774,6 +779,96 @@ public sealed class DataQueryServiceTests
         Assert.Equal(DataQueryService.SplitPurpose, h.Turns[0].Purpose);
         Assert.Single(h.Turns, t => t.Purpose == DataQueryService.SplitPurpose);
         Assert.Equal(["split", "branch", "branch"], stages.Select(st => st.Name));
+    }
+
+    private static Harness TwoParts()
+    {
+        var h = new Harness();
+        h.SplitReplies.Enqueue("{\"questions\": [\"Expenses by category?\", \"How many trips?\"]}");
+        h.Results.Enqueue(Rows(TwoCategories));
+        h.AnswerReplies.Enqueue("Travel 1,350,000, operations 1,200,000.");
+        h.SqlReplies.Enqueue("SELECT category, sum(amount) AS total FROM q_invoice GROUP BY category");
+        return h;
+    }
+
+    private static AIAnswerException ModelFailure(string code) => new(code, null, null, "the model call failed");
+
+    private static bool Asks(ScriptedTurn turn, string part) => turn.Purpose == DataQueryService.SqlPurpose && turn.Messages[^1].Text == part;
+
+    [Theory]
+    [InlineData(AIAnswerException.TimedOut)]
+    [InlineData(AIAnswerException.Truncated)]
+    [InlineData(AIAnswerException.Empty)]
+    public async Task A_model_call_that_fails_in_one_part_fails_that_part_and_keeps_the_others(string code)
+    {
+        var h = TwoParts();
+        h.Fails = turn => Asks(turn, "How many trips?") ? ModelFailure(code) : null;
+
+        var answer = await h.Build(more: s => s.AddSingleton<DataQueryPrompts, Compound>()).AskAsync("Expenses and trips?", Caller);
+
+        Assert.Equal(DataQueryOutcome.Branched, answer.Outcome);
+        Assert.Equal("Travel 1,350,000, operations 1,200,000.", answer.Text);
+        Assert.Equal([DataQueryOutcome.Answered, DataQueryOutcome.Failed], answer.Parts.Select(p => p.Outcome));
+        Assert.Equal(("How many trips?", code), (answer.Parts[1].Question, answer.Parts[1].Code));
+    }
+
+    [Theory]
+    [InlineData(AIAnswerException.Blocked)]
+    [InlineData(AIAnswerException.NotConfigured)]
+    public async Task A_part_the_connection_refuses_ends_the_whole_question(string code)
+    {
+        var h = TwoParts();
+        h.Fails = turn => Asks(turn, "How many trips?") ? ModelFailure(code) : null;
+
+        var thrown = await Assert.ThrowsAsync<AIAnswerException>(() =>
+            h.Build(more: s => s.AddSingleton<DataQueryPrompts, Compound>()).AskAsync("Expenses and trips?", Caller));
+
+        Assert.Equal(code, thrown.Code);
+    }
+
+    [Fact]
+    public async Task A_model_service_that_fails_every_part_is_the_connections_exception_not_an_advice_to_ask_separately()
+    {
+        var h = TwoParts();
+        h.Fails = turn => turn.Purpose == DataQueryService.SqlPurpose ? ModelFailure(AIAnswerException.TimedOut) : null;
+
+        var thrown = await Assert.ThrowsAsync<AIAnswerException>(() =>
+            h.Build(more: s => s.AddSingleton<DataQueryPrompts, Compound>()).AskAsync("Expenses and trips?", Caller));
+
+        Assert.Equal(AIAnswerException.TimedOut, thrown.Code);
+    }
+
+    private static IReadOnlyDictionary<string, object?>[] Orders(int count) =>
+        [.. Enumerable.Range(0, count).Select(i => new Dictionary<string, object?> { ["order_no"] = $"ORD-{(char)('A' + (i % 26))}{(char)('A' + (i / 26))}" })];
+
+    [Fact]
+    public async Task An_answer_may_say_how_many_rows_the_prompt_showed()
+    {
+        var h = new Harness { AnswerReply = "These are the first 50 of 60 trips." };
+        h.SqlReplies.Enqueue("SELECT order_no FROM q_order");
+        h.Results.Enqueue(Rows(Orders(60)));
+
+        var answer = await h.Build().AskAsync("Which trips?", Caller);
+
+        Assert.Equal(DataQueryOutcome.Answered, answer.Outcome);
+        Assert.Contains("the first 50 shown", h.Turns[^1].Messages[^1].Text);
+    }
+
+    [Fact]
+    public async Task The_shown_rows_are_no_evidence_when_all_of_them_were_shown_or_the_result_was_cut_off()
+    {
+        var all = new Harness { AnswerReply = "50 trips." };
+        all.SqlReplies.Enqueue("SELECT order_no FROM q_order");
+        all.Results.Enqueue(Rows(Orders(3)));
+        Assert.Equal(DataQueryOutcome.Unverified, (await all.Build().AskAsync("Which trips?", Caller)).Outcome);
+
+        // Of a result the executor cut off, a count reads as the whole's.
+        var cut = new Harness { AnswerReply = "There are 60 trips, 50 of them here." };
+        cut.SqlReplies.Enqueue("SELECT order_no FROM q_order");
+        cut.Results.Enqueue(_ => new DataQueryResult(["order_no"], Orders(60), Truncated: true));
+        var answer = await cut.Build().AskAsync("Which trips?", Caller);
+        Assert.Equal(DataQueryOutcome.Unverified, answer.Outcome);
+        Assert.Equal(["50", "60"], answer.Unknown.Order(StringComparer.Ordinal));
     }
 
     [Fact]

@@ -3331,6 +3331,8 @@ var answer = await dataQuery.AskAsync("Spending by category last month?", user, 
   says asks several things (the default says none does; telling is a language's) — is split once by the model (purpose
   `data-query-split`, at most `MaxBranches`, default 3; below 2 never). Each part takes the whole road on its own — shortcuts, period,
   guard, evidence — and is never split again. `Branched`: `answer.Parts` holds each part's answer and `answer.Text` joins them.
+  A model call that times out, comes back empty or is cut off fails its part alone (`Failed`, with the call's code in `Code`); the
+  exception is thrown when no part was answered, and always for `blocked` and `not_configured`.
   `AskSeparately`: no part could be answered, and `answer.FollowUps` holds the parts to ask one at a time.
 - **Something to offer instead.** A question that cannot be answered (`CannotAnswer`, or a made-up view twice) carries
   `answer.FollowUps` — the labels of the caller's views by default; override `DataQueryPrompts.Suggestions` to offer whole questions.
