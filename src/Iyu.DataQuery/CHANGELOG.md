@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-23
+
 ### Fixed
 
 - A question asked in parts lost the parts already answered when a model call of another part timed out, came back empty or was cut
