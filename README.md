@@ -25,6 +25,7 @@ Why the library is shaped this way — the few rules that hold across every modu
 wrong is in [docs/errors.md](docs/errors.md), and what they do not do and the limits they hold is in
 [docs/limitations.md](docs/limitations.md). The settings read from configuration are in
 [docs/configuration.md](docs/configuration.md), and every route served in [docs/http-api.md](docs/http-api.md).
+Which optional module fits which need, and when one does not: [docs/choosing-modules.md](docs/choosing-modules.md).
 Step by step from a generated application: [a dashboard people build by talking and read by asking](docs/recipes/dashboard-page.md),
 [questions about the application's data, kept as conversations](docs/recipes/ask-your-data.md).
 Why the parts meet the way they do: [docs/adr](docs/adr).
