@@ -32,6 +32,12 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.Server.GraphQL`.
+
+### Changed
+
+- `Iyu.Server.GraphQL` needs HotChocolate 16.8.3.
+
 ## [0.65.3] - 2026-12-23
 
 **Packages affected:** `Iyu.UBoard.IronHive`.

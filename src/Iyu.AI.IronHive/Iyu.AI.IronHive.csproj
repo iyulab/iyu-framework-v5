@@ -9,10 +9,10 @@
   <ItemGroup>
     <!-- The gateway to the model service and its providers. Only this package carries them: Iyu.AI depends on no model library,
          so a host that wants another provider names it with UseClient instead. -->
-    <PackageReference Include="IronProw.Core" Version="0.25.6" />
-    <PackageReference Include="IronProw.IronHive" Version="0.25.6" />
+    <PackageReference Include="IronProw.Core" Version="0.25.7" />
+    <PackageReference Include="IronProw.IronHive" Version="0.25.7" />
     <!-- The input and output guard in front of a connection, when the host turns it on (UseGuard). -->
-    <PackageReference Include="IronProw.FluxGuard" Version="0.25.6" />
+    <PackageReference Include="IronProw.FluxGuard" Version="0.25.7" />
     <!-- IronProw lives on a container of the connection's own, so its registrations stay out of the host's. -->
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.16" />
