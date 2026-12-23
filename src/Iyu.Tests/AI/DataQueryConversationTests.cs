@@ -337,7 +337,7 @@ public sealed class DataQueryConversationTests
     [Fact]
     public async Task An_answer_written_a_second_time_is_the_one_shown_and_the_page_sees_it_being_written()
     {
-        _answers.Enqueue("Travel came to 999 more than the rest.");
+        _answers.Enqueue("Travel came to 987654321 more than the rest.");
         _answers.Enqueue("Travel came to 1350000.");
         await using var host = await StartAsync();
 
@@ -347,21 +347,22 @@ public sealed class DataQueryConversationTests
         Assert.Equal(["sql", "guard", "run", "answer", "check", "answer", "check", "answer"], events.Select(e => e.Name == "stage" ? (string?)e.Data["name"] : e.Name));
         var turn = events[^1].Data;
         Assert.Equal(("completed", "answered", "Travel came to 1350000."), ((string?)turn["state"], (string?)turn["outcome"], (string?)turn["text"]));
-        Assert.DoesNotContain("999", turn.ToJsonString());
+        // A number this long: a short one turns up by chance in the turn's random ids.
+        Assert.DoesNotContain("987654321", turn.ToJsonString());
     }
 
     [Fact]
     public async Task A_withheld_answer_shows_the_rows_and_says_so()
     {
-        _answer = "Travel came to 999.";
+        _answer = "Travel came to 987654321.";
         await using var host = await StartAsync();
 
         var turn = (await AskAsync(host, Guid.NewGuid(), "Spending by category?"))[^1].Data;
 
         Assert.Equal(("completed", "unverified"), ((string?)turn["state"], (string?)turn["outcome"]));
-        Assert.DoesNotContain("999", turn.ToJsonString());
+        Assert.DoesNotContain("987654321", turn.ToJsonString());
         Assert.Equal(1_350_000, (int)turn["data"]!["rows"]![0]!["total"]!);
-        Assert.Contains("999", (await host.DbAsync(db => db.Turns.SingleAsync())).Diagnostics);
+        Assert.Contains("987654321", (await host.DbAsync(db => db.Turns.SingleAsync())).Diagnostics);
     }
 
     [Fact]
