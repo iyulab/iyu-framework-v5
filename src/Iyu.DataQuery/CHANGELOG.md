@@ -5,7 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **`Iyu.DataQuery.SqlServer`** — questions answered from SQL Server. `AddIyuDataQuerySqlServer` registers `SqlServerGuard`, which reads
+  a statement with Microsoft's T-SQL parser, and an executor that runs it as a database user without a login on a connection that
+  cannot go back to the application. A registered view that filters must read a multi-statement function: SQL Server has no
+  `security_barrier`, and a plain view lets a statement's condition see the rows it filters out. New dependencies of this package:
+  `Microsoft.Data.SqlClient` and `Microsoft.SqlServer.TransactSql.ScriptDom` (MIT).
+
 ### Changed
+
+- `DataQueryPeriod.IsUsedBy` also reads a day written `'yyyyMMdd'`, the form T-SQL is often written with.
 
 - **Breaking:** `PostgreSqlGuard` and `PostgreSqlGuardOptions` moved to the `Iyu.DataQuery.PostgreSql` package and namespace, so that
   `Iyu.DataQuery` holds nothing of one database. A file that calls `AddIyuDataQueryPostgreSql` already has the `using`; one that names

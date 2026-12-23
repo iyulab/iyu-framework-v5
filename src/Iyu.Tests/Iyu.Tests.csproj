@@ -57,6 +57,7 @@
     <ProjectReference Include="..\Iyu.AI.Conversations.EntityFrameworkCore\Iyu.AI.Conversations.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\Iyu.DataQuery\Iyu.DataQuery.csproj" />
     <ProjectReference Include="..\Iyu.DataQuery.PostgreSql\Iyu.DataQuery.PostgreSql.csproj" />
+    <ProjectReference Include="..\Iyu.DataQuery.SqlServer\Iyu.DataQuery.SqlServer.csproj" />
     <ProjectReference Include="..\Iyu.DocumentQuery\Iyu.DocumentQuery.csproj" />
     <ProjectReference Include="..\Iyu.DocumentQuery.FluxIndex\Iyu.DocumentQuery.FluxIndex.csproj" />
     <ProjectReference Include="..\Iyu.BulkImport\Iyu.BulkImport.csproj" />

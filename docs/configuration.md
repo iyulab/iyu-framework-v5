@@ -85,6 +85,7 @@ bind a section onto them itself (`services.AddOptions<T>().Bind(section)`); the 
 | `Iyu.Data` | `IyuChangeFeedOptions` |
 | `Iyu.DataQuery` | `DataQueryOptions` † |
 | `Iyu.DataQuery.PostgreSql` | `PostgreSqlDataQueryOptions`, `PostgreSqlGuardOptions` |
+| `Iyu.DataQuery.SqlServer` | `SqlServerDataQueryOptions`, `SqlServerGuardOptions` |
 | `Iyu.DocConvert` | `GotenbergOptions` |
 | `Iyu.DocumentQuery` | `DocumentQueryOptions` †, `DocumentChunkingOptions` |
 | `Iyu.DocumentQuery.FluxIndex` | `FluxIndexDocumentQueryOptions` |

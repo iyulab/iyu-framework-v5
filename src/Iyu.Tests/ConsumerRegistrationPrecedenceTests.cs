@@ -124,6 +124,8 @@ public class ConsumerRegistrationPrecedenceTests
             ["AddIyuDataQuery"] = s => Iyu.DataQuery.IyuDataQueryServiceCollectionExtensions.AddIyuDataQuery(s),
             ["AddIyuDataQueryPostgreSql"] = s => Iyu.DataQuery.PostgreSql.IyuDataQueryPostgreSqlServiceCollectionExtensions.AddIyuDataQueryPostgreSql(s,
                 new Iyu.DataQuery.PostgreSql.PostgreSqlGuardOptions(), o => { o.ConnectionString = "Host=localhost"; o.ReaderPassword = "p"; }),
+            ["AddIyuDataQuerySqlServer"] = s => Iyu.DataQuery.SqlServer.IyuDataQuerySqlServerServiceCollectionExtensions.AddIyuDataQuerySqlServer(s,
+                new Iyu.DataQuery.SqlServer.SqlServerGuardOptions(), o => o.ConnectionString = "Server=localhost"),
             ["AddIyuDocumentQuery"] = s => Iyu.DocumentQuery.IyuDocumentQueryServiceCollectionExtensions
                 .AddIyuDocumentQuery<Iyu.Tests.DocumentQuery.MemoryDocumentSource>(s),
             ["AddIyuDocumentQueryFluxIndex"] = s => Iyu.DocumentQuery.FluxIndex.IyuDocumentQueryFluxIndexServiceCollectionExtensions

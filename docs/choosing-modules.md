@@ -24,7 +24,7 @@ Then ask three questions, in this order:
 | [`Iyu.UBoard`](../README.md#keeping-boards-and-their-history-iyuuboard) — boards people build and publish, by hand or by talking to an assistant | each site, team or role wants its own dashboard, and every change to one is a development request today | one fixed screen with agreed figures — build the page. Links and widgets arranged on a home page |
 | [`Iyu.Notifications`](../README.md#telling-people-what-happened-iyunotifications) — events, recipients, an inbox, a record of who was not reached | several features each write their own notice table or decide recipients on their own; requests must be closed by someone | the application already has one place that does all of this and it holds up. One e-mail from one screen |
 | [`Iyu.BulkImport`](../README.md#importing-tables-people-fill-in-iyubulkimport) — tables people fill in, checked, fixed, committed and reverted | people upload spreadsheets, some rows are wrong, and someone must fix them or undo an upload | a one-time migration a developer runs. Machine-to-machine feeds |
-| [`Iyu.DataQuery`](../README.md#questions-about-data-iyudataquery) — questions in words, answered from the data the caller may see | people ask questions no screen answers, and the figures are in PostgreSQL | the data is in another database: there is no executor for one. The same ten questions every week — build the report |
+| [`Iyu.DataQuery`](../README.md#questions-about-data-iyudataquery) — questions in words, answered from the data the caller may see | people ask questions no screen answers, and the figures are in PostgreSQL or SQL Server | the data is in another database: there is no executor for one. The same ten questions every week — build the report |
 | [`Iyu.DocumentQuery`](../README.md#evidence-from-documents-iyudocumentquery) — passages from the application's own documents, as evidence | people look for the rule or the manual page, access differs per document, and an answer must cite its source | the documents are files in a folder and a vault-ai chatbot over that folder is enough (below) |
 | [`Iyu.AI.Conversations`](../README.md#conversations-with-an-ai-iyuaiconversations) — a person's conversations with an AI, kept and private | people talk to an AI inside the application, or an operator must be able to read what was asked, what was answered and from what. The answering part may be your own engine | a single «summarise this» button: call the model through `Iyu.AI` |
 | [`Iyu.AI`](../README.md#connecting-a-model-iyuai) — the host's one model connection, with limits and refusals read the same way | any feature calls a model, including your own code. Take it before the second such feature | the application calls no model |
@@ -44,7 +44,7 @@ Every module here runs on .NET 10 or later, and those that serve routes in an AS
 | `Iyu.Notifications` | who the users and roles are | ports, or `.EntityFrameworkCore` |
 | `Iyu.BulkImport` | what a row means and how it is written, one class per target | ports, or `.EntityFrameworkCore` |
 | `Iyu.AI.Conversations` | an engine that answers | a port, or `.EntityFrameworkCore` |
-| `Iyu.DataQuery` | a model, a read role and views registered for questions | PostgreSQL |
+| `Iyu.DataQuery` | a model, a read role and views registered for questions | PostgreSQL or SQL Server |
 | `Iyu.DocumentQuery` | an embedding model, and your document table read through one class | PostgreSQL with pgvector 0.8 or later |
 | `Iyu.AI` | an OpenAI-compatible service (`.IronHive`) or your own `IChatClient` | none |
 

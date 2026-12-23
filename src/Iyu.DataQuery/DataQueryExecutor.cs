@@ -22,7 +22,7 @@ public interface IDataQueryExecutor
 }
 
 /// <summary>
-/// A statement to run: its text and the values of its positional parameters (<c>$1</c>, <c>$2</c> … in PostgreSQL), so that a value — a
+/// A statement to run: its text and the values of its positional parameters (<c>$1</c>, <c>$2</c> … in PostgreSQL, <c>@p1</c>, <c>@p2</c> … in SQL Server), so that a value — a
 /// period from a template, say — is sent as a value and never spliced into the text. A statement the model writes has none.
 /// </summary>
 /// <param name="Sql">The text, as the guard checked it.</param>

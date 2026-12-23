@@ -126,20 +126,34 @@ A follow-up question is rewritten from the questions before it and not from thei
 understood. A question that is not clearly a new subject may be given a condition of the one before it; the page shows how it was read. An answer from data keeps the rows it showed with the turn, as they were then, and opening the conversation gives them all. See
 [Conversations with an AI](../README.md#conversations-with-an-ai-iyuaiconversations).
 
-## Questions about data (`Iyu.DataQuery`, `Iyu.DataQuery.PostgreSql`)
+## Questions about data (`Iyu.DataQuery`, `Iyu.DataQuery.PostgreSql`, `Iyu.DataQuery.SqlServer`)
 
-**PostgreSQL only** — there is no guard and no executor for another database.
+**PostgreSQL and SQL Server** — there is no guard and no executor for another database.
 
-| Option (`PostgreSqlDataQueryOptions`) | Default | Past it |
+| Option (`PostgreSqlDataQueryOptions`, `SqlServerDataQueryOptions`) | Default | Past it |
 |---|---|---|
 | `MaxConnections` | 2 | — |
 | `WaitForConnection` | 10 seconds | `busy` |
 | `StatementTimeout` | 5 seconds | `timed_out` |
 | `MaxRows` | 200 | the answer is marked truncated |
 
-A rewrite is tried once; 50 rows go into the answering prompt. Besides the refusals the README lists, the guard
+A rewrite is tried once; 50 rows go into the answering prompt. Besides the refusals the README lists, the PostgreSQL guard
 refuses `U&` Unicode-escape literals and empty quoted identifiers, and assumes `standard_conforming_strings = on`.
-A result column of a type the executor cannot carry is `invalid_query`. See
+A result column of a type the executor cannot carry is `invalid_query`.
+
+On SQL Server:
+
+- **A view that filters costs more there.** Its rows are copied out of a multi-statement function before the statement sees them,
+  without the table's indexes. Counting 500,000 rows took 1.9 seconds that way and 0.06 without the function (one measurement, SQL
+  Server 2022). Keep the function's own `WHERE` narrow, or raise `StatementTimeout`.
+- **How long a statement takes is not hidden** — the function keeps values out of errors, not out of timing.
+- The guard refuses hints, `PIVOT`, `FOR JSON` / `FOR XML`, `OPENJSON` and every other function used as a table, temporary tables, and
+  names with a schema. It compares names without regard to case, whatever the database's collation; two views whose names
+  differ only in case cannot both be registered.
+- A period the statement works out from `GETDATE()` is not recognised as naming the question's dates, as `current_date` is not.
+- Tested on SQL Server 2022 and 2025. Earlier versions and Azure SQL Database have not been tried.
+
+See
 [Questions about data](../README.md#questions-about-data-iyudataquery).
 
 ## Evidence from documents (`Iyu.DocumentQuery`, `Iyu.DocumentQuery.FluxIndex`)

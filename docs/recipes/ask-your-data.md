@@ -2,7 +2,9 @@
 
 Start: an application generated from an M3L model that runs on `AddIyuMainServer` over PostgreSQL. End: a signed-in person asks
 «spending by category last month?», gets an answer whose figures are the rows', asks a follow-up, and finds the conversation
-again tomorrow. A model writes the SQL; the database decides what it can reach.
+again tomorrow. A model writes the SQL; the database decides what it can reach. On SQL Server the packages, the views and the
+registration differ (`Iyu.DataQuery.SqlServer`): [Questions about data](../../README.md#questions-about-data-iyudataquery) shows them;
+the rest of this page is the same.
 
 ## 1. Packages
 

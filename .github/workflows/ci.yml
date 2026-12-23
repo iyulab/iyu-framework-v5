@@ -57,7 +57,7 @@ jobs:
 
   build-test:
     runs-on: ubuntu-latest
-    # The PostgreSQL executor's tests run against a live server: the read role is the boundary, and only a real one shows it holds.
+    # The data query executors' tests run against live servers: the read role is the boundary, and only a real one shows it holds.
     services:
       postgres:
         # pgvector's image is PostgreSQL 18 with the vector extension, which Iyu.DocumentQuery.FluxIndex's tests need.
@@ -68,6 +68,16 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_SA_PASSWORD: Ci-only-2022
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'Ci-only-2022' -C -Q 'SELECT 1' || exit 1"
+          --health-interval 10s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v7
 
@@ -94,6 +104,7 @@ jobs:
       - name: Test
         env:
           IYU_TEST_POSTGRES: Host=localhost;Port=5432;Username=postgres;Password=ci-only;Database=postgres
+          IYU_TEST_SQLSERVER: Server=localhost;User Id=sa;Password=Ci-only-2022;TrustServerCertificate=True
         run: dotnet test IyuFramework.slnx -c Release --no-build --verbosity normal
 
   # The packages are net10.0 builds, and an application on .NET 11 with EF Core 11 may reference them. A member EF Core changed
@@ -111,6 +122,16 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_SA_PASSWORD: Ci-only-2022
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'Ci-only-2022' -C -Q 'SELECT 1' || exit 1"
+          --health-interval 10s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v7
 
@@ -131,4 +152,5 @@ jobs:
       - name: Test
         env:
           IYU_TEST_POSTGRES: Host=localhost;Port=5432;Username=postgres;Password=ci-only;Database=postgres
+          IYU_TEST_SQLSERVER: Server=localhost;User Id=sa;Password=Ci-only-2022;TrustServerCertificate=True
         run: dotnet test src/Iyu.Tests/Iyu.Tests.csproj -c Release -p:IyuTestNet=11

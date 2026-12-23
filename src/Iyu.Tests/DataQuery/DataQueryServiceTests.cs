@@ -770,6 +770,8 @@ public sealed class DataQueryServiceTests
         Assert.Null(ThisWeek.Month);
         Assert.True(November.IsUsedBy("SELECT * FROM q_order WHERE month = '2026-11'"));
         Assert.True(ThisWeek.IsUsedBy("SELECT * FROM q_order WHERE departed >= $1 OR departed < '2026-12-21'"));
+        Assert.True(November.IsUsedBy("SELECT * FROM q_order WHERE departed >= '20261101'"));
+        Assert.False(November.IsUsedBy("SELECT * FROM q_order WHERE id = 20261101"));
         Assert.False(ThisWeek.IsUsedBy("SELECT * FROM q_order WHERE departed >= current_date"));
         Assert.Throws<ArgumentException>(() => new DataQueryPeriod(new DateOnly(2026, 12, 2), new DateOnly(2026, 12, 1)));
     }

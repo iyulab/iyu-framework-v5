@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>The SQL Server guard and executor for Iyu.DataQuery: a statement a model wrote is read with Microsoft's T-SQL parser, then runs on a connection of its own that has become a read user for good - a user that can read only the registered views - with a time limit, with the caller's scope where the views read it and the statement cannot reach it. The user's bounds are checked on every run, and every failure has a code.</Description>
+    <PackageTags>iyu;ai;llm;text-to-sql;sqlserver</PackageTags>
+    <RootNamespace>Iyu.DataQuery.SqlServer</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
+    <!-- TODO(upstream: Microsoft.Data.SqlClient): raises a transitive dependency past security advisory
+         GHSA-jhxf-6qff-p2jg - SqlClient 8.0.0 brings Microsoft.Bcl.Cryptography 10.0.15 (still affected).
+         Remove once SqlClient carries a patched one. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageReference Include="Microsoft.SqlServer.TransactSql.ScriptDom" Version="180.154.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Iyu.DataQuery\Iyu.DataQuery.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Iyu.Tests" />
+  </ItemGroup>
+
+</Project>

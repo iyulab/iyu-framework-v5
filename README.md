@@ -264,6 +264,7 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.AI.Conversations.EntityFrameworkCore` | `AddIyuAIConversations<TContext, TConversation, TTurn>` — the conversations and their turns over two tables of the application's own `DbContext` |
 | `Iyu.DataQuery` | `ISqlGuard`, `AnswerEvidence`, `CodeBlock` — questions about the application's data answered from what the caller may see: the contract of a guard for the SQL a model writes, a check that an answer states only what its result holds, the code block out of a model's reply, and `AddIyuDataQuery` — the flow that joins them over the host's model connection and an engine adapter's read-only executor (see «Questions about data») |
 | `Iyu.DataQuery.PostgreSql` | `AddIyuDataQueryPostgreSql` — `PostgreSqlGuard`, which checks the SQL a model writes, and the PostgreSQL executor: a statement runs as a read role that can read only the registered views, in a read-only transaction with a time limit, with the caller's scope where the views read it and the statement cannot reach it; the role's bounds are checked on every run. Same line as `Iyu.DataQuery` |
+| `Iyu.DataQuery.SqlServer` | `AddIyuDataQuerySqlServer` — `SqlServerGuard`, which checks the T-SQL a model writes, and the SQL Server executor: a statement runs as a user without a login that can read only the registered views, on a connection that cannot go back to the application, with a time limit and the caller's scope where the views read it; the user's bounds are checked on every run. Same line as `Iyu.DataQuery` |
 | `Iyu.DocumentQuery` | `AddIyuDocumentQuery<TSource>` — questions answered from the application's own documents: an index that follows the document table, search only over the caller's scopes, and every citation checked against the document as it is now |
 | `Iyu.DocumentQuery.FluxIndex` | `AddIyuDocumentQueryFluxIndex` — the index on FluxIndex's PostgreSQL (pgvector) store, with a pool of its own; search closes when pgvector is too old; a changed embedding model is moved to by the next reconcile |
 | `Iyu.Notifications` | `AddIyuNotifications` — host-neutral notification routing: events declared in code, recipients resolved from users and roles (and from kinds the application resolves itself), an inbox with read and handled state, and a record of events nobody could be reached for; assumes no storage technology (see «Telling people what happened») |
@@ -3325,6 +3326,33 @@ var answer = await dataQuery.AskAsync("Spending by category last month?", user, 
   it refuses to run otherwise. `SetUp` (default on) creates the scope table and view, creates the role where the application's
   connection may — the password goes to the server only as a SCRAM verifier — revokes and grants; turn it off when the database's
   owner does that, and apply `PostgreSqlDataQuerySetup.ScopeObjectsSql(options)` with the schema when the views are applied from files.
+- **SQL Server** (`Iyu.DataQuery.SqlServer`). `AddIyuDataQuerySqlServer(registry, o => o.ConnectionString = …)` over a
+  `SqlServerGuardOptions` takes the place of the PostgreSQL call; there is no second password. The read user (`ReaderUser`, default
+  `iyu_dataquery_reader`) is a database user without a login. A run opens a connection of its own with the application's connection
+  string, writes the caller's scope to the row of that session and becomes the read user with `EXECUTE AS USER … WITH NO REVERT`, so no
+  statement can turn it back. SQL Server has no `security_barrier`: it may work out a statement's condition on rows a view then filters
+  out, and the error text of a failed conversion quotes the value. So a view that filters reads a **multi-statement function**, which
+  hands over only the rows it kept — every filter belongs in the function, and a `WHERE` in the view itself is not barred and not
+  noticed; the scope comes from `iyu_dataquery_scope` (one row, a JSON text column `s`):
+
+  ```sql
+  CREATE FUNCTION orders_in_scope() RETURNS @rows TABLE (id int, amount decimal(18, 2), placed date) AS
+  BEGIN
+      INSERT @rows SELECT o.id, o.amount, o.placed FROM dbo.orders o
+      WHERE o.department IN (SELECT j.value FROM dbo.iyu_dataquery_scope sc CROSS APPLY OPENJSON(sc.s, '$.departments') j);
+      RETURN;
+  END
+  GO
+  CREATE VIEW q_orders AS SELECT id, amount, placed FROM dbo.orders_in_scope();
+  ```
+
+  A view every caller may read whole is named in `UnfilteredViews` and needs no function. Every run checks that the user has no login,
+  role, owned object or permission but `SELECT` on the registered views (its own or `public`'s), and that each registered view reads
+  nothing but such functions or is named as unfiltered; it refuses to run otherwise. `SetUp` (default on) creates the scope table and
+  view and the user, and grants the views; turn it off when the database's owner does that. An application that is not `db_owner` needs
+  `IMPERSONATE` on the user, `VIEW DEFINITION` on the database, `SELECT` on `sys.sql_expression_dependencies`, and `SELECT`, `INSERT`
+  and `DELETE` on the scope table. The guard reads the statement with Microsoft's T-SQL parser and lets through only the kinds of
+  expression, function and type on its lists; parameters are `@p1`, `@p2`. What the function costs: [limitations](docs/limitations.md).
 - **The words are the host's to change.** `DataQueryPrompts` holds every prompt in plain English; derive from it and register the
   derived class for another language or vocabulary. `progress` reports each step (`split`, `branch`, `shortcut`, `sql`, `guard`,
   `period`, `rewrite`, `run`, `answer`, `check`) with what is safe to show.
@@ -3350,14 +3378,14 @@ var answer = await dataQuery.AskAsync("Spending by category last month?", user, 
   `AskSeparately`: no part could be answered, and `answer.FollowUps` holds the parts to ask one at a time.
 - **Something to offer instead.** A question that cannot be answered (`CannotAnswer`, or a made-up view twice) carries
   `answer.FollowUps` — the labels of the caller's views by default; override `DataQueryPrompts.Suggestions` to offer whole questions.
-- **The pieces stand alone.** The guard (in `Iyu.DataQuery.PostgreSql`), the evidence check and `CodeBlock` run without the flow:
+- **The pieces stand alone.** The guard (in the package of its database), the evidence check and `CodeBlock` run without the flow:
 
 ```csharp
 var check = new PostgreSqlGuard(guardOptions).Check(sqlFromTheModel, viewsThisCallerMayRead);   // check.Code on refusal
 var evidence = AnswerEvidence.Check(answer, new { rows, totals = AnswerEvidence.TotalsOf(rows) }, EvidenceLanguage.Korean);
 ```
 
-- **The guard is a second line of defence, read as tokens.** One statement; a `SELECT` or `WITH` start; no write, DDL, transaction or
+- **The guard is a second line of defence.** What follows is PostgreSQL's, read as tokens; SQL Server's holds to the same rules. One statement; a `SELECT` or `WITH` start; no write, DDL, transaction or
   session word anywhere (a data-modifying `WITH` included); no `INTO` or locking clause; every relation a registered view or a `WITH`
   name in scope (PostgreSQL's scoping, so a `WITH` name cannot hide a catalog); every call on an allow-list
   (`PostgreSqlGuardOptions.DefaultFunctions` — aggregates, rounding, dates, text — an empty list refuses every call) and none
@@ -3778,7 +3806,15 @@ docker run -d --name iyu-test-pg -e POSTGRES_PASSWORD=<password> -p 127.0.0.1:54
 IYU_TEST_POSTGRES="Host=127.0.0.1;Username=postgres;Password=<password>;Database=postgres" dotnet test IyuFramework.slnx
 ```
 
-Without it they are skipped, except under CI (`CI` set), where a missing server fails them.
+The SQL Server tests (`Iyu.DataQuery.SqlServer`) run when `IYU_TEST_SQLSERVER` holds the connection string of a login that may create
+databases and logins; they too create their own and drop them:
+
+```bash
+docker run -d --name iyu-test-sql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD=<password> -p 127.0.0.1:1433:1433 mcr.microsoft.com/mssql/server:2022-latest
+IYU_TEST_SQLSERVER="Server=127.0.0.1;User Id=sa;Password=<password>;TrustServerCertificate=True" dotnet test IyuFramework.slnx
+```
+
+Without them those tests are skipped, except under CI (`CI` set), where a missing server fails them.
 
 ## Status
 
