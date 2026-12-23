@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Iyu.Tests.Server.OData;
@@ -117,6 +118,59 @@ public class WriteFailureClassificationEndToEndTests
         var body = await response.Content.ReadAsStringAsync();
         Assert.Contains($"\"code\":\"{code}\"", body, StringComparison.Ordinal);
         Assert.DoesNotContain("must not leak", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_provider_nobody_translates_is_named_in_the_log_once()
+    {
+        var log = new CapturedLog();
+        using var response = await SendAsync(Refused(null), async client =>
+        {
+            using var first = await client.PostAsJsonAsync($"/$data/{Set}", new { Name = "x" });
+            return await client.PostAsJsonAsync($"/$data/{Set}", new { Name = "y" });
+        }, services: s => s.AddSingleton<ILoggerProvider>(log));
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var warning = Assert.Single(log.Warnings, w => w.Contains(nameof(ISqlStateTranslator), StringComparison.Ordinal));
+        Assert.Contains(nameof(SqlStateException), warning, StringComparison.Ordinal);
+        Assert.Contains("AddIyuSqlServerErrors", warning, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("40002", false)] // the provider reports a state, one this handler does not classify
+    [InlineData(null, true)]     // the host's translator was asked and does not know this one
+    public async Task An_unclassified_refusal_is_not_logged_as_a_missing_translator(string? sqlState, bool translator)
+    {
+        var log = new CapturedLog();
+        using var response = await SendAsync(Refused(sqlState),
+            client => client.PostAsJsonAsync($"/$data/{Set}", new { Name = "x" }), services: s =>
+            {
+                s.AddSingleton<ILoggerProvider>(log);
+                if (translator) s.AddSingleton<ISqlStateTranslator, KnowsNothing>();
+            });
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.DoesNotContain(log.Warnings, w => w.Contains(nameof(ISqlStateTranslator), StringComparison.Ordinal));
+    }
+
+    private sealed class KnowsNothing : ISqlStateTranslator
+    {
+        public string? SqlStateOf(DbException exception) => null;
+    }
+
+    private sealed class CapturedLog : ILoggerProvider, ILogger
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _warnings = new();
+        public IReadOnlyCollection<string> Warnings => _warnings;
+        public ILogger CreateLogger(string categoryName) => this;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning) _warnings.Enqueue(formatter(state, exception));
+        }
+        public void Dispose() { }
     }
 
     [Theory]

@@ -32,11 +32,22 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.Server.GraphQL`.
+**Packages affected:** `Iyu.MainServer`, `Iyu.Server.GraphQL`.
+
+### Added
+
+- **`Iyu.MainServer`: a host whose database refusals cannot be told apart says so in its log.** SQL Server's client reports
+  no SQLSTATE, so without `AddIyuSqlServerErrors()` (`Iyu.Data.SqlServer`) a duplicate, a missing reference and a value too
+  long were all answered `409 Conflict`, and nothing showed that a registration was missing. The first such refusal now
+  logs one warning that names the provider's exception and the call to add. The answers themselves are unchanged.
 
 ### Changed
 
 - `Iyu.Server.GraphQL` needs HotChocolate 16.8.3.
+
+### Documentation
+
+- README: the minimum SQL Server host registers `AddIyuSqlServerErrors()`; it was described only further down.
 
 ## [0.65.3] - 2026-12-23
 

@@ -56,6 +56,7 @@ namespace Iyu.MainServer;
 public sealed class IyuWriteExceptionHandler(IEnumerable<ISqlStateTranslator> translators) : IExceptionHandler
 {
     private readonly ISqlStateTranslator[] _translators = translators.ToArray();
+    private int _missingTranslatorReported;
 
     public async ValueTask<bool> TryHandleAsync(
         HttpContext httpContext, Exception exception, CancellationToken cancellationToken)
@@ -70,7 +71,7 @@ public sealed class IyuWriteExceptionHandler(IEnumerable<ISqlStateTranslator> tr
             // A table or view the database lacks — met by a read as the provider's own exception, by a write wrapped in
             // a DbUpdateException — is the host's setup, not the data's state: answered as that on either path.
             _ when DatabaseObjectMissing.Find(exception, _translators) is { } missing => MissingObjectAnswer(httpContext, exception, missing),
-            DbUpdateException update => Classify(SqlStateReader.Of(update, _translators), update),
+            DbUpdateException update => ClassifyUpdate(httpContext, update),
             // A statement run without a save, or the commit itself, fails with the provider's own exception. Only a lost
             // race is read from it: the other states need the failed rows to say what they mean. A read that lost one
             // wrote nothing, so it is not told its write collided.
@@ -118,6 +119,31 @@ public sealed class IyuWriteExceptionHandler(IEnumerable<ISqlStateTranslator> tr
                 "The database does not have an object this host maps.", missing.Detail)
             : new Answer(StatusCodes.Status500InternalServerError, DatabaseObjectMissing.Code,
                 "An error occurred while processing your request.", "An error occurred while processing your request.");
+    }
+
+    private Answer ClassifyUpdate(HttpContext httpContext, DbUpdateException update)
+    {
+        var sqlState = SqlStateReader.Of(update, _translators);
+        // Every host has SQLite's translator, which names a missing table and no refusal.
+        if (sqlState is null && _translators.All(t => t is SqliteSqlStateTranslator)) ReportMissingTranslator(httpContext, update);
+        return Classify(sqlState, update);
+    }
+
+    /// <summary>
+    /// Says once, in the log, that nothing in this host can tell this provider's refusals apart. Every one of them is
+    /// answered as the neutral conflict, which reads like a working answer — the setup that is missing shows nowhere else.
+    /// </summary>
+    private void ReportMissingTranslator(HttpContext httpContext, DbUpdateException update)
+    {
+        Exception? current = update;
+        while (current is not null and not DbException) current = current.InnerException;
+        if (current is null || Interlocked.Exchange(ref _missingTranslatorReported, 1) != 0) return;
+
+        httpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger<IyuWriteExceptionHandler>().LogWarning(
+            "The database provider reports no SQLSTATE ({ExceptionType}) and no ISqlStateTranslator for it is registered, so every " +
+            "write it refuses is answered 409 Conflict without saying why. On SQL Server, reference Iyu.Data.SqlServer and " +
+            "call AddIyuSqlServerErrors(); for another provider, register an ISqlStateTranslator. Logged once.",
+            current.GetType().FullName);
     }
 
     private static bool IsRead(string method)

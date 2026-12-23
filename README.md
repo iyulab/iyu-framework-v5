@@ -301,6 +301,7 @@ and the Entity Framework Core provider package for your database:
 dotnet add package Iyu.MainServer
 dotnet add package Iyu.MainServer.GraphQL
 dotnet add package Microsoft.EntityFrameworkCore.SqlServer   # UseSqlServer below; another database, another provider package
+dotnet add package Iyu.Data.SqlServer                        # SQL Server only: tells its write refusals apart
 ```
 
 `Order`, `OrderExt` and `AppDbContext` are the entity classes and the context of your own model — the ones
@@ -310,11 +311,13 @@ namespaces as in «Namespaces a consumer needs» above. `WebApplication` comes f
 
 <!-- minimum-consumer-sample -->
 ```csharp
+using Iyu.Data.SqlServer;               // AddIyuSqlServerErrors — SQL Server only
 using Iyu.MainServer;
 using Microsoft.EntityFrameworkCore;   // UseSqlServer
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.Services.AddIyuSqlServerErrors();   // a duplicate, a missing reference, a value too long — not one 409 for all
 builder.Services.AddIyuMainServer<AppDbContext>(
     configureDb: db => db.UseSqlServer(builder.Configuration.GetConnectionString("Default")),
     configure: options =>
@@ -986,7 +989,8 @@ names those numbers by their SQLSTATE (`ISqlStateTranslator`), so the table abov
 `2627`/`2601` unique, `547` foreign key (or `23514` for a check constraint),
 `515` required value, `2628`/`8152` too long, `8115`/`220` arithmetic overflow (`22003`), `1205` deadlock victim (`40001`). Error `547` covers both kinds of constraint and only
 the message names which; a server whose messages are not English leaves it the neutral `Conflict`
-rather than guess. Without the package, every SQL Server refusal is `409 Conflict`.
+rather than guess. Without the package, every SQL Server refusal is `409 Conflict`,
+and the first one logs a warning that says so (any provider that reports no SQLSTATE, when no translator is registered).
 
 ```csharp
 builder.Services.AddIyuSqlServerErrors();   // order relative to AddIyuMainServer does not matter
