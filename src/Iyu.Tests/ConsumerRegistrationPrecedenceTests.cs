@@ -48,7 +48,6 @@ public class ConsumerRegistrationPrecedenceTests
         [typeof(Iyu.Notifications.INotificationUnreachedLog)] = "what the Entity Framework AddIyuNotifications is for — the host's own tables",
         [typeof(Iyu.Notifications.INotificationTargetSource)] = "what the Entity Framework AddIyuNotifications is for — the host's own tables",
         [typeof(Iyu.AI.Conversations.IConversationStore)] = "what the Entity Framework AddIyuAIConversations is for — the host's own tables",
-        [typeof(Iyu.Lowline.ILowlineRecordIndex)] = "what the Entity Framework AddIyuLowline is for — the host's own tables",
         [typeof(Iyu.Lowline.EntityFrameworkCore.EFLowlineStore<Iyu.Tests.Lowline.LowlineTestDb, Iyu.Tests.Lowline.LowlineTestRecord, Iyu.Tests.Lowline.LowlineTestTuning>)] =
             "the Entity Framework AddIyuLowline's own store, by its concrete type",
         [typeof(Iyu.Data.ChangeFeed.ChangeFeedRegistration)] = "built from AddIyuChangeFeed's own type arguments and configure callback",

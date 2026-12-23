@@ -60,6 +60,18 @@ public sealed class IyuLowlineRecoveryServiceTests : IAsyncLifetime
         scope.ServiceProvider.GetRequiredService<LowlineTestDb>().Database.EnsureCreated();
     }
 
+    /// <summary>The host layer over a store that is nothing but the engine's port, with no Entity Framework registered.</summary>
+    private void BuildOver(ILowlineStore store)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging(b => b.SetMinimumLevel(LogLevel.Debug).AddProvider(_logs));
+        services.AddSingleton<TimeProvider>(_time);
+        services.AddSingleton(store);
+        services.AddIyuLowline(o => o.Engine.Form("order", OrderForm));
+        services.AddScoped<ILowlineFormHook>(_ => _hook);
+        _provider = services.BuildServiceProvider(validateScopes: true);
+    }
+
     private async Task Settle(string id)
     {
         await using var scope = _provider.CreateAsyncScope();
@@ -93,6 +105,22 @@ public sealed class IyuLowlineRecoveryServiceTests : IAsyncLifetime
 
         Assert.Equal(1, report.Forgotten);
         Assert.Equal(["r0", "r2", "r3"], await StoredIds());
+    }
+
+    [Fact]
+    public async Task A_store_written_for_the_engine_alone_is_recovered_too()
+    {
+        BuildOver(new InMemoryLowlineStore());
+        await Seed("r", 4, "acme", "red");
+        await Settle("r1");
+        await Seed("b", 1, "acme", "red", "plant-b");
+        _hook.Delete("r1");
+
+        var report = await Recover();
+
+        Assert.Equal(1, report.Forgotten);
+        Assert.Equal(["r0", "r2", "r3"], await StoredIds());
+        Assert.Equal(["b0"], await StoredIds("plant-b"));
     }
 
     [Fact]

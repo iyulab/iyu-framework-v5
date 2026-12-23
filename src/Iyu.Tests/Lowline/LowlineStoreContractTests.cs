@@ -238,11 +238,8 @@ public abstract class LowlineStoreContractTests : IDisposable
 
         Assert.Equal(["A"], (await Store.ReadRecordsAsync(Orders)).Select(r => r.Id));
         Assert.Single(await Store.ReadRecordsAsync(new LowlineScope("order", "PLANT-A")));
-        if (Store is ILowlineRecordIndex index)
-        {
-            Assert.Equal(["A"], await index.ListRecordIdsAsync(Orders));
-            Assert.Equal(2, (await index.ListScopesAsync()).Count);
-        }
+        Assert.Equal(["A"], await Store.ReadRecordIdsAsync(Orders));
+        Assert.Equal(2, (await Store.ReadScopesAsync()).Count);
     }
 
     [Fact]
@@ -329,7 +326,7 @@ public sealed class LowlineTestDb(DbContextOptions<LowlineTestDb> options) : DbC
     }
 }
 
-/// <summary>What only the application-table store has to answer for: its record index, and the model it will run over.</summary>
+/// <summary>What only the application-table store has to answer for: each id once, and the model it will run over.</summary>
 public sealed class EFLowlineStoreTableTests : IDisposable
 {
     private static readonly LowlineScope Orders = new("order", "plant-a");
@@ -363,7 +360,7 @@ public sealed class EFLowlineStoreTableTests : IDisposable
         await store.AddRecordAsync(Orders, new SettledRecord("a", T0.AddHours(1), "{}"));
         await store.AddRecordAsync(Orders, new SettledRecord("b", T0.AddHours(2), "{}"));
 
-        var ids = await ((ILowlineRecordIndex)store).ListRecordIdsAsync(Orders);
+        var ids = await store.ReadRecordIdsAsync(Orders);
 
         Assert.Equal(["a", "b"], ids.OrderBy(i => i, StringComparer.Ordinal));
     }
@@ -388,7 +385,7 @@ public sealed class EFLowlineStoreTableTests : IDisposable
         using var _ = provider;
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadRecordsAsync(Orders));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ListScopesAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.ReadScopesAsync());
     }
 
     [Fact]

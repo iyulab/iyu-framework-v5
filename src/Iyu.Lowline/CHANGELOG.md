@@ -15,6 +15,16 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING: `ILowlineRecordIndex` is gone.** The engine's `ILowlineStore` now says itself which scopes it holds records for
+  (`ReadScopesAsync`) and which ids a scope holds (`ReadRecordIdsAsync`), so a host registers one thing instead of two, and a
+  store written for the engine alone — `Lowline.Sqlite`, `InMemoryLowlineStore` — is enough for every pass. **To upgrade:** a
+  host that calls `AddIyuLowline<TContext, TRecord, TTuning>` changes nothing in its registration. A host with a store of its
+  own moves `ListScopesAsync` and `ListRecordIdsAsync` onto that store under the engine's names and drops the second
+  registration. Code that injected `ILowlineRecordIndex` injects `ILowlineStore`. Take `Iyu.Lowline.EntityFrameworkCore`
+  of the same release with it: an earlier one was built for the interface that is gone, and the host does not start on the pair.
+
 ## [0.57.0] - 2026-12-23
 
 An application on EF Core 11 also needs `Iyu.Lowline.EntityFrameworkCore` 0.65.4, which is versioned with the `Iyu.*` packages.

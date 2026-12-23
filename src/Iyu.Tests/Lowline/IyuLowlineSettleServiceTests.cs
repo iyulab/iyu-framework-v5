@@ -208,7 +208,7 @@ public sealed class IyuLowlineSettleServiceTests : IAsyncLifetime
     public async Task A_host_reads_how_the_answers_went_from_the_forms_it_already_has()
     {
         // The engine's aggregate needs no route of this package's: the host that wants to send it on injects the engine's
-        // forms (registered) and the record index (registered), asks each scope of a form, and decides where it goes.
+        // forms (registered) and the store (registered), asks each scope of a form, and decides where it goes.
         _hook.Save("r1", owner: "alice", space: "plant-a", customer: "acme", colour: "red");
         await Settle("order", "r1", null, Person("alice"));
         _hook.Save("r1", owner: "alice", space: "plant-a", customer: "acme", colour: "blue");
@@ -217,7 +217,7 @@ public sealed class IyuLowlineSettleServiceTests : IAsyncLifetime
         await Settle("order", "r2", null, Person("alice"));
 
         var forms = _provider.GetRequiredService<LowlineForms>();
-        var scopes = (await _provider.GetRequiredService<ILowlineRecordIndex>().ListScopesAsync()).Where(s => s.Form == "order").ToList();
+        var scopes = (await _provider.GetRequiredService<ILowlineStore>().ReadScopesAsync()).Where(s => s.Form == "order").ToList();
         var aggregate = await forms.AggregateAsync(Assert.Single(scopes));
 
         // Three lines in the store, two decisions: a record settled again is the same decision.

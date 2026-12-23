@@ -48,7 +48,7 @@ public sealed record IyuLowlineHistoryReport(int Learned, int Refused, IReadOnly
 public sealed class IyuLowlineHistoryService(
     IServiceScopeFactory scopes,
     LowlineForms forms,
-    ILowlineRecordIndex index,
+    ILowlineStore store,
     IOptions<IyuLowlineOptions> options,
     ILogger<IyuLowlineHistoryService> logger)
 {
@@ -112,7 +112,7 @@ public sealed class IyuLowlineHistoryService(
     {
         var turnedAway = _refused.GetOrAdd((scope.Form, scope.Space), _ => new ConcurrentDictionary<string, byte>());
 
-        var held = (await index.ListRecordIdsAsync(scope, cancellationToken)).ToHashSet(StringComparer.Ordinal);
+        var held = (await store.ReadRecordIdsAsync(scope, cancellationToken)).ToHashSet(StringComparer.Ordinal);
         var keys = await source.ListHistoryKeysAsync(scope.Space, cancellationToken);
         var next = keys
             .Where(id => !held.Contains(id) && !turnedAway.ContainsKey(id))

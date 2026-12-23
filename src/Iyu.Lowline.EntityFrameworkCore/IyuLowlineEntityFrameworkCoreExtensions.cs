@@ -16,9 +16,9 @@ public static class IyuLowlineEntityFrameworkCoreExtensions
     /// <typeparam name="TRecord">The entity of the table of settled records.</typeparam>
     /// <typeparam name="TTuning">The entity of the table of chosen thresholds.</typeparam>
     /// <remarks>
-    /// Registers <see cref="EFLowlineStore{TContext, TRecord, TTuning}"/> as the <see cref="ILowlineStore"/> and the
-    /// <see cref="ILowlineRecordIndex"/>, then everything <see cref="IyuLowlineServiceCollectionExtensions.AddIyuLowline"/>
-    /// registers. A host that keeps its records some other way calls that overload and registers its own two ports.
+    /// Registers <see cref="EFLowlineStore{TContext, TRecord, TTuning}"/> as the <see cref="ILowlineStore"/>, then
+    /// everything <see cref="IyuLowlineServiceCollectionExtensions.AddIyuLowline"/>
+    /// registers. A host that keeps its records some other way calls that overload and registers its own store.
     /// </remarks>
     public static IServiceCollection AddIyuLowline<TContext, TRecord, TTuning>(
         this IServiceCollection services,
@@ -32,7 +32,6 @@ public static class IyuLowlineEntityFrameworkCoreExtensions
 
         services.AddSingleton<EFLowlineStore<TContext, TRecord, TTuning>>();
         services.AddSingleton<ILowlineStore>(provider => provider.GetRequiredService<EFLowlineStore<TContext, TRecord, TTuning>>());
-        services.AddSingleton<ILowlineRecordIndex>(provider => provider.GetRequiredService<EFLowlineStore<TContext, TRecord, TTuning>>());
         return services.AddIyuLowline(configure);
     }
 }

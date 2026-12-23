@@ -39,7 +39,7 @@ Every module here runs on .NET 10 or later, and those that serve routes in an AS
 
 | Module | Needs | Storage |
 |---|---|---|
-| `Iyu.Lowline` | the values of a saved record, read by one hook per form | two ports, or `.EntityFrameworkCore` over your tables |
+| `Iyu.Lowline` | the values of a saved record, read by one hook per form | the engine's `ILowlineStore`, or `.EntityFrameworkCore` over your tables |
 | `Iyu.UBoard` | your rule for who may see and edit a board; OData sets to read | one port, or `.EntityFrameworkCore` |
 | `Iyu.Notifications` | who the users and roles are | ports, or `.EntityFrameworkCore` |
 | `Iyu.BulkImport` | what a row means and how it is written, one class per target | ports, or `.EntityFrameworkCore` |
@@ -54,9 +54,8 @@ An application built on another data layer can take these modules one at a time.
 references `Iyu.MainServer`. One adapter does — `Iyu.UBoard.MainServer`, which lists what a board can read from
 the host's OData model. Such a host leaves it out and describes its own sets through `IBoardSourceCatalog`.
 
-- **Without Entity Framework**, implement the module's storage ports. For `Iyu.Lowline` there are two: the engine's
-  `ILowlineStore`, and `ILowlineRecordIndex`. A store written for the engine alone — `Lowline.Sqlite` is one — supplies only
-  the first; the second is two methods, listing the scopes and the ids of a scope.
+- **Without Entity Framework**, implement the module's storage ports. For `Iyu.Lowline` that is the engine's
+  `ILowlineStore`; a store written for the engine alone — `Lowline.Sqlite` is one — is enough.
 - **Routes ask for a signed-in caller.** Name a policy that carries your application's authentication scheme, or a signed-in person
   is answered `401`.
 - **Do not wrap a module in a layer of your own** that repeats its options. The wrapper has to follow every release, and what

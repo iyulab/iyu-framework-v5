@@ -32,7 +32,7 @@ public sealed record IyuLowlineRecoveryReport(int Forgotten, IReadOnlyList<strin
 public sealed class IyuLowlineRecoveryService(
     IServiceScopeFactory scopes,
     LowlineForms forms,
-    ILowlineRecordIndex index,
+    ILowlineStore store,
     IOptions<IyuLowlineOptions> options,
     ILogger<IyuLowlineRecoveryService> logger)
 {
@@ -46,7 +46,7 @@ public sealed class IyuLowlineRecoveryService(
         var forgotten = 0;
         var skipped = new List<string>();
 
-        foreach (var scope in await index.ListScopesAsync(cancellationToken))
+        foreach (var scope in await store.ReadScopesAsync(cancellationToken))
         {
             // One scope that cannot be recovered - its hook throws, its source is unreachable - must not keep the others
             // from being recovered: the worker would meet the same scope first at every tick and never get past it.
@@ -77,7 +77,7 @@ public sealed class IyuLowlineRecoveryService(
         if (hook is null) return 0;
 
         // The ids first, the source keys after (see the remarks).
-        var held = await index.ListRecordIdsAsync(scope, cancellationToken);
+        var held = await store.ReadRecordIdsAsync(scope, cancellationToken);
         var keys = await hook.ListSourceKeysAsync(scope.Space, cancellationToken);
         if (keys is null) return 0;
 

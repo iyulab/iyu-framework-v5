@@ -251,8 +251,8 @@ needs which `Iyu.*` release» under «Upgrading» first.
 | `Iyu.Server.Chat` | `AddIyuChat` / `UseIyuChat` — bare-chat adapter |
 | `Iyu.VaultAI` | `AddVaultAIReports` / `UseVaultAIReports` — scheduled report generation; `AddVaultAIFolderChatbots` — keeps vault-ai chatbots in line with folders |
 | `Iyu.Report` | `AddIyuReport` — office-document template rendering via [DocuChef](https://github.com/iyulab/DocuChef); unrelated to `Iyu.VaultAI`'s scheduled reports, see below |
-| `Iyu.Lowline` | `AddIyuLowline` — runs the [Lowline](https://github.com/iyulab/lowline) engine in the host over two ports the host registers for keeping its records; assumes no storage technology (Alpine images: the engine carries a musl build, and this package's tests pass on an x64 Alpine image) |
-| `Iyu.Lowline.EntityFrameworkCore` | `AddIyuLowline<TContext, TRecord, TTuning>` — the two ports over the application's own Entity Framework tables. Reference it only if the records live in your `DbContext` |
+| `Iyu.Lowline` | `AddIyuLowline` — runs the [Lowline](https://github.com/iyulab/lowline) engine in the host over the `ILowlineStore` the host registers for keeping its records; assumes no storage technology (Alpine images: the engine carries a musl build, and this package's tests pass on an x64 Alpine image) |
+| `Iyu.Lowline.EntityFrameworkCore` | `AddIyuLowline<TContext, TRecord, TTuning>` — the store over the application's own Entity Framework tables. Reference it only if the records live in your `DbContext` |
 | `Iyu.BulkImport` | `AddIyuBulkImport` — host-neutral bulk import of tabular input: a template declared in code, typed conversion, value rules kept as data, staged rows with per-row issues a person can fix, and a job that commits in one step and reverts in one step, worked by a queue; assumes no storage technology and reads csv itself (see «Importing tables people fill in») |
 | `Iyu.BulkImport.Excel` | `StageExcelAsync` — one sheet of an `.xlsx` or `.xls` workbook into the staged table, typed cells turned into the text the template converts, bounded by the same limits (including what an `.xlsx` unpacks to) |
 | `Iyu.BulkImport.EntityFrameworkCore` | `AddIyuBulkImport<TContext>` — jobs, staged rows and the record of what a commit changed in tables the library ships (`ApplyIyuBulkImportTables`, or `UseIyuBulkImportTables` for a generated context), and commit and revert through the application's own `DbContext` in one transaction. Reference it only if the import lives in your `DbContext` |
@@ -2576,12 +2576,11 @@ builder.Services.AddIyuLowline<AppDbContext, LowlineRecord, LowlineTuning>(o =>
 ```
 
 **Which package.** `Iyu.Lowline` is the host layer — the routes, the services, the background passes. It assumes no storage
-technology: it asks the host to register the engine's `ILowlineStore` and an `ILowlineRecordIndex` (the scopes a store holds
-records for, and the ids a scope holds), and `AddIyuLowline(o => …)` over those two ports references neither Entity Framework
-Core nor `Iyu.Core`. `Iyu.Lowline.EntityFrameworkCore` supplies both ports over your own tables — reference it and add
-`using Iyu.Lowline.EntityFrameworkCore;` for the call above. A host that keeps its records some other way implements the two ports
-itself and calls the overload without type arguments; a host that registered neither, or only one, does not start (the message
-names which).
+technology: it asks the host to register the engine's `ILowlineStore`, and `AddIyuLowline(o => …)` over it references neither
+Entity Framework Core nor `Iyu.Core`. `Iyu.Lowline.EntityFrameworkCore` supplies the store over your own tables — reference it and add
+`using Iyu.Lowline.EntityFrameworkCore;` for the call above. A host that keeps its records some other way registers a store of
+its own, or one of the engine's (`Lowline.Sqlite`), and calls the overload without type arguments; a host that registered none
+does not start (the message says so).
 
 Nothing is registered until `AddIyuLowline` is called, and a host that calls it without defining a form does not
 start (the message names the setting, never a value). A `Lowline.ILowlineModel` already in the container is used to
@@ -2693,7 +2692,7 @@ public static class LowlineSample
 
 **What the sample's form definition is.** `orderFormDefinition` is the engine's JSON, for example `{"form":{"fields":[{"name":"colour","kind":"choice","choices":["red","blue"]}]}}`. A field's `kind` is one of `text`, `number`, `date`, `choice`, `flag` or `reference`; a form needs at least one field the engine can decide (a `choice`), or the engine refuses it and the host does not start.
 
-**Without Entity Framework.** The sample's two tables and the three type arguments are the Entity Framework Core package's answer to two ports. A host that keeps records elsewhere implements the ports itself, registers them in the container, and calls `AddIyuLowline(o => …)` without type arguments: `Lowline.ILowlineStore` (the engine's — read and add a scope's records, read and write its tuning, forget a record or everything settled before a date; a record settled again keeps every line) and `Iyu.Lowline.ILowlineRecordIndex` (`ListScopesAsync`, `ListRecordIdsAsync`). A host that registers neither, or only one of them, does not start, and the message names the missing port. `Lowline.InMemoryLowlineStore` is the engine's `ILowlineStore` for tests and for a host that learns afresh each run; the index is always the host's.
+**Without Entity Framework.** The sample's two tables and the three type arguments are the Entity Framework Core package's answer to one port. A host that keeps records elsewhere implements the port itself, registers it in the container, and calls `AddIyuLowline(o => …)` without type arguments: `Lowline.ILowlineStore` (the engine's — read and add a scope's records, read and write its tuning, list its scopes and a scope's record ids, forget a record or everything settled before a date; a record settled again keeps every line). A host that registers none does not start, and the message says so. The engine has two of its own: `Lowline.Sqlite` keeps the records in a file, and `Lowline.InMemoryLowlineStore` is for tests and for a host that learns afresh each run.
 
 **The tables are yours.** Declare them in your own schema and give the entities these interfaces:
 
@@ -2872,11 +2871,11 @@ counts of suggestions taken, corrected, rejected, typed over, checked and audite
 or record id in it (a record settled again is the same decision, counted in the cut of its first settlement). It sends
 nothing anywhere; whether to share it is the host's. There is no route for it here, because the audience is the host's call
 and the memory space names in a scope are the host's data: the engine's `LowlineForms` is registered, so a host that wants
-to send the aggregate on injects it with `ILowlineRecordIndex` and asks each scope of a form:
+to send the aggregate on injects it with `ILowlineStore` and asks each scope of a form:
 
 ```csharp
 var forms = services.GetRequiredService<LowlineForms>();
-var scopes = (await services.GetRequiredService<ILowlineRecordIndex>().ListScopesAsync()).Where(s => s.Form == "order");
+var scopes = (await services.GetRequiredService<ILowlineStore>().ReadScopesAsync()).Where(s => s.Form == "order");
 foreach (var scope in scopes)
 {
     LowlineAggregate aggregate = await forms.AggregateAsync(scope);   // { decisions, cuts: [{ week, form_version, usage }] }

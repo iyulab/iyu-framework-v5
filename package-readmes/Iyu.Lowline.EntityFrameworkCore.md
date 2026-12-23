@@ -1,6 +1,6 @@
 # Iyu.Lowline.EntityFrameworkCore
 
-Entity Framework Core store behind Iyu.Lowline's two ports, over the application's own DbContext tables; reference it only if the records live there.
+Entity Framework Core store behind Iyu.Lowline, over the application's own DbContext tables; reference it only if the records live there.
 
 ```
 dotnet add package Iyu.Lowline.EntityFrameworkCore

@@ -57,7 +57,7 @@ public sealed class IyuLowlineHistoryServiceTests : IAsyncLifetime
         _provider.GetRequiredService<IyuLowlineHistoryService>().RunOnceAsync();
 
     private async Task<IReadOnlyList<string>> HeldIds() =>
-        await _provider.GetRequiredService<ILowlineRecordIndex>().ListRecordIdsAsync(PlantA);
+        await _provider.GetRequiredService<ILowlineStore>().ReadRecordIdsAsync(PlantA);
 
     private async Task<bool> Suggests()
     {

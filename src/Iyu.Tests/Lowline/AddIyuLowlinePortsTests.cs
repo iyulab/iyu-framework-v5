@@ -11,7 +11,7 @@ using Xunit;
 namespace Iyu.Tests.Lowline;
 
 /// <summary>
-/// The host package assumes no storage technology: it asks for two ports and an Entity Framework host gets them from
+/// The host package assumes no storage technology: it asks for a store and an Entity Framework host gets one from
 /// the separate package. These tests hold both halves of that — a host with its own storage starts without any
 /// Entity Framework registration, and the host package's assembly does not reference what only the adapter uses.
 /// </summary>
@@ -19,16 +19,6 @@ public sealed class AddIyuLowlinePortsTests
 {
     private const string OrderForm =
         """{"form":{"fields":[{"name":"customer","kind":"choice","choices":["acme","globex"]},{"name":"colour","kind":"choice","choices":["red","blue"]}]}}""";
-
-    /// <summary>A host's own index: this one holds nothing, which is a valid answer to both questions.</summary>
-    private sealed class EmptyRecordIndex : ILowlineRecordIndex
-    {
-        public Task<IReadOnlyList<LowlineScope>> ListScopesAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<LowlineScope>>([]);
-
-        public Task<IReadOnlyList<string>> ListRecordIdsAsync(LowlineScope scope, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<string>>([]);
-    }
 
     private static WebApplicationBuilder Host()
     {
@@ -38,12 +28,11 @@ public sealed class AddIyuLowlinePortsTests
     }
 
     [Fact]
-    public async Task A_host_with_its_own_storage_starts_over_the_two_ports_it_registered()
+    public async Task A_host_with_its_own_storage_starts_over_the_store_it_registered()
     {
         var store = new InMemoryLowlineStore();
         var builder = Host();
         builder.Services.AddSingleton<ILowlineStore>(store);
-        builder.Services.AddSingleton<ILowlineRecordIndex, EmptyRecordIndex>();
         builder.Services.AddIyuLowline(o => o.Engine.Form("order", OrderForm));
         await using var app = builder.Build();
         await app.StartAsync();
@@ -60,22 +49,16 @@ public sealed class AddIyuLowlinePortsTests
         Assert.Equal(["r1"], (await store.ReadRecordsAsync(scope)).Select(r => r.Id));
     }
 
-    [Theory]
-    [InlineData(true, false, "ILowlineRecordIndex")]
-    [InlineData(false, true, "ILowlineStore")]
-    [InlineData(false, false, "ILowlineStore and ILowlineRecordIndex")]
-    public async Task A_host_that_registered_a_port_short_does_not_start_and_the_message_names_which(
-        bool withStore, bool withIndex, string missing)
+    [Fact]
+    public async Task A_host_that_registered_no_store_does_not_start_and_the_message_names_it()
     {
         var builder = Host();
-        if (withStore) builder.Services.AddSingleton<ILowlineStore>(new InMemoryLowlineStore());
-        if (withIndex) builder.Services.AddSingleton<ILowlineRecordIndex, EmptyRecordIndex>();
         builder.Services.AddIyuLowline(o => o.Engine.Form("order", OrderForm));
         await using var app = builder.Build();
 
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => app.StartAsync());
 
-        Assert.Contains($"register {missing}.", refusal.Message);
+        Assert.Contains("register ILowlineStore.", refusal.Message);
         Assert.Contains("Iyu.Lowline.EntityFrameworkCore", refusal.Message);
     }
 

@@ -33,7 +33,7 @@ namespace Iyu.Lowline.EntityFrameworkCore;
 /// first time it is used and says so, rather than letting every second save of an id fail on the database's key.
 /// </para>
 /// </remarks>
-public sealed class EFLowlineStore<TContext, TRecord, TTuning>(IServiceScopeFactory scopes) : ILowlineStore, ILowlineRecordIndex
+public sealed class EFLowlineStore<TContext, TRecord, TTuning>(IServiceScopeFactory scopes) : ILowlineStore
     where TContext : DbContext
     where TRecord : class, ILowlineRecordRow, new()
     where TTuning : class, ILowlineTuningRow, new()
@@ -45,7 +45,7 @@ public sealed class EFLowlineStore<TContext, TRecord, TTuning>(IServiceScopeFact
     private volatile bool _modelChecked;
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<LowlineScope>> ListScopesAsync(CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<LowlineScope>> ReadScopesAsync(CancellationToken cancellationToken = default)
     {
         await using var services = scopes.CreateAsyncScope();
         var db = services.ServiceProvider.GetRequiredService<TContext>();
@@ -58,7 +58,7 @@ public sealed class EFLowlineStore<TContext, TRecord, TTuning>(IServiceScopeFact
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<string>> ListRecordIdsAsync(LowlineScope scope, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<string>> ReadRecordIdsAsync(LowlineScope scope, CancellationToken cancellationToken = default)
     {
         await using var services = scopes.CreateAsyncScope();
         var db = services.ServiceProvider.GetRequiredService<TContext>();
