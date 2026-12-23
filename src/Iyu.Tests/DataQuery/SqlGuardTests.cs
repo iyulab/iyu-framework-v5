@@ -145,7 +145,7 @@ public sealed class SqlGuardTests
         Blocked("SELECT U&\"\\0073et_config\"('role','app',true)", SqlGuardCodes.ParseError);
         Blocked("SELECT U&'\\0041' FROM q_order", SqlGuardCodes.ParseError);
         Blocked("SELECT query_to_xml('select * from members', true, true, '')", SqlGuardCodes.FunctionNotAllowed);
-        Blocked("SELECT row_number() OVER (ORDER BY amount) FROM q_invoice", SqlGuardCodes.FunctionNotAllowed);
+        Blocked("SELECT ntile(4) OVER (ORDER BY amount) FROM q_invoice", SqlGuardCodes.FunctionNotAllowed);
     }
 
     [Fact]

@@ -13,8 +13,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `security_barrier`, and a plain view lets a statement's condition see the rows it filters out. New dependencies of this package:
   `Microsoft.Data.SqlClient` and `Microsoft.SqlServer.TransactSql.ScriptDom` (MIT).
 
+- `ISqlGuard.DialectNotes` — a line the prompt says about the SQL the guard reads. The SQL Server guard says there that `AVG` and `/`
+  of whole numbers drop the fraction: two models asked for an average number of days both got the truncated one without it.
+
 ### Changed
 
+- The guards' default functions include ranking and neighbouring rows: `row_number`, `rank`, `dense_rank`, `lag`, `lead`,
+  `first_value`, `last_value`. «The largest order of each team» and «change from last month» were refused before.
 - `DataQueryPeriod.IsUsedBy` also reads a day written `'yyyyMMdd'`, the form T-SQL is often written with.
 
 - **Breaking:** `PostgreSqlGuard` and `PostgreSqlGuardOptions` moved to the `Iyu.DataQuery.PostgreSql` package and namespace, so that

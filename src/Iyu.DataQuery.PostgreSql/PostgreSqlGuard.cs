@@ -10,6 +10,7 @@ public sealed class PostgreSqlGuardOptions
     {
         "count", "sum", "avg", "min", "max", "round", "coalesce", "nullif", "greatest", "least", "abs", "ceil", "floor",
         "date_trunc", "to_char", "extract", "date_part", "lower", "upper", "length", "concat", "substring", "trim", "string_agg", "now", "current_date",
+        "row_number", "rank", "dense_rank", "lag", "lead", "first_value", "last_value",
     };
 
     /// <summary>Every view a statement may name (the registry), by the name the engine folds it to. Which of them one caller may read is given per check.</summary>

@@ -13,6 +13,7 @@ public sealed class SqlServerGuardOptions
         "year", "month", "day", "datepart", "datename", "dateadd", "datediff", "datetrunc", "datefromparts", "eomonth", "format",
         "lower", "upper", "len", "concat", "substring", "left", "right", "trim", "ltrim", "rtrim", "string_agg",
         "getdate", "sysdatetime", "current_timestamp",
+        "row_number", "rank", "dense_rank", "lag", "lead", "first_value", "last_value",
     };
 
     /// <summary>Every view a statement may name (the registry), by its name without a schema. Which of them one caller may read is given per check.</summary>
@@ -101,6 +102,10 @@ public sealed class SqlServerGuard : ISqlGuard
 
     /// <inheritdoc/>
     public string Dialect => "SQL Server (T-SQL)";
+
+    /// <inheritdoc/>
+    public string? DialectNotes =>
+        "In T-SQL, AVG and / of whole numbers drop the fraction: write AVG(1.0 * x) and 1.0 * a / b.";
 
     /// <inheritdoc />
     public SqlGuardResult Check(string sql, IReadOnlyCollection<string> allowedViews)

@@ -41,6 +41,8 @@ public sealed class SqlServerGuardTests
     [InlineData("SELECT 'DROP TABLE staff; SELECT * FROM staff' AS note FROM q_order")]
     [InlineData("SELECT TRIM(BOTH ' ' FROM a), DATETRUNC(month, d) FROM q_order")]
     [InlineData("WITH n AS (SELECT 1 i UNION ALL SELECT i + 1 FROM n WHERE i < 12) SELECT n.i, COUNT(o.a) c FROM n LEFT JOIN q_order o ON MONTH(o.d) = n.i GROUP BY n.i")]
+    [InlineData("SELECT dept, no FROM (SELECT dept, no, ROW_NUMBER() OVER (PARTITION BY dept ORDER BY amount DESC) rn FROM q_order) x WHERE rn = 1")]
+    [InlineData("SELECT m, s - LAG(s) OVER (ORDER BY m) FROM (SELECT MONTH(d) m, SUM(amount) s FROM q_order GROUP BY MONTH(d)) x")]
     [InlineData("SELECT Amount FROM Q_ORDER")]
     public void What_an_aggregate_question_needs_passes(string sql)
     {
@@ -147,7 +149,8 @@ public sealed class SqlServerGuardTests
     public void The_host_sets_the_functions_and_a_mismatched_view_list_is_its_own_mistake()
     {
         Assert.Equal(SqlGuardCodes.FunctionNotAllowed, Make(o => o.Functions.Clear()).Check("SELECT IIF(1 = 1, 1, 2)", []).Code);
-        Assert.True(Make(o => o.Functions.Add("LAG")).Check("SELECT LAG(a) OVER (ORDER BY d) FROM q_order", Allowed).Ok);
+        Assert.False(Guard.Check("SELECT NTILE(4) OVER (ORDER BY d) FROM q_order", Allowed).Ok);
+        Assert.True(Make(o => o.Functions.Add("NTILE")).Check("SELECT NTILE(4) OVER (ORDER BY d) FROM q_order", Allowed).Ok);
         Assert.Equal(SqlGuardCodes.TableNotAllowed, Make(o => o.ViewPrefix = null).Check("SELECT * FROM q_made_up", Allowed).Code);
         Assert.Throws<ArgumentException>(() => Guard.Check("SELECT 1", ["q_elsewhere"]));
     }

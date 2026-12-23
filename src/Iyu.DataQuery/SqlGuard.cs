@@ -50,6 +50,10 @@ public interface ISqlGuard
     /// <summary>The SQL the guard reads, as a model knows it by name («PostgreSQL», «T-SQL»): the statement is asked for in it.</summary>
     string Dialect { get; }
 
+    /// <summary>What a model has to be told about that SQL to get a right answer and not only a statement that runs — one line of the
+    /// prompt; <c>null</c> when there is nothing.</summary>
+    string? DialectNotes => null;
+
     /// <summary>Checks one statement against the views the caller may read.</summary>
     /// <param name="sql">The statement as the model wrote it.</param>
     /// <param name="allowedViews">The registered views this caller may read — every one of them registered with the guard.</param>

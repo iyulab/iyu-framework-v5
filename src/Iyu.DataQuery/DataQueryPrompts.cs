@@ -11,7 +11,9 @@ namespace Iyu.DataQuery;
 /// <param name="Today">The date the question is asked on, in the host's time zone.</param>
 /// <param name="Period">The period the question names, as the application's <see cref="IDataQueryPeriodReader"/> read it; <c>null</c> when none.</param>
 /// <param name="Dialect">The SQL to write, from the guard that will read it (<see cref="ISqlGuard.Dialect"/>).</param>
-public sealed record DataQueryContext(string Question, IReadOnlyList<DataView> Views, DateOnly Today, DataQueryPeriod? Period = null, string Dialect = "SQL");
+/// <param name="DialectNotes">What to know about that SQL (<see cref="ISqlGuard.DialectNotes"/>); <c>null</c> when nothing.</param>
+public sealed record DataQueryContext(string Question, IReadOnlyList<DataView> Views, DateOnly Today, DataQueryPeriod? Period = null, string Dialect = "SQL",
+    string? DialectNotes = null);
 
 /// <summary>
 /// The words the flow says to the model. The defaults are plain English and name no domain; an application overrides what it needs — its
@@ -33,6 +35,7 @@ public class DataQueryPrompts
         var sb = new StringBuilder();
         sb.AppendLine(CultureInfo.InvariantCulture, $"Write one {context.Dialect} SELECT statement that answers the user's question, using only the views below.");
         sb.AppendLine("Rules: one statement; SELECT or WITH only; only the views listed; aggregate functions, rounding, dates and text functions only; no schema names.");
+        if (context.DialectNotes is { } notes) sb.AppendLine(notes);
         sb.AppendLine(CultureInfo.InvariantCulture, $"Today is {context.Today:yyyy-MM-dd}. Write coded columns with their codes, not their labels.");
         if (context.Period is { } period)
             sb.AppendLine(CultureInfo.InvariantCulture, $"The question's period is {period.From:yyyy-MM-dd} to {period.To:yyyy-MM-dd}, both days included; filter by these dates.");

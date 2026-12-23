@@ -181,7 +181,7 @@ public sealed class DataQueryService(
         DataQueryOptions settings, IProgress<DataQueryStage>? progress, bool maySplit, CancellationToken cancellationToken)
     {
         var today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
-        var context = new DataQueryContext(question, views, today, periods.Read(question, today), guard.Dialect);
+        var context = new DataQueryContext(question, views, today, periods.Read(question, today), guard.Dialect, guard.DialectNotes);
 
         // A question the application says asks several things is split before anything else; a split that finds one thing leaves it whole.
         if (maySplit && prompts.LooksCompound(question))
