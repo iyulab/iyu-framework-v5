@@ -102,8 +102,8 @@ public static class SqlServerDataQuerySetup
         command.Parameters.AddWithValue("@views", views);
     }
 
-    // The catalog says what a view reads and not what it does with it. A WHERE, a join or a TOP in the view's own SELECT filters where a
-    // statement's condition can still see the rows, so the definition of a view that filters has to be its columns from the function.
+    // The catalog says what a view reads and not what it does with it. A WHERE, a join, a TOP or a nested query in the view's own SELECT
+    // reads or filters where a statement's condition can still see the rows, so the definition of a view that filters has to be its columns from the function.
     private const string Definitions =
         "SELECT r.name, OBJECT_DEFINITION(r.id) FROM registered r WHERE r.id IS NOT NULL AND r.unfiltered = 0";
 
@@ -120,9 +120,24 @@ public static class SqlServerDataQuerySetup
         {
             WhereClause: null, HavingClause: null, TopRowFilter: null, OffsetClause: null,
             FromClause.TableReferences: [SchemaObjectFunctionTableReference],
-        } };
+        } } && Queries.In(body) == 1;
         if (PassesThrough.Count < 1000) PassesThrough[definition] = passes;   // a host has few views; one that rewrites them for ever is parsed each time
         return passes;
+    }
+
+    // Every nested query - in the select list, a CASE, an IN, the function's own arguments - is one more of these.
+    private sealed class Queries : TSqlFragmentVisitor
+    {
+        private int _count;
+
+        public static int In(TSqlFragment body)
+        {
+            var queries = new Queries();
+            body.Accept(queries);
+            return queries._count;
+        }
+
+        public override void Visit(QuerySpecification node) => _count++;
     }
 
     /// <summary>The registered views that filter in their own SELECT, by name.</summary>

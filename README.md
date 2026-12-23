@@ -3333,7 +3333,7 @@ var answer = await dataQuery.AskAsync("Spending by category last month?", user, 
   statement can turn it back. SQL Server has no `security_barrier`: it may work out a statement's condition on rows a view then filters
   out, and the error text of a failed conversion quotes the value. So a view that filters reads a **multi-statement function**, which
   hands over only the rows it kept — every filter belongs in the function, and the view's own `SELECT` holds its
-  columns and no `WHERE`, join or `TOP`; the scope comes from `iyu_dataquery_scope` (one row, a JSON text column `s`):
+  columns and no `WHERE`, join, `TOP` or nested query; the scope comes from `iyu_dataquery_scope` (one row, a JSON text column `s`):
 
   ```sql
   CREATE FUNCTION orders_in_scope() RETURNS @rows TABLE (id int, amount decimal(18, 2), placed date) AS

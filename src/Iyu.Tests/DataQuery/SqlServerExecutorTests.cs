@@ -461,6 +461,10 @@ public sealed class SqlServerExecutorTests(SqlServerDatabase db) : IClassFixture
     [InlineData("CREATE VIEW v AS SELECT id FROM dbo.t", false)]
     [InlineData("not a view", false)]
     [InlineData(null, false)]
+    [InlineData("CREATE VIEW q AS SELECT f.id, (SELECT c.name FROM dbo.customer c WHERE c.id = f.id AND c.dept = 'A') AS customer FROM dbo.f() f", false)]
+    [InlineData("CREATE VIEW q AS SELECT f.id, CASE WHEN EXISTS (SELECT 1 FROM dbo.scope s WHERE s.dept = f.dept) THEN f.amount END AS amount FROM dbo.f() f", false)]
+    [InlineData("CREATE VIEW q AS SELECT f.id, IIF(f.dept IN (SELECT s.dept FROM dbo.scope s), f.amount, NULL) AS amount FROM dbo.f() f", false)]
+    [InlineData("CREATE VIEW q AS SELECT f.id FROM dbo.f((SELECT TOP 1 s.dept FROM dbo.scope s)) f", false)]
     public void A_view_that_filters_hands_on_what_its_function_returns_and_filters_nothing_itself(string? definition, bool handsOn) =>
         Assert.Equal(handsOn, SqlServerDataQuerySetup.OnlyHandsOn(definition));
 
