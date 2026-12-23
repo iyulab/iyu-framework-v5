@@ -6,6 +6,12 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `Iyu.UBoard.EntityFrameworkCore`: a host on EF Core 11 whose board tables are keyed on a column of their own, with a unique index over
+  the pair, starts. The start check failed there with a `MissingMethodException`, because EF Core 11 changed the type
+  `IIndex.Properties` returns.
+
 ## [0.4.1] - 2026-12-20
 
 ### Fixed

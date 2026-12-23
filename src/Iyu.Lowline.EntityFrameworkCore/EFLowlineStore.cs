@@ -1,4 +1,5 @@
 using Iyu.Core.Lowline;
+using Iyu.Shared;
 using Lowline;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -222,12 +223,12 @@ public sealed class EFLowlineStore<TContext, TRecord, TTuning>(IServiceScopeFact
             ?? throw new InvalidOperationException(
                 $"{typeof(TRecord).Name} is not part of the model of {typeof(TContext).Name}, so the Lowline store has no table to keep records in.");
 
-        static bool OnlyIdentity(IEnumerable<Microsoft.EntityFrameworkCore.Metadata.IProperty> properties) =>
+        static bool OnlyIdentity(IEnumerable<Microsoft.EntityFrameworkCore.Metadata.IReadOnlyPropertyBase> properties) =>
             properties.All(p => p.Name is nameof(ILowlineRecordRow.Form) or nameof(ILowlineRecordRow.Space) or nameof(ILowlineRecordRow.RecordId));
 
-        var tooStrict = entity.GetKeys().Where(k => OnlyIdentity(k.Properties)).Select(k => k.Properties)
-            .Concat(entity.GetIndexes().Where(i => i.IsUnique && OnlyIdentity(i.Properties)).Select(i => i.Properties))
-            .FirstOrDefault();
+        var tooStrict = entity.GetKeys().Select(k => (IReadOnlyList<Microsoft.EntityFrameworkCore.Metadata.IReadOnlyPropertyBase>)k.Properties)
+            .Concat(entity.GetIndexes().Where(i => i.IsUnique).Select(IndexColumns.Of))
+            .FirstOrDefault(OnlyIdentity);
         if (tooStrict is not null)
         {
             throw new InvalidOperationException(

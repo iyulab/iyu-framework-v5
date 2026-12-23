@@ -32,7 +32,7 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.MainServer`, `Iyu.Server.GraphQL`.
+**Packages affected:** `Iyu.Data`, `Iyu.MainServer`, `Iyu.Server.GraphQL`.
 
 ### Added
 
@@ -44,6 +44,12 @@ onward; earlier entries state the same consequence in prose where it applies.
 ### Changed
 
 - `Iyu.Server.GraphQL` needs HotChocolate 16.8.3.
+
+### Fixed
+
+- **`Iyu.Data`: a host on EF Core 11 that registers the change feed starts.** EF Core 11 changed the type `IIndex.Properties`
+  returns, so the start check of `AddIyuChangeFeed` failed there with a `MissingMethodException`. The packages still target
+  .NET 10; an application on .NET 11 and EF Core 11 can use them.
 
 ### Documentation
 

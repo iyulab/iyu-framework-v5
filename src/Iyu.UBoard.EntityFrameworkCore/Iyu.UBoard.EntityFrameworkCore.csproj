@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\ModelTables.cs" Link="Shared\ModelTables.cs" />
+    <Compile Include="..\Shared\IndexColumns.cs" Link="Shared\IndexColumns.cs" />
   </ItemGroup>
 
   <ItemGroup>

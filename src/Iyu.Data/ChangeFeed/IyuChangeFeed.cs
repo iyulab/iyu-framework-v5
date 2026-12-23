@@ -1,6 +1,7 @@
 using System.Buffers.Text;
 using System.Globalization;
 using System.Text;
+using Iyu.Shared;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -247,9 +248,9 @@ internal static class ChangeFeedModel
             if (seq.ValueGenerated != ValueGenerated.OnAddOrUpdate)
                 problems.Add($"map {name}.Seq as computed by the database ([DatabaseGenerated(DatabaseGeneratedOption.Computed)])");
 
-            var indexed = record.GetIndexes().Any(i =>
-                i.Properties[0] == seq
-                || (i.Properties.Count > 1 && i.Properties[0].Name == nameof(IIyuChangeRecord.Dataset) && i.Properties[1] == seq));
+            var indexed = record.GetIndexes().Select(IndexColumns.Of).Any(columns =>
+                columns[0] == seq
+                || (columns.Count > 1 && columns[0].Name == nameof(IIyuChangeRecord.Dataset) && columns[1] == seq));
             if (!indexed)
                 problems.Add($"index {name}.Seq (alone, or after Dataset), or every read scans the whole record");
         }

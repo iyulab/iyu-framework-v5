@@ -18,4 +18,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Iyu.Tests" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\IndexColumns.cs" Link="Shared\IndexColumns.cs" />
+  </ItemGroup>
+
 </Project>
