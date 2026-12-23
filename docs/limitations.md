@@ -128,7 +128,7 @@ understood. A question that is not clearly a new subject may be given a conditio
 
 ## Questions about data (`Iyu.DataQuery`, `Iyu.DataQuery.PostgreSql`)
 
-**PostgreSQL only** — the guard and the prompt are PostgreSQL's, and there is no executor for another database.
+**PostgreSQL only** — there is no guard and no executor for another database.
 
 | Option (`PostgreSqlDataQueryOptions`) | Default | Past it |
 |---|---|---|

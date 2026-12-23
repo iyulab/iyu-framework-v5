@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `PostgreSqlGuard` and `PostgreSqlGuardOptions` moved to the `Iyu.DataQuery.PostgreSql` package and namespace, so that
+  `Iyu.DataQuery` holds nothing of one database. A file that calls `AddIyuDataQueryPostgreSql` already has the `using`; one that names
+  the guard without it adds `using Iyu.DataQuery.PostgreSql;`, and a project that uses the guard alone references that package.
+- **Breaking:** `ISqlGuard` has a `Dialect`: the name of the SQL it reads, which the prompt asks the model for. A guard of the
+  application's own adds it; with `PostgreSqlGuard` the prompt is what it was. `DataQueryContext.Dialect` carries it to a
+  `DataQueryPrompts` that writes its own instructions.
+
 ## [0.6.2] - 2026-12-23
 
 ### Fixed

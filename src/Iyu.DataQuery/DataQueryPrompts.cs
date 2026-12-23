@@ -10,7 +10,8 @@ namespace Iyu.DataQuery;
 /// <param name="Views">The views this caller may query.</param>
 /// <param name="Today">The date the question is asked on, in the host's time zone.</param>
 /// <param name="Period">The period the question names, as the application's <see cref="IDataQueryPeriodReader"/> read it; <c>null</c> when none.</param>
-public sealed record DataQueryContext(string Question, IReadOnlyList<DataView> Views, DateOnly Today, DataQueryPeriod? Period = null);
+/// <param name="Dialect">The SQL to write, from the guard that will read it (<see cref="ISqlGuard.Dialect"/>).</param>
+public sealed record DataQueryContext(string Question, IReadOnlyList<DataView> Views, DateOnly Today, DataQueryPeriod? Period = null, string Dialect = "SQL");
 
 /// <summary>
 /// The words the flow says to the model. The defaults are plain English and name no domain; an application overrides what it needs — its
@@ -30,7 +31,7 @@ public class DataQueryPrompts
     {
         ArgumentNullException.ThrowIfNull(context);
         var sb = new StringBuilder();
-        sb.AppendLine("Write one PostgreSQL SELECT statement that answers the user's question, using only the views below.");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Write one {context.Dialect} SELECT statement that answers the user's question, using only the views below.");
         sb.AppendLine("Rules: one statement; SELECT or WITH only; only the views listed; aggregate functions, rounding, dates and text functions only; no schema names.");
         sb.AppendLine(CultureInfo.InvariantCulture, $"Today is {context.Today:yyyy-MM-dd}. Write coded columns with their codes, not their labels.");
         if (context.Period is { } period)

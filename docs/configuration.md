@@ -83,8 +83,8 @@ bind a section onto them itself (`services.AddOptions<T>().Bind(section)`); the 
 | `Iyu.AI.Conversations.DocumentQuery` | `DocumentQueryEngineOptions` |
 | `Iyu.BulkImport` | `IyuBulkImportOptions` † |
 | `Iyu.Data` | `IyuChangeFeedOptions` |
-| `Iyu.DataQuery` | `DataQueryOptions` †, `PostgreSqlGuardOptions` |
-| `Iyu.DataQuery.PostgreSql` | `PostgreSqlDataQueryOptions` |
+| `Iyu.DataQuery` | `DataQueryOptions` † |
+| `Iyu.DataQuery.PostgreSql` | `PostgreSqlDataQueryOptions`, `PostgreSqlGuardOptions` |
 | `Iyu.DocConvert` | `GotenbergOptions` |
 | `Iyu.DocumentQuery` | `DocumentQueryOptions` †, `DocumentChunkingOptions` |
 | `Iyu.DocumentQuery.FluxIndex` | `FluxIndexDocumentQueryOptions` |

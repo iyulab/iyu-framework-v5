@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Iyu.DataQuery;
+namespace Iyu.DataQuery.PostgreSql;
 
 /// <summary>What <see cref="PostgreSqlGuard"/> lets through.</summary>
 public sealed class PostgreSqlGuardOptions
@@ -43,6 +43,9 @@ public sealed class PostgreSqlGuardOptions
 /// </remarks>
 public sealed class PostgreSqlGuard : ISqlGuard
 {
+    /// <inheritdoc/>
+    public string Dialect => "PostgreSQL";
+
     private enum Kind { Ident, Number, Param, Str, Op, LParen, RParen, Comma, Semi, Dot }
 
     private sealed record Token(Kind Kind, string Text, bool Quoted = false);

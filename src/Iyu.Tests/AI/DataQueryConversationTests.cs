@@ -5,6 +5,7 @@ using Iyu.AI;
 using Iyu.AI.Conversations;
 using Iyu.AI.Conversations.DataQuery;
 using Iyu.DataQuery;
+using Iyu.DataQuery.PostgreSql;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;

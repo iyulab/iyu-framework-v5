@@ -123,7 +123,7 @@ public class ConsumerRegistrationPrecedenceTests
                 .AddIyuAIConversations<Iyu.Tests.AI.ConversationDb, Iyu.Tests.AI.ConversationEntity, Iyu.Tests.AI.ConversationTurnEntity>(s),
             ["AddIyuDataQuery"] = s => Iyu.DataQuery.IyuDataQueryServiceCollectionExtensions.AddIyuDataQuery(s),
             ["AddIyuDataQueryPostgreSql"] = s => Iyu.DataQuery.PostgreSql.IyuDataQueryPostgreSqlServiceCollectionExtensions.AddIyuDataQueryPostgreSql(s,
-                new Iyu.DataQuery.PostgreSqlGuardOptions(), o => { o.ConnectionString = "Host=localhost"; o.ReaderPassword = "p"; }),
+                new Iyu.DataQuery.PostgreSql.PostgreSqlGuardOptions(), o => { o.ConnectionString = "Host=localhost"; o.ReaderPassword = "p"; }),
             ["AddIyuDocumentQuery"] = s => Iyu.DocumentQuery.IyuDocumentQueryServiceCollectionExtensions
                 .AddIyuDocumentQuery<Iyu.Tests.DocumentQuery.MemoryDocumentSource>(s),
             ["AddIyuDocumentQueryFluxIndex"] = s => Iyu.DocumentQuery.FluxIndex.IyuDocumentQueryFluxIndexServiceCollectionExtensions

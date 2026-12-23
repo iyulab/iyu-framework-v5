@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Iyu.AI;
 using Iyu.DataQuery;
+using Iyu.DataQuery.PostgreSql;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -545,6 +546,24 @@ public sealed class DataQueryServiceTests
         h.Results.Enqueue(Rows());
         var service = h.Build(more: s => s.AddSingleton<DataQueryPrompts, Plainer>());
         Assert.Equal("Nothing.", (await service.AskAsync("Trips?", Caller)).Text);
+    }
+
+    [Theory]
+    [InlineData(null, "Write one PostgreSQL SELECT statement")]
+    [InlineData("T-SQL", "Write one T-SQL SELECT statement")]
+    public async Task The_statement_is_asked_for_in_the_sql_the_guard_reads(string? dialect, string asked)
+    {
+        var h = new Harness();
+        h.SqlReplies.Enqueue("CANNOT_ANSWER");
+        await h.Build(more: s => { if (dialect is not null) s.AddSingleton<ISqlGuard>(new Reading(dialect)); }).AskAsync("Trips?", Caller);
+        Assert.StartsWith(asked, h.Turns[0].Messages[0].Text);
+    }
+
+    private sealed class Reading(string dialect) : ISqlGuard
+    {
+        public string Dialect => dialect;
+
+        public SqlGuardResult Check(string sql, IReadOnlyCollection<string> allowedViews) => new(true, null, null, [], []);
     }
 
     [Fact]

@@ -47,6 +47,9 @@ public static class SqlGuardCodes
 /// </summary>
 public interface ISqlGuard
 {
+    /// <summary>The SQL the guard reads, as a model knows it by name («PostgreSQL», «T-SQL»): the statement is asked for in it.</summary>
+    string Dialect { get; }
+
     /// <summary>Checks one statement against the views the caller may read.</summary>
     /// <param name="sql">The statement as the model wrote it.</param>
     /// <param name="allowedViews">The registered views this caller may read — every one of them registered with the guard.</param>
