@@ -60,6 +60,19 @@ internal sealed class MemoryJobStore : IImportJobStore
             return Task.FromResult<IReadOnlyList<ImportEffect>>(Effects.GetValueOrDefault(jobId)?.ToList() ?? []);
     }
 
+    public async IAsyncEnumerable<ImportIssueEntry> IssuesAsync(
+        ImportIssueQuery query, ImportIssuePosition? after = null,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await Task.CompletedTask;
+        var entries = Jobs.Values.Where(j => query.States.Contains(j.State)).OrderBy(j => j.CreatedAt).ThenBy(j => j.Id, StringComparer.Ordinal)
+            .SelectMany(j => j.JobIssues.Select((x, i) => new ImportIssueEntry(j, x, null, new(j.CreatedAt, j.Id, 0, i)))
+                .Concat(Rows[j.Id].SelectMany(r => r.Issues.Select((x, i) => new ImportIssueEntry(j, x, r.Raw, new(j.CreatedAt, j.Id, r.Number, i))))))
+            .ToList();
+        foreach (var entry in entries.Skip(after is null ? 0 : entries.FindIndex(e => e.Position == after) + 1))
+            yield return entry;
+    }
+
     public Task<bool> TryUpdateAsync(ImportJob job, long expectedVersion, IReadOnlyList<ImportRow>? rows = null, CancellationToken cancellationToken = default)
     {
         lock (_gate)

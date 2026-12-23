@@ -24,7 +24,7 @@ public interface IImportTarget
     /// <summary>
     /// The issues the data finds in the rows. Called with the rows that converted cleanly, after every staging and every edit.
     /// Writes nothing. An issue with row 0 is about the input as a whole and stays on the job until the next validation.
-    /// An error a person may let through says so with <see cref="ImportIssue.Approvable"/>. The approval is kept by the import and
+    /// An error a person may let through, or a warning somebody has to have looked at, says so with <see cref="ImportIssue.Approvable"/>. The approval is kept by the import and
     /// found again by what the issue says, so its message should change only when what a person has to judge changes.
     /// </summary>
     /// <param name="context">The job and template.</param>
@@ -89,6 +89,21 @@ public interface IImportJobStore
     /// <param name="jobId">The job.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     Task<IReadOnlyList<ImportRow>> RowsAsync(string jobId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The issues of the jobs <paramref name="query"/> asks for, oldest job first (by <see cref="ImportJob.CreatedAt"/>, then id): the job's
+    /// own issues, then its rows' by number, each in the order it is kept. Read as it is consumed, so a caller that stops early has not
+    /// paid for the rest.
+    /// </summary>
+    /// <remarks>
+    /// The jobs have to be the right ones (<see cref="ImportIssueQuery.States"/>, <see cref="ImportIssueQuery.TemplateKey"/>,
+    /// <see cref="ImportIssueQuery.CreatedBy"/>). The rest of the query may be used to read less; the caller applies it again.
+    /// </remarks>
+    /// <param name="query">What is asked.</param>
+    /// <param name="after">The place to go on after; null from the start.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    IAsyncEnumerable<ImportIssueEntry> IssuesAsync(
+        ImportIssueQuery query, ImportIssuePosition? after = null, CancellationToken cancellationToken = default);
 
     /// <summary>The effects the job's commit recorded, in the order they were written.</summary>
     /// <param name="jobId">The job.</param>
@@ -253,4 +268,25 @@ public interface IImportRuleSource
     /// <param name="templateKey">The template.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     Task<IReadOnlyList<ImportValueRule>> RulesAsync(string templateKey, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Reads the written forms the conversion does not know — a date as «2026년 10월 13일», an amount as «₩1,200» or «(1,200)». Optional:
+/// without it a cell is read in the forms <see cref="ImportValueKind"/> lists.
+/// </summary>
+/// <remarks>
+/// It rewrites text and does not convert: what it returns goes through the same conversion as any cell, so a column's values keep
+/// the type of its <see cref="ImportColumn.Kind"/> and what does not convert is an issue as before. It is asked for every cell
+/// that is not empty, after the value rules, at every staging, edit and validation — so it is quick, gives the same answer for
+/// the same text and does not throw.
+/// </remarks>
+public interface IImportValueReader
+{
+    /// <summary>
+    /// The cell in a form the conversion reads (<c>2026-10-13</c>, <c>-1200</c>), or null to leave the text as it is.
+    /// </summary>
+    /// <param name="template">The template.</param>
+    /// <param name="column">The column; its <see cref="ImportColumn.Kind"/> says what the text has to become.</param>
+    /// <param name="text">The cell's text, trimmed, after the value rules; never empty.</param>
+    string? Read(ImportTemplate template, ImportColumn column, string text);
 }

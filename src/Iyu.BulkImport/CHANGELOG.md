@@ -12,6 +12,23 @@ move theirs. The other `Iyu.*` packages share one number among themselves (see t
 
 ## [Unreleased]
 
+Raise the three packages together. The tables do not change.
+
+### Added
+
+- **Written forms of the application's own**: an optional `IImportValueReader` rewrites a cell the conversion does not know («2026년 10월 13일»,
+  «₩1,200», «(1,200)») into a form it does, before it is converted. The columns keep their types.
+- **The issues of many jobs in one list**: `IssuesAsync(query, take, after)` pages through the issues of the jobs not committed yet — by template,
+  uploader, code, severity, column, cell text or approval — each with its job and the text of its row. `IssueGroupsAsync(query)` counts them by
+  the cell's text, for what one value rule or one new record would settle at once. Jobs stored by an earlier version are listed too.
+- **Approving a warning**: `ApproveAsync` takes a warning the target marks `Approvable`, and who, when and why stay on it as on an error. It changes
+  nothing about the commit.
+
+### Changed
+
+- **Breaking** (a store of your own): `IImportJobStore` has `IssuesAsync`.
+- 🔇 no build-time signal: a target that already marked a warning `Approvable` had its approval refused with `not_approvable`; it is accepted now.
+
 ## [0.5.0] - 2026-12-23
 
 ### Added

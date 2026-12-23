@@ -134,6 +134,36 @@ public class ImportApprovalTests
     }
 
     [Fact]
+    public async Task A_warning_somebody_has_to_have_looked_at_is_approved_like_an_error_and_never_stood_in_the_way()
+    {
+        _target.Validation = new(2, "name", ImportIssueSeverity.Warning, "unusual", "Ten times the usual.") { Approvable = true };
+        var id = await Validated(["A", "Apple"]);
+        Assert.True((await Job(id)).CanCommit);
+        Assert.Single((await _service.IssuesAsync(new() { Severity = ImportIssueSeverity.Warning, Approved = false })).Items);
+
+        Assert.True((await _service.ApproveAsync(id, await Issues(id), "Seen, a large order", "lee")).Accepted);
+
+        Assert.Equal(new ImportApproval("lee", Now, "Seen, a large order"), Assert.Single(await Issues(id)).Approval);
+        Assert.Empty((await _service.IssuesAsync(new() { Severity = ImportIssueSeverity.Warning, Approved = false })).Items);
+        Assert.True((await Job(id)).CanCommit);
+        await _service.RevalidateAsync(id);
+        await Drain();
+        Assert.NotNull(Assert.Single(await Issues(id)).Approval);
+
+        Assert.True((await _service.WithdrawApprovalAsync(id, await Issues(id))).Accepted);
+        Assert.True((await _service.CommitAsync(id)).Accepted);
+    }
+
+    [Fact]
+    public async Task A_warning_the_target_does_not_offer_cannot_be_approved()
+    {
+        _target.Validation = new(2, "name", ImportIssueSeverity.Warning, "unusual", "Ten times the usual.");
+        var id = await Validated(["A", "Apple"]);
+
+        Assert.Equal(ImportRefusalCodes.NotApprovable, (await _service.ApproveAsync(id, await Issues(id), "Seen")).Refusal);
+    }
+
+    [Fact]
     public async Task An_approval_the_target_sets_itself_is_dropped()
     {
         _target.SelfApproval = new("target", Now, "Says so itself");

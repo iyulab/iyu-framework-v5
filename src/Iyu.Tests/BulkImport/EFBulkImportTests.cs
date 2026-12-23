@@ -84,7 +84,7 @@ internal sealed class ItemsTarget(ImportTestDb db) : IImportTarget
         var codes = rows.Select(r => r.Get<string>("code")!).ToList();
         var stamped = await db.Stamped.Where(s => codes.Contains(s.Code)).Select(s => s.Code).ToListAsync(cancellationToken);
         return rows.Where(r => stamped.Contains(r.Get<string>("code")!))
-            .Select(r => new ImportIssue(r.Number, "code", ImportIssueSeverity.Warning, "stamped", "Also a stamped item."))
+            .Select(r => new ImportIssue(r.Number, "code", ImportIssueSeverity.Warning, "stamped", "Also a stamped item.") { Approvable = true })
             .Concat(rows.Where(r => r.Get<decimal>("qty") > 1000)
                 .Select(r => new ImportIssue(r.Number, "qty", ImportIssueSeverity.Error, "over_limit", "More than 1,000.") { Approvable = true }))
             .ToList();
@@ -196,6 +196,115 @@ public sealed class EFBulkImportTests : IDisposable
         db.AddRange(entities);
         await db.SaveChangesAsync();
     });
+
+    private Task<ImportIssuePage> Issues(ImportIssueQuery? query = null, int take = 1000, string? after = null) =>
+        In((s, _) => s.IssuesAsync(query, take, after));
+
+    [Fact]
+    public async Task The_issues_of_every_job_before_its_commit_are_one_list_with_the_text_they_are_about()
+    {
+        await Seed(new StampedItem { Code = "S", Name = "Stamped" });
+        var first = await Validated("Code,Name,Qty,Extra\nA,Apple,two\nS,Pear,1\nB,Plum,3\n");
+        var second = await Validated("Code,Name,Qty\nC,Fig,5000\nD,Kiwi, Two \n");
+        var committed = await Validated("Code,Name,Qty\nS,Pear,1\n");
+        await In((s, _) => s.CommitAsync(committed));
+        await Drain();
+        await In((s, _) => s.StageCsvAsync("items-upload", new StringReader("Name\nNo code\n"))); // waits for its columns
+
+        var all = (await Issues()).Items;
+
+        Assert.Equal(
+            [(first, 1, ImportIssueCodes.UnknownColumn, null), (first, 2, ImportIssueCodes.InvalidValue, "two"), (first, 3, "stamped", "S"),
+             (second, 2, "over_limit", "5000"), (second, 3, ImportIssueCodes.InvalidValue, " Two ")],
+            all.Take(5).Select(e => (e.Job.Id, e.Issue.Row, e.Issue.Code, e.Text)));
+        Assert.Equal((ImportJobState.Mapping, ImportIssueCodes.MissingColumn), (all[5].Job.State, all[5].Issue.Code));
+        Assert.Equal(6, all.Count);
+        Assert.Equal(("upload.csv", "kim", "Apple"), (all[1].Job.Source, all[1].Job.CreatedBy, all[1].Raw!["name"]));
+
+        async Task<string[]> Where(ImportIssueQuery query) => [.. (await Issues(query)).Items.Select(e => $"{(e.Job.Id == first ? 1 : e.Job.Id == second ? 2 : 3)}:{e.Issue.Row}")];
+        Assert.Equal(["1:2", "2:3"], await Where(new() { Code = ImportIssueCodes.InvalidValue }));
+        Assert.Equal(["1:1", "1:3"], await Where(new() { Severity = ImportIssueSeverity.Warning }));
+        Assert.Equal(["1:3", "2:2"], await Where(new() { Approvable = true }));
+        Assert.Equal(["1:2", "2:2", "2:3"], await Where(new() { Column = "QTY" }));
+        Assert.Equal(["1:2", "2:3"], await Where(new() { Text = "TWO" }));
+        Assert.Equal(["3:1"], await Where(new() { States = [ImportJobState.Mapping] }));
+        Assert.Equal(["3:2"], await Where(new() { States = [ImportJobState.Committed] }));
+        Assert.Empty(await Where(new() { TemplateKey = "another" }));
+        Assert.Equal(["1:3"], await Where(new() { CreatedBy = "kim", Code = "stamped" }));
+        Assert.Empty(await Where(new() { CreatedBy = "lee" }));
+
+        // An entry is what an approval takes, and the list says who is still to look.
+        var warning = all[2];
+        Assert.True((await In((s, _) => s.ApproveAsync(warning.Job.Id, [warning.Issue], "Known", "lee"))).Accepted);
+        Assert.Equal(["2:2"], await Where(new() { Approvable = true, Approved = false }));
+        Assert.Equal(["1:3"], await Where(new() { Approved = true }));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(100)]
+    public async Task Pages_put_together_are_the_whole_list(int take)
+    {
+        for (var i = 0; i < 3; i++)
+            await Validated("Code,Name,Qty,Day,Extra,More\nA,Apple,x,y\nB,Pear,1\n,Plum,z\n");
+        var whole = (await Issues()).Items;
+        Assert.Equal(18, whole.Count);
+
+        var pages = new List<ImportIssueEntry>();
+        string? next = null;
+        do
+        {
+            var page = await Issues(take: take, after: next);
+            Assert.InRange(page.Items.Count, 1, take);
+            pages.AddRange(page.Items);
+            next = page.Next;
+        } while (next is not null);
+
+        Assert.Equal(whole.Select(e => e.Position), pages.Select(e => e.Position));
+        await Assert.ThrowsAsync<ArgumentException>(() => Issues(after: "nonsense"));
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task No_row_is_lost_or_read_twice_where_one_read_ends(int more)
+    {
+        var rows = EFImportJobStore<ImportTestDb>.IssueRowsPerRead + more;
+        await Validated("Code,Name,Qty\n" + string.Concat(Enumerable.Range(0, rows).Select(i => $"C{i},Name,x\n")));
+
+        Assert.Equal(Enumerable.Range(2, rows), (await Issues(take: 5000)).Items.Select(e => e.Issue.Row));
+    }
+
+    [Fact]
+    public async Task Issues_are_counted_by_what_would_settle_them_together()
+    {
+        var first = await Validated("Code,Name,Qty\nA,Apple,many\nB,Pear,few\nC,Fig,Many \n");
+        var second = await Validated("Code,Name,Qty\nD,Plum,MANY\n");
+
+        var groups = await In((s, _) => s.IssueGroupsAsync());
+
+        Assert.Equal([("many", 3), ("few", 1)], groups.Select(g => (g.Text!, g.Count)));
+        Assert.Equal([first, second], groups[0].JobIds);
+        Assert.Equal(("items-upload", "qty", ImportIssueCodes.InvalidValue), (groups[0].TemplateKey, groups[0].Column, groups[0].Code));
+        Assert.Single(await In((s, _) => s.IssueGroupsAsync(take: 1)));
+    }
+
+    /// <summary>The database looks for the code in the stored text; what a person typed must not pass for one, nor hide one.</summary>
+    [Fact]
+    public async Task A_cell_that_looks_like_the_stored_form_is_not_taken_for_it_and_older_rows_are_listed()
+    {
+        var id = await Validated("Code,Name,Qty\nA,Apple,\"\"\"code\"\":\"\"stamped\"\"\"\n");
+        Assert.Empty((await Issues(new() { Code = "stamped" })).Items);
+        Assert.Single((await Issues(new() { Code = ImportIssueCodes.InvalidValue })).Items);
+
+        // As a version before approvals stored it.
+        await In((_, db) => db.Set<IyuImportRowRow>().Where(r => r.JobId == id).ExecuteUpdateAsync(s => s
+            .SetProperty(r => r.Issues, """[{"row":2,"column":"qty","severity":1,"code":"old","message":"Old."}]""")));
+        Assert.Single((await Issues(new() { Code = "old", Severity = ImportIssueSeverity.Error, Approved = false, Approvable = false })).Items);
+    }
 
     private Task<List<ImportItem>> Items() => In((_, db) => db.Items.AsNoTracking().OrderBy(i => i.Code).ToListAsync());
 

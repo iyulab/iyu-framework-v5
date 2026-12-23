@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,6 +15,9 @@ public sealed class EFImportJobStore<TContext>(TContext db, ImportTemplateCatalo
     where TContext : DbContext
 {
     private static readonly ImportJobState[] Queued = [ImportJobState.Validating, ImportJobState.Committing, ImportJobState.Reverting];
+
+    /// <summary>How many rows with an issue are read at a time.</summary>
+    internal const int IssueRowsPerRead = 500;
 
     /// <inheritdoc />
     public async Task AddAsync(
@@ -58,6 +62,63 @@ public sealed class EFImportJobStore<TContext>(TContext db, ImportTemplateCatalo
         var template = await templates.FindAsync(job.TemplateKey, job.TemplateVersion, cancellationToken);
         var rows = await db.Set<IyuImportRowRow>().AsNoTracking().Where(r => r.JobId == jobId).OrderBy(r => r.Number).ToListAsync(cancellationToken);
         return rows.Select(r => ImportRows.ToImportRow(r, template)).ToList();
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Rows without an issue stay in the database, and so do those whose issues cannot be the ones asked for: the issues are text this
+    /// store wrote, in which a code or a severity is spelled one way only. Text stored by an older version may lack a member that was
+    /// added since, so only what has to be there is asked for.
+    /// </remarks>
+    public async IAsyncEnumerable<ImportIssueEntry> IssuesAsync(
+        ImportIssueQuery query, ImportIssuePosition? after = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        var states = query.States.ToArray();
+        var wanted = db.Set<IyuImportJobRow>().AsNoTracking().Where(j => states.Contains(j.State));
+        if (query.TemplateKey is { } template)
+            wanted = wanted.Where(j => j.TemplateKey == template);
+        if (query.CreatedBy is { } user)
+            wanted = wanted.Where(j => j.CreatedBy == user);
+        if (after is not null)
+            wanted = wanted.Where(j => j.CreatedAt > after.CreatedAt || (j.CreatedAt == after.CreatedAt && string.Compare(j.Id, after.JobId) >= 0));
+
+        var rows = db.Set<IyuImportRowRow>().AsNoTracking().Where(r => r.Issues != "[]");
+        foreach (var part in ImportRows.PartsOf(query))
+            rows = rows.Where(r => r.Issues.Contains(part));
+
+        var jobs = await wanted.OrderBy(j => j.CreatedAt).ThenBy(j => j.Id)
+            .Select(j => new { Job = j, HasRows = rows.Any(r => r.JobId == j.Id) })
+            .ToListAsync(cancellationToken);
+        foreach (var found in jobs)
+        {
+            var job = ImportRows.ToJob(found.Job);
+            foreach (var entry in Entries(job, 0, job.JobIssues, null))
+                yield return entry;
+
+            // In parts rather than in one read: a driver reads a result to its end also when the reader is closed early.
+            var from = after is not null && after.JobId == job.Id ? after.Row : 0;
+            for (var more = found.HasRows; more;)
+            {
+                var part = await rows.Where(r => r.JobId == job.Id && r.Number >= from).OrderBy(r => r.Number).Take(IssueRowsPerRead)
+                    .Select(r => new { r.Number, r.Raw, r.Issues })
+                    .ToListAsync(cancellationToken);
+                foreach (var row in part)
+                {
+                    var raw = new Dictionary<string, string?>(
+                        JsonSerializer.Deserialize<Dictionary<string, string?>>(row.Raw, ImportRows.Json) ?? [], StringComparer.OrdinalIgnoreCase);
+                    foreach (var entry in Entries(job, row.Number, JsonSerializer.Deserialize<List<ImportIssue>>(row.Issues, ImportRows.Json) ?? [], raw))
+                        yield return entry;
+                }
+                more = part.Count == IssueRowsPerRead;
+                if (more)
+                    from = part[^1].Number + 1;
+            }
+        }
+
+        IEnumerable<ImportIssueEntry> Entries(ImportJob job, int row, IReadOnlyList<ImportIssue> issues, IReadOnlyDictionary<string, string?>? raw) =>
+            issues.Select((issue, i) => new ImportIssueEntry(job, issue, raw, new(job.CreatedAt, job.Id, row, i)))
+                .Where(e => after is null || job.Id != after.JobId || row > after.Row || (row == after.Row && e.Position.Index > after.Index));
     }
 
     /// <inheritdoc />
@@ -181,6 +242,19 @@ public sealed class EFImportJobStore<TContext>(TContext db, ImportTemplateCatalo
 internal static class ImportRows
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    /// <summary>What the stored issues of a row have to contain for one of them to be asked for.</summary>
+    public static IEnumerable<string> PartsOf(ImportIssueQuery query)
+    {
+        if (query.Code is { } code)
+            yield return $"\"code\":{JsonSerializer.Serialize(code, Json)}";
+        if (query.Severity is { } severity)
+            yield return $"\"severity\":{(int)severity}";
+        if (query.Approvable is true)
+            yield return "\"approvable\":true";
+        if (query.Approved is true)
+            yield return "\"approval\":{";
+    }
 
     /// <summary>The input's cells as compressed JSON: they are kept whole, read whole and never queried.</summary>
     public static byte[] Pack(IReadOnlyList<IReadOnlyList<string?>> input)

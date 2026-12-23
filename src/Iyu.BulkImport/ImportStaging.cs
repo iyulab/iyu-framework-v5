@@ -75,7 +75,8 @@ public sealed record ImportIssue(int Row, string? Column, ImportIssueSeverity Se
 {
     /// <summary>
     /// Whether a person may let the row through in spite of this error, with a reason (<see cref="IyuImportService.ApproveAsync"/>).
-    /// Set by the target on an error that is a rule of the business rather than a value it could not write.
+    /// Set by the target on an error that is a rule of the business rather than a value it could not write. On a warning it means that
+    /// somebody has to have looked: the approval keeps who, when and why, and the row is committed with it or without it.
     /// </summary>
     public bool Approvable { get; init; }
 
@@ -91,7 +92,7 @@ public sealed record ImportIssue(int Row, string? Column, ImportIssueSeverity Se
         Row == other.Row && Column == other.Column && Severity == other.Severity && Code == other.Code && Message == other.Message;
 }
 
-/// <summary>A person's decision to let a row through in spite of an error.</summary>
+/// <summary>A person's decision to let a row through in spite of an error, or that a warning is in order.</summary>
 /// <param name="By">Who; null when the host did not say.</param>
 /// <param name="At">When.</param>
 /// <param name="Reason">Why.</param>
@@ -161,9 +162,11 @@ public static class ImportStager
     /// <param name="table">The cells, row by row, the first row being row 1.</param>
     /// <param name="rules">The value rules; null for none.</param>
     /// <param name="layout">Where a person says the headers and columns are; null to look for them.</param>
+    /// <param name="reader">Reads the forms of the application's own; null for none.</param>
     /// <exception cref="ArgumentException">The layout names a column the template does not have, or a row or column the input does not have.</exception>
     public static ImportStageResult Stage(
-        ImportTemplate template, IReadOnlyList<IReadOnlyList<string?>> table, IReadOnlyList<ImportValueRule>? rules = null, ImportLayout? layout = null)
+        ImportTemplate template, IReadOnlyList<IReadOnlyList<string?>> table, IReadOnlyList<ImportValueRule>? rules = null, ImportLayout? layout = null,
+        IImportValueReader? reader = null)
     {
         ArgumentNullException.ThrowIfNull(template);
         ArgumentNullException.ThrowIfNull(table);
@@ -179,7 +182,7 @@ public static class ImportStager
             {
                 if (IsEmpty(table[i]))
                     continue;
-                rows.Add(StageRow(template, header.Positions, table[i], i + 1, ruleMap));
+                rows.Add(StageRow(template, header.Positions, table[i], i + 1, ruleMap, reader));
             }
             if (rows.Count == 0)
                 issues.Add(new(header.Row, null, ImportIssueSeverity.Error, ImportIssueCodes.NoRows, "The input has no data row under the header."));
@@ -255,8 +258,10 @@ public static class ImportStager
     /// <param name="number">The row's number.</param>
     /// <param name="raw">The cell text by column key.</param>
     /// <param name="rules">The value rules; null for none.</param>
+    /// <param name="reader">Reads the forms of the application's own; null for none.</param>
     public static ImportRow Restage(
-        ImportTemplate template, int number, IReadOnlyDictionary<string, string?> raw, IReadOnlyList<ImportValueRule>? rules = null)
+        ImportTemplate template, int number, IReadOnlyDictionary<string, string?> raw, IReadOnlyList<ImportValueRule>? rules = null,
+        IImportValueReader? reader = null)
     {
         ArgumentNullException.ThrowIfNull(template);
         ArgumentNullException.ThrowIfNull(raw);
@@ -268,7 +273,7 @@ public static class ImportStager
         var cells = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var column in template.Columns)
             cells[column.Key] = raw.FirstOrDefault(kv => string.Equals(kv.Key, column.Key, StringComparison.OrdinalIgnoreCase)).Value;
-        return Convert(template, number, cells, ruleMap);
+        return Convert(template, number, cells, ruleMap, reader);
     }
 
     private static Dictionary<string, int> MapHeader(
@@ -313,16 +318,17 @@ public static class ImportStager
 
     private static ImportRow StageRow(
         ImportTemplate template, Dictionary<string, int> positions, IReadOnlyList<string?> cells, int number,
-        Dictionary<(string, string), string> rules)
+        Dictionary<(string, string), string> rules, IImportValueReader? reader)
     {
         var raw = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var column in template.Columns)
             raw[column.Key] = positions.TryGetValue(column.Key, out var at) && at < cells.Count ? cells[at] : null;
-        return Convert(template, number, raw, rules);
+        return Convert(template, number, raw, rules, reader);
     }
 
     private static ImportRow Convert(
-        ImportTemplate template, int number, Dictionary<string, string?> raw, Dictionary<(string, string), string> rules)
+        ImportTemplate template, int number, Dictionary<string, string?> raw, Dictionary<(string, string), string> rules,
+        IImportValueReader? reader)
     {
         var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         var issues = new List<ImportIssue>();
@@ -339,7 +345,7 @@ public static class ImportStager
                 continue;
             }
 
-            var issue = TryConvert(column, text, out var value);
+            var issue = TryConvert(column, reader?.Read(template, column, text)?.Trim() ?? text, text, out var value);
             if (issue is null)
                 values[column.Key] = value;
             else
@@ -348,10 +354,10 @@ public static class ImportStager
         return new(number, raw, values, issues);
     }
 
-    private static (string Code, string Message)? TryConvert(ImportColumn column, string text, out object? value)
+    private static (string Code, string Message)? TryConvert(ImportColumn column, string text, string written, out object? value)
     {
         value = null;
-        var invalid = (ImportIssueCodes.InvalidValue, $"'{column.Header}' should be {Describe(column.Kind)}; '{text}' is not.");
+        var invalid = (ImportIssueCodes.InvalidValue, $"'{column.Header}' should be {Describe(column.Kind)}; '{written}' is not.");
         switch (column.Kind)
         {
             case ImportValueKind.Text:
@@ -429,7 +435,7 @@ public static class ImportStager
             case ImportValueKind.Code:
                 var code = column.Codes.FirstOrDefault(c => string.Equals(c, text, StringComparison.OrdinalIgnoreCase));
                 if (code is null)
-                    return (ImportIssueCodes.UnknownCode, $"'{column.Header}' should be one of {string.Join(", ", column.Codes)}; '{text}' is not.");
+                    return (ImportIssueCodes.UnknownCode, $"'{column.Header}' should be one of {string.Join(", ", column.Codes)}; '{written}' is not.");
                 value = code;
                 return null;
 

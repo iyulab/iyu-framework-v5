@@ -3495,7 +3495,14 @@ await imports.RevertAsync(job.Id, user);   // later, if the upload was wrong: un
   again — keep a figure out of the message unless it matters to the decision. `WithdrawApprovalAsync` takes it back before the commit.
   A target that checks again in `WriteAsync` asks `row.IsApproved(issue)` of what it finds (`context.Job.IsApproved` for row 0) and returns
   only what was not approved: an error returned from the write always refuses.
-  Who may approve is yours to decide before the call.
+  Who may approve is yours to decide before the call. A warning marked `Approvable` is approved the same way: it never stood in the way
+  of the commit, and the approval says who looked at it.
+- **What waits for a person is one list, over every job.** `IssuesAsync(new ImportIssueQuery { … }, take, after)` gives the issues of the jobs
+  not committed yet, page by page, each with its job, its row's `Raw` text and the `Text` of the cell it is about; narrow it by template,
+  uploader, code, severity, column, text, or whether it was approved, and pass a page's `Next` for the one after. `IssueGroupsAsync` counts
+  the same issues by what would settle them together — one unknown vendor name in forty rows of three uploads is one line, with the
+  jobs to `RevalidateAsync` once the vendor or a value rule is there. It reads every issue asked for, so narrow it when uploads are large.
+  Which jobs a person may see is yours to decide before the call.
 - **Templates can live outside the code.** Register an `IImportTemplateSource` for templates people edit while the host runs. Each has a
   `Version`; a job remembers the one it was staged against and is validated and committed with it, so the source keeps every version
   that was used. A version that is gone stops the job with a `template_missing` issue; a committed job can still be reverted.
@@ -3504,6 +3511,25 @@ await imports.RevertAsync(job.Id, user);   // later, if the upload was wrong: un
   times and date-times in the usual written forms and as spreadsheet serial numbers, and codes from a declared list. A cell that
   does not convert is an issue on that row and column; a required column missing from the header is an issue on the input.
   Headers are compared ignoring case and spaces, in any order.
+- **Written forms of your own are read by your `IImportValueReader`** (optional): it rewrites a cell the conversion does not know into one it does, and
+  returns null for the rest — so the column keeps its type, and what still does not convert is an issue that shows the text as it was written.
+
+  ```csharp
+  builder.Services.AddSingleton<IImportValueReader, LocalForms>();
+
+  sealed partial class LocalForms : IImportValueReader
+  {
+      [GeneratedRegex(@"^(\d{4})\s*[년.]\s*(\d{1,2})\s*[월.]\s*(\d{1,2})\s*[일.]?$")] private static partial Regex Date();
+
+      public string? Read(ImportTemplate template, ImportColumn column, string text) =>
+          column.Kind == ImportValueKind.Date && Date().Match(text) is { Success: true } d
+              ? $"{d.Groups[1].Value}-{d.Groups[2].Value}-{d.Groups[3].Value}"   // «2026년 10월 13일» → 2026-10-13
+              : null;                                                            // left as it is
+  }
+  ```
+
+  It is asked for every cell that is not empty, after the value rules, at every staging, edit and validation. Reading an amount as `(1,200)`
+  is the same: return `-1200` for a `Decimal` column.
 - **Value rules are data.** An `IImportRuleSource` (optional) gives replacements a person can add without a release — «예» →
   `true`, «주간» → `DAY`. They are applied again at every validation, so a rule added after the upload fixes the rows it covers once
   the job is validated again: `RevalidateAsync(job.Id)`.

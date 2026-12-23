@@ -14,6 +14,7 @@ public sealed class IyuImportService
     private readonly IImportCommitter _committer;
     private readonly IEnumerable<IImportTarget> _targets;
     private readonly IImportRuleSource? _rules;
+    private readonly IImportValueReader? _reader;
     private readonly ImportTemplateCatalog _templates;
     private readonly IyuBulkImportOptions _options;
     private readonly TimeProvider _time;
@@ -28,12 +29,14 @@ public sealed class IyuImportService
         TimeProvider time,
         ILogger<IyuImportService> logger,
         IImportRuleSource? rules = null,
-        IImportTemplateSource? templates = null)
+        IImportTemplateSource? templates = null,
+        IImportValueReader? reader = null)
     {
         _store = store;
         _committer = committer;
         _targets = targets;
         _rules = rules;
+        _reader = reader;
         _templates = new ImportTemplateCatalog(options, templates);
         _options = options.Value;
         _time = time;
@@ -64,7 +67,7 @@ public sealed class IyuImportService
         if (table.Any(r => r.Count > _options.MaxColumns))
             throw new ImportInputException(ImportInputException.TooLarge, $"A row has more than {_options.MaxColumns} cells.");
 
-        var staged = ImportStager.Stage(template, table, await RulesAsync(template, cancellationToken));
+        var staged = ImportStager.Stage(template, table, await RulesAsync(template, cancellationToken), reader: _reader);
         if (table.Count - staged.Layout.HeaderRow > _options.MaxRows)
             throw new ImportInputException(ImportInputException.TooManyRows, $"The input has more than {_options.MaxRows} data rows.");
         var job = Staged(new ImportJob(Guid.NewGuid().ToString("N"), template.Key, ImportJobState.Validating, 1)
@@ -104,7 +107,7 @@ public sealed class IyuImportService
         var template = await TemplateOfAsync(job, cancellationToken);
         var table = await _store.InputAsync(jobId, cancellationToken)
             ?? throw new InvalidOperationException($"The input of import job '{jobId}' was not kept; upload it again.");
-        var staged = ImportStager.Stage(template, table, await RulesAsync(template, cancellationToken), layout);
+        var staged = ImportStager.Stage(template, table, await RulesAsync(template, cancellationToken), layout, _reader);
         if (table.Count - staged.Layout.HeaderRow > _options.MaxRows)
             throw new ImportInputException(ImportInputException.TooManyRows, $"The input has more than {_options.MaxRows} data rows.");
         var mapped = Staged(Next(job, next.Value), staged);
@@ -162,6 +165,60 @@ public sealed class IyuImportService
     /// <param name="cancellationToken">Cancels the read.</param>
     public Task<IReadOnlyList<ImportRow>> RowsAsync(string jobId, CancellationToken cancellationToken = default) =>
         _store.RowsAsync(jobId, cancellationToken);
+
+    /// <summary>
+    /// The issues of many jobs in one list, page by page: what waits for a person, whichever upload it came with. Oldest job first, a
+    /// job's own issues before its rows'. Which jobs a person may see is the host's to decide before it calls this.
+    /// </summary>
+    /// <param name="query">What to list; null for every issue of the jobs before their commit.</param>
+    /// <param name="take">The most issues on the page.</param>
+    /// <param name="after">The <see cref="ImportIssuePage.Next"/> of the page before; null for the first.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <exception cref="ArgumentException"><paramref name="after"/> is not what a page gave.</exception>
+    public async Task<ImportIssuePage> IssuesAsync(
+        ImportIssueQuery? query = null, int take = 100, string? after = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(take, 1);
+        query ??= new();
+        var items = new List<ImportIssueEntry>();
+        await foreach (var entry in _store.IssuesAsync(query, after is null ? null : ImportIssuePosition.Parse(after), cancellationToken))
+        {
+            if (!query.Matches(entry))
+                continue;
+            if (items.Count == take)
+                return new(items, items[^1].Position.ToString()); // there is one more, so there is a next page
+            items.Add(entry);
+        }
+        return new(items, null);
+    }
+
+    /// <summary>
+    /// The same issues counted by what would settle them together — template, column, code, severity and the cell's text (compared as a
+    /// value rule compares: trimmed, case ignored) — the most frequent first. Reads every issue the query asks for.
+    /// </summary>
+    /// <param name="query">What to count; null for every issue of the jobs before their commit.</param>
+    /// <param name="take">The most groups.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    public async Task<IReadOnlyList<ImportIssueGroup>> IssueGroupsAsync(
+        ImportIssueQuery? query = null, int take = 100, CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(take, 1);
+        query ??= new();
+        var groups = new Dictionary<(string, string?, string, ImportIssueSeverity, string?), (string? Text, int Count, List<string> Jobs)>();
+        await foreach (var entry in _store.IssuesAsync(query, null, cancellationToken))
+        {
+            if (!query.Matches(entry))
+                continue;
+            var text = entry.Text?.Trim() is { Length: > 0 } written ? written : null;
+            var key = (entry.Job.TemplateKey, entry.Issue.Column, entry.Issue.Code, entry.Issue.Severity, text?.ToUpperInvariant());
+            var group = groups.TryGetValue(key, out var known) ? known : (Text: text, Count: 0, Jobs: []);
+            if (group.Jobs.Count == 0 || group.Jobs[^1] != entry.Job.Id) // a job's issues come together
+                group.Jobs.Add(entry.Job.Id);
+            groups[key] = group with { Count = group.Count + 1 };
+        }
+        return [.. groups.OrderByDescending(g => g.Value.Count).Take(take)
+            .Select(g => new ImportIssueGroup(g.Key.Item1, g.Key.Item2, g.Key.Item3, g.Key.Item4, g.Value.Text, g.Value.Count, g.Value.Jobs))];
+    }
 
     /// <summary>
     /// Queues the commit. Refused unless the job is validated with no error — or, with <paramref name="excludeErrorRows"/>, unless it
@@ -227,15 +284,15 @@ public sealed class IyuImportService
         var merged = new Dictionary<string, string?>(OfTemplate(template, row.Raw), StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in raw)
             merged[key] = value;
-        var restaged = ImportStager.Restage(template, rowNumber, merged, await RulesAsync(template, cancellationToken));
+        var restaged = ImportStager.Restage(template, rowNumber, merged, await RulesAsync(template, cancellationToken), _reader);
         // What was approved about the input as a whole was approved of the input as it was.
         return await RequestAsync(jobId, ImportJobRequest.EditRow, j => j with { JobIssues = [.. j.JobIssues.Select(NotApproved)] },
             [restaged], cancellationToken, job);
     }
 
     /// <summary>
-    /// Lets issues through with a reason: a row whose errors are all approved is committed like a clean one. All of
-    /// <paramref name="issues"/> or none. Who may approve is the host's to decide before it calls this.
+    /// Lets issues through with a reason: a row whose errors are all approved is committed like a clean one. A warning is approved the same
+    /// way, which says who looked at it and changes nothing about the commit. All of <paramref name="issues"/> or none. Who may approve is the host's to decide before it calls this.
     /// </summary>
     /// <remarks>
     /// The approval stays on the issue, also after the commit, and through later validations as long as the target says the same about
@@ -260,7 +317,7 @@ public sealed class IyuImportService
         return SetApprovalAsync(jobId, issues, issue => issue with { Approval = issue.Approval ?? approval }, cancellationToken);
     }
 
-    /// <summary>Takes approvals back before the commit; the rows have their errors again. All of <paramref name="issues"/> or none.</summary>
+    /// <summary>Takes approvals back before the commit; an error stands in the way again. All of <paramref name="issues"/> or none.</summary>
     /// <param name="jobId">The job.</param>
     /// <param name="issues">The issues, as for <see cref="ApproveAsync"/>.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
@@ -289,7 +346,7 @@ public sealed class IyuImportService
             var same = held[(issue.Row, issue.Code)].Where(issue.SaysWhat).ToList();
             if (same.Count == 0)
                 return new(job, ImportRefusalCodes.Stale);
-            if (same.Any(i => i is not { Approvable: true, Severity: ImportIssueSeverity.Error }))
+            if (same.Any(i => !i.Approvable))
                 return new(job, ImportRefusalCodes.NotApprovable);
         }
 
@@ -348,7 +405,7 @@ public sealed class IyuImportService
             }
             var rules = await RulesAsync(template, cancellationToken);
             // Converted again from the raw text: rules may have changed since the upload, and the conversion is the same function.
-            rows = stored.Select(r => ImportStager.Restage(template, r.Number, OfTemplate(template, r.Raw), rules)).ToList();
+            rows = stored.Select(r => ImportStager.Restage(template, r.Number, OfTemplate(template, r.Raw), rules, _reader)).ToList();
 
             var clean = rows.Where(r => !r.HasErrors).ToList();
             if (clean.Count > 0)
