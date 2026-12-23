@@ -3429,6 +3429,10 @@ var citations = await documentQuery.SearchAsync(question, scopesOfThisCaller);
   whoever asks: one it leaves out is taken for deleted, and its passages go until it is listed again.
 - **The extension is yours to install** (`Iyu.DocumentQuery.FluxIndex`). The index makes its own tables, not the extension, which a database
   owner adds once: `CREATE EXTENSION vector`. Until then nothing is indexed and search is closed, with the reason in the log.
+- **On EF Core 11, name the PostgreSQL provider yourself** (`Iyu.DocumentQuery.FluxIndex`). The index brings
+  `Npgsql.EntityFrameworkCore.PostgreSQL` 10 with it, which does not run on EF Core 11: restore warns (`NU1608`), and at run time search
+  is closed with a `MissingMethodException` in the log. An application whose own database is not PostgreSQL adds a reference to
+  `Npgsql.EntityFrameworkCore.PostgreSQL` 11; one that already references it has nothing to do.
 - **Search closes rather than answer wrongly** (`Iyu.DocumentQuery.FluxIndex`). When the database's pgvector is older than 0.8 (a
   filtered search could return fewer passages than asked), search returns nothing and reconcile does not run, with the reason logged.
 - **Changing the embedding model moves the index.** When the stored vectors were made by another embedding model than the configured
