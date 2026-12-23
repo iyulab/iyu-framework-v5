@@ -31,7 +31,12 @@ public sealed class VaultAIEmbedTests : IDisposable
 
     public void Dispose()
     {
-        foreach (var app in _apps) app.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        // Stopped first: disposing a host does not wait for its background services, and one may still be writing under _root.
+        foreach (var app in _apps)
+        {
+            app.StopAsync().GetAwaiter().GetResult();
+            app.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 
