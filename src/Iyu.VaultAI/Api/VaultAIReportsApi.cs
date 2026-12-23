@@ -44,6 +44,7 @@ internal static class VaultAIReportsApi
 
     private const int MaxRetryCount          = 3;
     private const int RetryDelaySeconds      = 10;
+    private const int MaxRepairRounds        = 2;   // 첫 답이 놓친 줄만 한 번 더 — 전체 재생성보다 싸다
     private const int PreviousContextMaxChars = 8000;
 
     // 리포트 폴더별 생성 로그 보관 개수 — 일간 리포트 기준 약 한 달분
@@ -405,6 +406,9 @@ internal static class VaultAIReportsApi
 
                 runLog.Line($"  AI 응답 수신: {raw.Length}자, sanitize 후 {sanitized.Length}자");
 
+                if (result.OnlyForeignScript)
+                    (sanitized, result) = await RepairForeignScriptAsync(client, agentId, sanitized, result, runLog, logger, ct);
+
                 if (result.IsValid) { content = sanitized; runLog.Line("  검증 통과"); break; }
 
                 runLog.Line($"  검증 실패: {string.Join(" | ", result.Issues)}");
@@ -441,12 +445,12 @@ internal static class VaultAIReportsApi
 
         if (content is null && salvageCandidate is not null)
         {
-            // 재생성으로도 차트 결함이 해소되지 않음 — 깨진 블록을 강등하고 본문은 보존
+            // 재생성으로도 결함이 해소되지 않음 — 깨진 블록이 있으면 강등하고 본문은 보존
             content  = ReportContentValidator.Salvage(salvageCandidate);
             warnings = salvageIssues!;
-            runLog.Line($"구제 저장: 유효하지 않은 차트 블록 강등 ({string.Join(" | ", warnings)})");
+            runLog.Line($"구제 저장: 남은 문제와 함께 저장 ({string.Join(" | ", warnings)})");
             logger?.LogWarning(
-                "리포트 구제 저장: 유효하지 않은 차트 블록 강등 ({Issues})",
+                "리포트 구제 저장: 남은 문제와 함께 저장 ({Issues})",
                 string.Join(" | ", warnings));
         }
 
@@ -483,6 +487,46 @@ internal static class VaultAIReportsApi
 
         runLog.Line($"파일 저장: {fileName} ({content.Length}자)");
         return new GenerateResult(fileName, warnings);
+    }
+
+    /// <summary>
+    /// 한자 · 일본어 혼입만 남은 본문을 그 줄만 고쳐 쓴다. 다 고치지 못하면 고친 만큼만 반영해 돌려주고,
+    /// 재생성 · 구제 저장은 부른 쪽이 이어 간다. 교정 호출의 실패는 생성의 실패가 아니다.
+    /// </summary>
+    private static async Task<(string Content, ReportContentValidator.ValidationResult Result)> RepairForeignScriptAsync(
+        IVaultAIClient client, Guid agentId, string sanitized, ReportContentValidator.ValidationResult result,
+        ReportRunLog runLog, ILogger? logger, CancellationToken ct)
+    {
+        for (var round = 1; round <= MaxRepairRounds; round++)
+        {
+            if (ReportContentValidator.BuildRepairPrompt(sanitized) is not { } prompt) break;
+
+            runLog.Line($"  혼입 줄만 교정 요청 {round}/{MaxRepairRounds}: {string.Join(" | ", result.Issues)}");
+            try
+            {
+                var repaired = ReportContentValidator.ApplyRepair(sanitized, await client.GetMessageAsync(agentId, prompt, ct));
+                var after = ReportContentValidator.Validate(repaired);
+                // 고친 줄이 차트 정의 따위를 깨뜨렸으면 통째로 버린다.
+                if (!after.IsValid && !after.OnlyForeignScript)
+                {
+                    runLog.Line($"  교정 버림: {string.Join(" | ", after.Issues)}");
+                    break;
+                }
+                (sanitized, result) = (repaired, after);
+                if (after.IsValid) break;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                runLog.Line($"  교정 호출 예외: {ex.GetType().Name}: {ex.Message}");
+                logger?.LogWarning(ex, "리포트 혼입 줄 교정 호출 실패");
+                break;
+            }
+        }
+        return (sanitized, result);
     }
 
     // ── 실행 추적 로그 ────────────────────────────────────────────────────────

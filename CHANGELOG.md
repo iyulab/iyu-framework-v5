@@ -32,6 +32,16 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
+**Packages affected:** `Iyu.VaultAI`.
+
+### Changed
+
+- **`Iyu.VaultAI`: a report with a few Chinese or Japanese characters in it has those lines rewritten, not the whole report.**
+  Until now the report was generated again, up to three times; a model often repeated the characters in the same place, and
+  figures and sentences that were right changed with them. Now only the lines at fault are sent back, at most twice for each
+  attempt, and a rewritten line is taken only when its numbers and its Markdown structure are the original's. When that does
+  not settle it, the report is generated again as before. The report's log says which it was.
+
 ## [0.65.4] - 2026-12-23
 
 **Packages affected:** `Iyu.Core`, `Iyu.Data`, `Iyu.Lowline.EntityFrameworkCore`, `Iyu.MainServer`, `Iyu.Server.GraphQL`.

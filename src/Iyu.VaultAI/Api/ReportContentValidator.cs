@@ -46,7 +46,8 @@ internal static class ReportContentValidator
     internal sealed record ValidationResult(
         bool IsValid,
         IReadOnlyList<string> Issues,
-        bool IsSalvageable)
+        bool IsSalvageable,
+        bool OnlyForeignScript = false)
     {
         internal static readonly ValidationResult Valid = new(true, [], false);
     }
@@ -103,6 +104,7 @@ internal static class ReportContentValidator
 
         // 한자·일본어 가나 혼입 검출 — 재생성을 유도하되 본문 자체는 구제 가능(salvageable 유지).
         // 재생성으로도 해소되지 않으면 경고와 함께 강등 저장되어 가시성은 확보된다.
+        var otherIssues = issues.Count;
         var cjk = CjkLeak.Matches(sanitized);
         if (cjk.Count > 0)
         {
@@ -110,6 +112,7 @@ internal static class ReportContentValidator
             issues.Add($"한국어 리포트에 한자·일본어 문자 {cjk.Count}자 혼입(예: {sample}) — 한국어로만 작성");
         }
 
+        var foreignScript = issues.Count - otherIssues;
         var blockIndex = 0;
         foreach (Match m in DrawnBlock.Matches(sanitized))
         {
@@ -120,8 +123,82 @@ internal static class ReportContentValidator
 
         return issues.Count == 0
             ? ValidationResult.Valid
-            : new ValidationResult(false, issues, salvageable);
+            : new ValidationResult(false, issues, salvageable, OnlyForeignScript: foreignScript == issues.Count);
     }
+
+    // ── 줄 단위 교정 ──────────────────────────────────────────────────────────
+    // 혼입만 남은 리포트를 통째로 다시 쓰게 하면 같은 글자를 같은 자리에 되풀이하거나, 멀쩡하던 수치와
+    // 문장까지 바뀐다. 고칠 자리는 이미 알고 있으므로 그 줄만 모델에 보내고, 나머지는 한 글자도 건드리지 않는다.
+
+    // 이보다 많은 줄에 섞였으면 일부가 샌 것이 아니라 다른 언어로 쓴 리포트다 — 전체 재생성의 몫.
+    private const int MaxRepairLines = 30;
+
+    private static readonly Regex NumberedLine =
+        new(@"^[ \t]*\[(\d+)\][ \t]?(.*?)[ \t]*\r?$", RegexOptions.Compiled | RegexOptions.Multiline);
+
+    private static readonly Regex CjkRun = new($"(?:{CjkLeak})+", RegexOptions.Compiled);
+
+    private static readonly Regex Number = new(@"\d+(?:[.,:]\d+)*", RegexOptions.Compiled);
+
+    // 제목 · 목록 · 인용 · 표의 표식 — 고친 줄이 문서 구조를 바꾸지 않았는지 본다.
+    private static readonly Regex LineMarker = new(@"^(?:[#>|*+\-]+[ \t]*)*", RegexOptions.Compiled);
+
+    /// <summary>혼입이 있는 줄만 고쳐 달라는 프롬프트. 고칠 줄이 없거나 너무 많으면 null.</summary>
+    internal static string? BuildRepairPrompt(string sanitized)
+    {
+        var lines = sanitized.Split('\n');
+        var leaked = Enumerable.Range(0, lines.Length).Where(i => CjkLeak.IsMatch(lines[i])).ToList();
+        if (leaked.Count is 0 or > MaxRepairLines) return null;
+
+        var sb = new StringBuilder();
+        sb.AppendLine("아래는 한국어 리포트에서 한자나 일본어 문자가 섞인 줄이다. 줄마다 그 문자를 같은 뜻의 한국어로 바꿔 한글로만 다시 써라.");
+        sb.AppendLine();
+        sb.AppendLine("- 숫자 · 단위 · 고유명사 · 마크다운과 JSON 기호는 그대로 두고, 한자나 일본어가 아닌 부분은 바꾸지 않는다.");
+        sb.AppendLine("- 줄을 합치거나 나누지 않는다. 받은 번호를 붙여 `[번호] 고친 줄` 꼴로 그 줄들만 출력한다. 설명은 쓰지 않는다.");
+        sb.AppendLine();
+        for (var n = 0; n < leaked.Count; n++)
+            sb.Append('[').Append(n + 1).Append("] ").AppendLine(lines[leaked[n]].Trim());
+
+        // 글자를 짚어 주지 않으면 모델이 한 줄의 둘째 자리(특히 かつ 같은 가나)를 자주 놓친다.
+        sb.AppendLine();
+        sb.AppendLine("바꿀 글자 — 하나도 남기지 않는다:");
+        for (var n = 0; n < leaked.Count; n++)
+            sb.Append("- ").Append(n + 1).Append("번 줄: ")
+              .AppendLine(string.Join(", ", CjkRun.Matches(lines[leaked[n]]).Select(m => m.Value).Distinct()));
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// <see cref="BuildRepairPrompt"/>의 답을 본문에 반영한다. 혼입이 줄고 숫자 · 표식 · 표의 칸 수가 원래 줄과
+    /// 같은 줄만 받는다 — 나머지 줄은 원문 그대로 남고, 남은 혼입은 다음 검증에서 다시 잡힌다.
+    /// </summary>
+    internal static string ApplyRepair(string sanitized, string answer)
+    {
+        var lines = sanitized.Split('\n');
+        var leaked = Enumerable.Range(0, lines.Length).Where(i => CjkLeak.IsMatch(lines[i])).ToList();
+
+        foreach (Match m in NumberedLine.Matches(Sanitize(answer)))
+        {
+            if (!int.TryParse(m.Groups[1].Value, out var n) || n < 1 || n > leaked.Count) continue;
+            var original = lines[leaked[n - 1]];
+            var trimmed = original.Trim();
+            var repaired = m.Groups[2].Value.Trim();
+            if (!IsFaithfulRepair(trimmed, repaired)) continue;
+
+            var start = original.IndexOf(trimmed, StringComparison.Ordinal);
+            lines[leaked[n - 1]] = original[..start] + repaired + original[(start + trimmed.Length)..];
+        }
+
+        return string.Join('\n', lines);
+    }
+
+    private static bool IsFaithfulRepair(string original, string repaired)
+        => repaired.Length > 0
+           && repaired.Length <= original.Length * 2 + 40
+           && CjkLeak.Count(repaired) < CjkLeak.Count(original)
+           && LineMarker.Match(repaired).Value == LineMarker.Match(original).Value
+           && repaired.Count(c => c == '|') == original.Count(c => c == '|')
+           && Number.Matches(repaired).Select(x => x.Value).SequenceEqual(Number.Matches(original).Select(x => x.Value));
 
     private static string? ValidateBlock(string lang, string body, int index)
     {
