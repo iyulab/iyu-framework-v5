@@ -63,7 +63,11 @@ public sealed class BoardChatSampleHost : IDisposable
                 // not listening yet
             }
 
-            if (DateTime.UtcNow > deadline) throw new TimeoutException("The sample host did not answer in time.");
+            if (DateTime.UtcNow > deadline)
+            {
+                Dispose();   // xunit does not dispose a fixture whose constructor threw, and the host would run on
+                throw new TimeoutException("The sample host did not answer in time.");
+            }
             Thread.Sleep(200);
         }
     }
