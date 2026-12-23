@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
+using Microsoft.SqlServer.TransactSql.ScriptDom;
 
 namespace Iyu.DataQuery.SqlServer;
 
@@ -100,13 +102,57 @@ public static class SqlServerDataQuerySetup
         command.Parameters.AddWithValue("@views", views);
     }
 
-    private static async Task<bool> IsReadyAsync(SqlConnection app, SqlServerDataQueryOptions options, string views, CancellationToken cancellationToken)
+    // The catalog says what a view reads and not what it does with it. A WHERE, a join or a TOP in the view's own SELECT filters where a
+    // statement's condition can still see the rows, so the definition of a view that filters has to be its columns from the function.
+    private const string Definitions =
+        "SELECT r.name, OBJECT_DEFINITION(r.id) FROM registered r WHERE r.id IS NOT NULL AND r.unfiltered = 0";
+
+    private static readonly ConcurrentDictionary<string, bool> PassesThrough = new(StringComparer.Ordinal);
+
+    /// <summary>Whether a view's definition only hands on what one function returns, filtering nothing itself.</summary>
+    internal static bool OnlyHandsOn(string? definition)
+    {
+        if (definition is null) return false;   // encrypted, or not the application's to read
+        if (PassesThrough.TryGetValue(definition, out var known)) return known;
+        var script = new TSql170Parser(initialQuotedIdentifiers: true).Parse(new StringReader(definition), out var errors) as TSqlScript;
+        var body = errors.Count == 0 && script is { Batches: [{ Statements: [ViewStatementBody view] }] } ? view.SelectStatement : null;
+        var passes = body is { WithCtesAndXmlNamespaces: null, QueryExpression: QuerySpecification
+        {
+            WhereClause: null, HavingClause: null, TopRowFilter: null, OffsetClause: null,
+            FromClause.TableReferences: [SchemaObjectFunctionTableReference],
+        } };
+        if (PassesThrough.Count < 1000) PassesThrough[definition] = passes;   // a host has few views; one that rewrites them for ever is parsed each time
+        return passes;
+    }
+
+    /// <summary>The registered views that filter in their own SELECT, by name.</summary>
+    internal static async Task<IReadOnlyList<string>> FilteringInTheViewAsync(SqlConnection app, SqlServerDataQueryOptions options, string views,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(Registered + Definitions, app);
+        AddBoundaryParameters(command, options, views);
+        var found = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            if (!OnlyHandsOn(await reader.IsDBNullAsync(1, cancellationToken).ConfigureAwait(false) ? null : reader.GetString(1))) found.Add(reader.GetString(0));
+        return found;
+    }
+
+    /// <summary>Whether the read user is bounded and no registered view lets a statement see past its filter (<see cref="BoundarySql"/>
+    /// and the views' own definitions), asked on the application's connection.</summary>
+    internal static async Task<bool> IsBoundedAsync(SqlConnection app, SqlServerDataQueryOptions options, string views, CancellationToken cancellationToken)
     {
         await using (var bounded = new SqlCommand(BoundarySql(options), app))
         {
             AddBoundaryParameters(bounded, options, views);
             if (await bounded.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not 1) return false;
         }
+        return (await FilteringInTheViewAsync(app, options, views, cancellationToken).ConfigureAwait(false)).Count == 0;
+    }
+
+    private static async Task<bool> IsReadyAsync(SqlConnection app, SqlServerDataQueryOptions options, string views, CancellationToken cancellationToken)
+    {
+        if (!await IsBoundedAsync(app, options, views, cancellationToken).ConfigureAwait(false)) return false;
         await using var granted = new SqlCommand(Registered
             + "SELECT CASE WHEN EXISTS (SELECT 1 FROM registered r WHERE r.id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sys.database_permissions p "
             + "WHERE p.class = 1 AND p.major_id = r.id AND p.minor_id = 0 AND p.permission_name = N'SELECT' AND p.state IN ('G', 'W') "
@@ -171,8 +217,10 @@ public static class SqlServerDataQuerySetup
         logger.LogWarning("The data query read user {User} is not ready, and questions about data are refused until it is. The application's connection "
             + "must hold VIEW DEFINITION on the database and SELECT on sys.sql_expression_dependencies; the user must exist without a login and with the default schema {Schema}, own nothing and be a "
             + "member of no role (it has: {Owned}), hold no permission but SELECT on the registered views (it may: {Reachable}), and every "
-            + "registered view must read only multi-statement functions or be named in UnfilteredViews (not so: {Unbarred}).",
+            + "registered view must read only multi-statement functions or be named in UnfilteredViews (not so: {Unbarred}), with every filter inside "
+            + "the function and none in the view's own SELECT (not so: {Filtering}).",
             options.ReaderUser, options.Schema, await List(Owned).ConfigureAwait(false), await List(Reachable).ConfigureAwait(false),
-            await List(Unbarred).ConfigureAwait(false));
+            await List(Unbarred).ConfigureAwait(false),
+            string.Join(", ", await FilteringInTheViewAsync(connection, options, views, cancellationToken).ConfigureAwait(false)));
     }
 }

@@ -3332,8 +3332,8 @@ var answer = await dataQuery.AskAsync("Spending by category last month?", user, 
   string, writes the caller's scope to the row of that session and becomes the read user with `EXECUTE AS USER … WITH NO REVERT`, so no
   statement can turn it back. SQL Server has no `security_barrier`: it may work out a statement's condition on rows a view then filters
   out, and the error text of a failed conversion quotes the value. So a view that filters reads a **multi-statement function**, which
-  hands over only the rows it kept — every filter belongs in the function, and a `WHERE` in the view itself is not barred and not
-  noticed; the scope comes from `iyu_dataquery_scope` (one row, a JSON text column `s`):
+  hands over only the rows it kept — every filter belongs in the function, and the view's own `SELECT` holds its
+  columns and no `WHERE`, join or `TOP`; the scope comes from `iyu_dataquery_scope` (one row, a JSON text column `s`):
 
   ```sql
   CREATE FUNCTION orders_in_scope() RETURNS @rows TABLE (id int, amount decimal(18, 2), placed date) AS
@@ -3347,8 +3347,8 @@ var answer = await dataQuery.AskAsync("Spending by category last month?", user, 
   ```
 
   A view every caller may read whole is named in `UnfilteredViews` and needs no function. Every run checks that the user has no login,
-  role, owned object or permission but `SELECT` on the registered views (its own or `public`'s), and that each registered view reads
-  nothing but such functions or is named as unfiltered; it refuses to run otherwise. `SetUp` (default on) creates the scope table and
+  role, owned object or permission but `SELECT` on the registered views (its own or `public`'s), and that each registered view only
+  hands on what such a function returns or is named as unfiltered; it refuses to run otherwise. `SetUp` (default on) creates the scope table and
   view and the user, and grants the views; turn it off when the database's owner does that. An application that is not `db_owner` needs
   `IMPERSONATE` on the user, `VIEW DEFINITION` on the database, `SELECT` on `sys.sql_expression_dependencies`, and `SELECT`, `INSERT`
   and `DELETE` on the scope table. The guard reads the statement with Microsoft's T-SQL parser and lets through only the kinds of
@@ -3388,7 +3388,7 @@ var evidence = AnswerEvidence.Check(answer, new { rows, totals = AnswerEvidence.
 - **The guard is a second line of defence.** What follows is PostgreSQL's, read as tokens; SQL Server's holds to the same rules. One statement; a `SELECT` or `WITH` start; no write, DDL, transaction or
   session word anywhere (a data-modifying `WITH` included); no `INTO` or locking clause; every relation a registered view or a `WITH`
   name in scope (PostgreSQL's scoping, so a `WITH` name cannot hide a catalog); every call on an allow-list
-  (`PostgreSqlGuardOptions.DefaultFunctions` — aggregates, rounding, dates, text — an empty list refuses every call) and none
+  (`PostgreSqlGuardOptions.DefaultFunctions` — aggregates, rounding, dates, text, ranking — an empty list refuses every call) and none
   schema-qualified; no cast to a catalog-lookup type. Strings, quoted identifiers, dollar quoting, `E''` escapes and nested comments
   are taken out before the check; what cannot be read with certainty is refused. Its reading of strings assumes
   `standard_conforming_strings = on`.

@@ -275,6 +275,21 @@ public sealed class SqlServerExecutorTests(SqlServerDatabase db) : IClassFixture
     }
 
     [SqlServerFact]
+    public async Task A_statement_that_hands_over_its_rows_slowly_is_held_to_the_same_limit()
+    {
+        // Every row comes well inside the limit and all of them together far outside it.
+        using var executor = Executor(o => { o.StatementTimeout = TimeSpan.FromSeconds(2); o.MaxRows = 1_000_000; });
+        await Run(executor, "SELECT 1 AS one", "A");
+        const string Trickle = "SELECT a.name, REPLICATE(CAST('x' AS varchar(max)), 9000) AS wide, "
+            + "(SELECT COUNT_BIG(*) FROM sys.all_columns b WHERE b.name + a.name > 'm') AS n FROM sys.all_columns a CROSS JOIN sys.all_objects o OPTION (MAXDOP 1)";
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal(DataQueryExecutionException.TimedOut, (await Fails(executor, Trickle)).Code);
+        Assert.InRange(clock.Elapsed, TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(20));
+        Assert.Equal(0, await ScopeRows());
+    }
+
+    [SqlServerFact]
     public async Task Runs_at_the_same_time_each_see_their_own_scope()
     {
         using var executor = Executor(o => o.MaxConnections = 3);
@@ -321,6 +336,9 @@ public sealed class SqlServerExecutorTests(SqlServerDatabase db) : IClassFixture
             ("EXEC('ALTER VIEW q_orders AS SELECT * FROM dbo.orders WHERE dept = ''A''')",
              "EXEC('ALTER VIEW q_orders AS SELECT id, dept, amount, placed, at, paid, ref, rank, note FROM dbo.orders_in_scope()')"),
             ("EXEC('ALTER VIEW q_orders AS SELECT f.id FROM dbo.orders_in_scope() f JOIN dbo.ledger_secret l ON l.id = f.id')",
+             "EXEC('ALTER VIEW q_orders AS SELECT id, dept, amount, placed, at, paid, ref, rank, note FROM dbo.orders_in_scope()')"),
+            // It reads the function, and filters once more where a statement's condition can see it.
+            ("EXEC('ALTER VIEW q_orders AS SELECT id, amount, note FROM dbo.orders_in_scope() WHERE paid = 1')",
              "EXEC('ALTER VIEW q_orders AS SELECT id, dept, amount, placed, at, paid, ref, rank, note FROM dbo.orders_in_scope()')"),
         })
         {
@@ -429,6 +447,23 @@ public sealed class SqlServerExecutorTests(SqlServerDatabase db) : IClassFixture
         Assert.Equal(2, month);
     }
 
+    [Theory]
+    [InlineData("CREATE VIEW v AS SELECT id, amount * 2 AS d, CASE WHEN paid = 1 THEN note END AS n FROM dbo.f()", true)]
+    [InlineData("create or alter view [dbo].[v] with schemabinding as select id from dbo.f() x", true)]
+    [InlineData("CREATE VIEW v AS SELECT dept, SUM(amount) AS s FROM dbo.f() GROUP BY dept", true)]
+    [InlineData("CREATE VIEW v AS SELECT id FROM dbo.f() WHERE paid = 1", false)]
+    [InlineData("CREATE VIEW v AS SELECT dept FROM dbo.f() GROUP BY dept HAVING SUM(amount) > 1", false)]
+    [InlineData("CREATE VIEW v AS SELECT TOP 5 id FROM dbo.f() ORDER BY id", false)]
+    [InlineData("CREATE VIEW v AS SELECT a.id FROM dbo.f() a JOIN dbo.g() b ON a.id = b.id", false)]
+    [InlineData("CREATE VIEW v AS SELECT id FROM (SELECT id FROM dbo.f() WHERE paid = 1) x", false)]
+    [InlineData("CREATE VIEW v AS WITH x AS (SELECT id FROM dbo.f() WHERE paid = 1) SELECT id FROM x", false)]
+    [InlineData("CREATE VIEW v AS SELECT id FROM dbo.f() EXCEPT SELECT id FROM dbo.g()", false)]
+    [InlineData("CREATE VIEW v AS SELECT id FROM dbo.t", false)]
+    [InlineData("not a view", false)]
+    [InlineData(null, false)]
+    public void A_view_that_filters_hands_on_what_its_function_returns_and_filters_nothing_itself(string? definition, bool handsOn) =>
+        Assert.Equal(handsOn, SqlServerDataQuerySetup.OnlyHandsOn(definition));
+
     [Fact]
     public void Registration_needs_a_connection_known_views_and_the_host_needs_a_scope()
     {
@@ -473,6 +508,7 @@ public sealed class SqlServerExecutorTests(SqlServerDatabase db) : IClassFixture
         var answer = await scope.ServiceProvider.GetRequiredService<DataQueryService>().AskAsync("What did we order?", Caller("A"));
 
         Assert.StartsWith("Write one SQL Server (T-SQL) SELECT statement", asked);
+        Assert.Contains("AVG(1.0 * x)", asked, StringComparison.Ordinal);
         Assert.Equal(DataQueryOutcome.Answered, answer.Outcome);
         Assert.Equal(200.50m, answer.Result!.Rows.Single()["total"]);
     }

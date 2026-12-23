@@ -150,7 +150,7 @@ public sealed class SqlServerDataQueryExecutor : IDataQueryExecutor, IDisposable
         {
             try
             {
-                if (!await IsBoundedAsync(connection, cancellationToken).ConfigureAwait(false)) throw Unavailable("the read user is not bounded as it must be");
+                if (!await SqlServerDataQuerySetup.IsBoundedAsync(connection, _options, SqlServerDataQuerySetup.Views(_options, _views), cancellationToken).ConfigureAwait(false)) throw Unavailable("the read user is not bounded as it must be");
                 spid = await WriteScopeAsync(connection, token, scope, cancellationToken).ConfigureAwait(false);
                 await BecomeReaderAsync(connection, cancellationToken).ConfigureAwait(false);
             }
@@ -165,13 +165,6 @@ public sealed class SqlServerDataQueryExecutor : IDataQueryExecutor, IDisposable
             await connection.CloseAsync().ConfigureAwait(false);
             if (spid is { } number) await RemoveScopeAsync(number, token).ConfigureAwait(false);
         }
-    }
-
-    private async Task<bool> IsBoundedAsync(SqlConnection connection, CancellationToken cancellationToken)
-    {
-        await using var command = new SqlCommand(SqlServerDataQuerySetup.BoundarySql(_options), connection);
-        SqlServerDataQuerySetup.AddBoundaryParameters(command, _options, SqlServerDataQuerySetup.Views(_options, _views));
-        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is 1;
     }
 
     private async Task<int> WriteScopeAsync(SqlConnection connection, Guid token, string scope, CancellationToken cancellationToken)
@@ -222,6 +215,24 @@ public sealed class SqlServerDataQueryExecutor : IDataQueryExecutor, IDisposable
     }
 
     private async Task<DataQueryResult> QueryAsync(SqlConnection reader, DataQueryStatement statement, CancellationToken cancellationToken)
+    {
+        // One deadline for the whole run. CommandTimeout starts again at every read, so a statement that hands over its rows slowly would
+        // never reach it; it stays as the backstop.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(_options.StatementTimeout);
+        try
+        {
+            return await QueryUntilAsync(reader, statement, deadline.Token).ConfigureAwait(false);
+        }
+        catch (Exception e) when (deadline.IsCancellationRequested && (IsDatabaseFailure(e) || e is OperationCanceledException))
+        {
+            // SqlClient reports an interrupted command as its own error, whichever of the two interrupted it.
+            if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException("The data query was cancelled.", e, cancellationToken);
+            throw new DataQueryExecutionException(DataQueryExecutionException.TimedOut, "the statement ran past the time limit", e);
+        }
+    }
+
+    private async Task<DataQueryResult> QueryUntilAsync(SqlConnection reader, DataQueryStatement statement, CancellationToken cancellationToken)
     {
         // Compiled before it runs: what the database refuses here, no row had a part in. An error while it runs may be a row's doing, and
         // SQL Server quotes the row's value in it.
@@ -274,11 +285,6 @@ public sealed class SqlServerDataQueryExecutor : IDataQueryExecutor, IDisposable
         catch (Exception e) when (IsDatabaseFailure(e) && !cancellationToken.IsCancellationRequested)
         {
             throw Failure(e, reading: true);
-        }
-        catch (SqlException e)
-        {
-            // Cancelled by the caller: SqlClient reports the interrupted command as its own error.
-            throw new OperationCanceledException("The data query was cancelled.", e, cancellationToken);
         }
     }
 
