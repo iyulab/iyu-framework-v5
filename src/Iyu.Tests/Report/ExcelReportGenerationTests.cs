@@ -59,7 +59,7 @@ public class ExcelReportGenerationTests
             Assert.Equal("Gizmo", ws.Cell("B6").GetString());
             Assert.Equal(2, ws.Cell("C6").GetValue<int>());
 
-            Assert.Equal(49.97m, ws.Cell("D8").GetValue<decimal>());
+            Assert.Equal(49.97, ws.Cell("D8").GetValue<double>(), 10);
             Assert.Equal("Handle with care.", ws.Cell("A10").GetString());
 
             Assert.Equal("Sender", ws.Cell("A12").GetString());

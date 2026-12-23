@@ -95,3 +95,40 @@ jobs:
         env:
           IYU_TEST_POSTGRES: Host=localhost;Port=5432;Username=postgres;Password=ci-only;Database=postgres
         run: dotnet test IyuFramework.slnx -c Release --no-build --verbosity normal
+
+  # The packages are net10.0 builds, and an application on .NET 11 with EF Core 11 may reference them. A member EF Core changed
+  # breaks only there, at run time, so the same tests run once more with the newer platform around the same builds.
+  test-net11:
+    name: Packages inside a .NET 11 application
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x  # tools the build runs target net10.0
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-net11-${{ hashFiles('**/*.csproj', '**/Directory.Build.props') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Test
+        env:
+          IYU_TEST_POSTGRES: Host=localhost;Port=5432;Username=postgres;Password=ci-only;Database=postgres
+        run: dotnet test src/Iyu.Tests/Iyu.Tests.csproj -c Release -p:IyuTestNet=11

@@ -24,6 +24,7 @@ Requires the .NET 11 SDK (`global.json`); the projects target net10.0, so the te
 ```bash
 dotnet build IyuFramework.slnx
 dotnet test  IyuFramework.slnx
+dotnet test  src/Iyu.Tests -p:IyuTestNet=11   # the same packages inside an application on .NET 11 and EF Core 11
 ```
 
 `TreatWarningsAsErrors` is on — a warning breaks the build. Every shipped project carries one shared

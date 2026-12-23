@@ -7,7 +7,7 @@ generator-produced entities, plus optional modules for identity, attachments,
 chat, scheduled reports, office-document template rendering, and document-to-PDF
 conversion.
 
-Targets .NET 10. The projects ship as separate NuGet packages. Most share one version; the modules an application can use
+Targets .NET 10, and runs in an application on .NET 11 with EF Core 11 (the test suite runs on both). The projects ship as separate NuGet packages. Most share one version; the modules an application can use
 without the rest are each versioned on a line of their own ([Upgrading](#upgrading) lists them).
 
 ## Role in the stack

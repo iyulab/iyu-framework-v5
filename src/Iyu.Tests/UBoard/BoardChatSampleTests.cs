@@ -23,7 +23,8 @@ public sealed class BoardChatSampleHost : IDisposable
         // .../src/Iyu.Tests/bin/<configuration>/<framework>/ -> the sample's output of the same configuration, built beside the tests.
         var output = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
         var root = output.Parent!.Parent!.Parent!.Parent!.Parent!.FullName;
-        var dll = Path.Combine(root, "samples", "BoardChat", "bin", output.Parent!.Name, output.Name, "BoardChat.dll");
+        // The sample keeps its own framework when the tests run on a newer one (IyuTestNet).
+        var dll = Path.Combine(root, "samples", "BoardChat", "bin", output.Parent!.Name, "net10.0", "BoardChat.dll");
         Assert.True(File.Exists(dll), "The sample is built with the tests (a project reference); its output was not found.");
 
         var listener = new TcpListener(IPAddress.Loopback, 0);

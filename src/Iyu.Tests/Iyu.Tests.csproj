@@ -4,23 +4,36 @@
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
     <RootNamespace>Iyu.Tests</RootNamespace>
+    <PlatformVersion>10.0.16</PlatformVersion>
   </PropertyGroup>
+
+  <!-- `-p:IyuTestNet=11` runs the same tests as an application on .NET 11 and EF Core 11 would run the packages: the packages stay
+       net10.0 builds, only what is around them moves. A member EF Core changed shows there and nowhere else, since a net10.0 build
+       calls it by its old signature. -->
+  <PropertyGroup Condition="'$(IyuTestNet)' == '11'">
+    <TargetFramework>net11.0</TargetFramework>
+    <PlatformVersion>11.0.1</PlatformVersion>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(IyuTestNet)' == '11'">
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="$(PlatformVersion)" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
-    <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.16" />
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.16" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="$(PlatformVersion)" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="$(PlatformVersion)" />
     <!-- ConsumerNamespaceGuidanceTests compiles a consumer-shaped source file. -->
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.0" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.16" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="$(PlatformVersion)" />
     <!-- A relational provider where a query's meaning depends on one: an absent reference reads as null (LEFT JOIN),
          where the in-memory provider dereferences it. -->
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="$(PlatformVersion)" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
   </ItemGroup>
 
