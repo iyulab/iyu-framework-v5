@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Iyu.Shared;
 
 namespace Iyu.DataQuery;
 
@@ -290,7 +291,7 @@ public static partial class AnswerEvidence
         var totals = new Dictionary<string, decimal>(StringComparer.Ordinal);
         if (list.Count < 2) return totals;
         foreach (var column in list.SelectMany(r => r).Where(c => c.Value is decimal or int or long or short or double or float).GroupBy(c => c.Key))
-            totals[column.Key] = column.Sum(c => Convert.ToDecimal(c.Value, CultureInfo.InvariantCulture));
+            totals[column.Key] = column.Sum(c => DecimalReading.Of(c.Value));
         return totals;
     }
 
@@ -485,7 +486,7 @@ public static partial class AnswerEvidence
             case int or long or short or byte: AddNumber(Convert.ToDecimal(v, CultureInfo.InvariantCulture), pool); return;
             case double or float:
                 var dbl = Convert.ToDouble(v, CultureInfo.InvariantCulture);
-                if (double.IsFinite(dbl) && Math.Abs(dbl) < 7.9e27) AddNumber((decimal)dbl, pool);
+                if (double.IsFinite(dbl) && Math.Abs(dbl) < 7.9e27) AddNumber(DecimalReading.Of(v), pool);
                 return;
             case DateOnly date: pool.AddDate(date.Year, date.Month, date.Day); return;
             case DateTime dt: pool.AddDate(dt.Year, dt.Month, dt.Day); return;

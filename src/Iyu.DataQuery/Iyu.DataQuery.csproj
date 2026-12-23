@@ -10,4 +10,8 @@
     <ProjectReference Include="..\Iyu.AI\Iyu.AI.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\DecimalReading.cs" Link="Shared\DecimalReading.cs" />
+  </ItemGroup>
+
 </Project>

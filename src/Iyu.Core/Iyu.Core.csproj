@@ -6,4 +6,8 @@
     <RootNamespace>Iyu.Core</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\DecimalReading.cs" Link="Shared\DecimalReading.cs" />
+  </ItemGroup>
+
 </Project>

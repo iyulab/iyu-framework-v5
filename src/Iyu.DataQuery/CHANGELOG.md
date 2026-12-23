@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- On .NET 11 a correct answer about a `double` or `real` column could be withheld as `Unverified`: .NET 11 converts such a value to
+  `decimal` without rounding, so the result was read as `49.969999999999998863…` and not as `49.97`. A `real` column had the same on
+  .NET 10 (`1.1` read as `1.10000002384186`). Both are read as the number they show.
+
 ## [0.6.1] - 2026-12-23
 
 ### Fixed

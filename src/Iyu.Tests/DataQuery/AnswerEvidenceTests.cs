@@ -30,6 +30,16 @@ public sealed class AnswerEvidenceTests
     }
 
     [Fact]
+    public void A_floating_point_column_is_read_as_the_number_it_shows()
+    {
+        var rows = Rows([("item", "a"), ("price", 49.97), ("rate", 1.1f)], [("item", "b"), ("price", 0.1), ("rate", 2.2f)]);
+        var totals = AnswerEvidence.TotalsOf(rows);
+        Assert.Equal(50.07m, totals["price"]);
+        Assert.Equal(3.3m, totals["rate"]);
+        Assert.True(AnswerEvidence.Check("a costs 49.97 at 1.1, b 0.1 at 2.2.", new { rows, count = rows.Count }).Ok);
+    }
+
+    [Fact]
     public void Group_counts_in_the_evidence_let_a_summary_state_them_but_not_invented_counts_or_sums()
     {
         var rows = Enumerable.Range(0, 5).Select(i => new Dictionary<string, object?> { ["kind"] = "trip", ["status"] = i == 0 ? "APPROVED" : "DONE", ["amount"] = 100m })

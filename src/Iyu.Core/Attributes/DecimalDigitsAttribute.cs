@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
+using Iyu.Shared;
 
 namespace Iyu.Core.Attributes;
 
@@ -44,7 +45,7 @@ public sealed class DecimalDigitsAttribute : ValidationAttribute
     {
         if (value is null) return true;
         decimal number;
-        try { number = Convert.ToDecimal(value, CultureInfo.InvariantCulture); }
+        try { number = DecimalReading.Of(value); }
         catch (Exception e) when (e is InvalidCastException or FormatException or OverflowException) { return false; }
 
         // Dividing by one with the largest scale strips trailing zeros: 1.2000m becomes 1.2m.
