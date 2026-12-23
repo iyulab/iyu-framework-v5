@@ -25,8 +25,8 @@ public sealed class FluxIndexDocumentQueryOptions
     public string ApplicationName { get; set; } = "iyu-document-query";
 
     /// <summary>
-    /// Whether FluxIndex creates its tables. Default true. Turn it off when a schema tool owns the database; FluxIndex then expects the
-    /// tables to exist. A change of embedding model needs one more, whose name depends on the model: until the schema's owner has made it,
+    /// Whether FluxIndex creates its tables, in the first schema of the connection's <c>search_path</c>. Default true. Turn it off when a schema tool owns the database; FluxIndex then expects the
+    /// tables to exist, in any schema of the path. A change of embedding model needs one more, whose name depends on the model: until the schema's owner has made it,
     /// the reconcile is skipped with an exception that names it, and search stays closed.
     /// </summary>
     public bool AutoMigrate { get; set; } = true;

@@ -7,8 +7,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="FluxIndex.SDK" Version="0.114.0" />
-    <PackageReference Include="FluxIndex.Storage.PostgreSQL" Version="0.114.0" />
+    <PackageReference Include="FluxIndex.SDK" Version="0.115.0" />
+    <PackageReference Include="FluxIndex.Storage.PostgreSQL" Version="0.115.0" />
   </ItemGroup>
 
   <ItemGroup>

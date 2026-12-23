@@ -137,6 +137,52 @@ public sealed class FluxIndexDocumentIndexTests(VectorDatabase db) : IClassFixtu
     }
 
     [PostgreSqlFact]
+    public async Task An_index_that_makes_its_tables_uses_the_first_schema_of_the_search_path_alone()
+    {
+        var own = new VectorDatabase();
+        await own.InitializeAsync();
+        try
+        {
+            static Action<FluxIndexDocumentQueryOptions> Path(string path, bool migrate = true) => o =>
+            {
+                o.ConnectionString = new NpgsqlConnectionStringBuilder(o.ConnectionString) { SearchPath = path }.ConnectionString;
+                o.AutoMigrate = migrate;
+            };
+            await using (var connection = new NpgsqlConnection(own.ConnectionString))
+            {
+                await connection.OpenAsync();
+                await using var schema = new NpgsqlCommand("CREATE SCHEMA app", connection);
+                await schema.ExecuteNonQueryAsync();
+            }
+            var source = new MemoryDocumentSource();
+            source.Put(new SourceDocument("travel", "Travel rules", "hr", "# Hotel\nA hotel night is paid up to 100."));
+            await using (var inPublic = own.Index(configure: Path("public")))
+                Assert.True(await Service(source, inPublic).SyncAsync("travel"));
+
+            // Another schema in front: the index starts empty there, whatever a later schema holds.
+            await using (var inApp = own.Index(configure: Path("app,public")))
+                Assert.Empty(await inApp.GetPassageIdsAsync("travel", default));
+            // The schema named first again: the passages are where they were.
+            await using (var back = own.Index(configure: Path("public")))
+                Assert.Single(await back.GetPassageIdsAsync("travel", default));
+
+            // An index that makes nothing finds its tables anywhere on the path.
+            await using (var connection = new NpgsqlConnection(own.ConnectionString))
+            {
+                await connection.OpenAsync();
+                await using var schema = new NpgsqlCommand("CREATE SCHEMA empty_first", connection);
+                await schema.ExecuteNonQueryAsync();
+            }
+            await using (var reader = own.Index(configure: Path("empty_first,public", migrate: false)))
+                Assert.Single(await reader.GetPassageIdsAsync("travel", default));
+        }
+        finally
+        {
+            await own.DisposeAsync();
+        }
+    }
+
+    [PostgreSqlFact]
     public async Task A_changed_embedding_model_closes_search_until_reconcile_moves_the_index_to_it()
     {
         // A database of its own: the recorded model is the store's, and the other tests use the shared one's.
