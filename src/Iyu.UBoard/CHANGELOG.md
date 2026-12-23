@@ -6,6 +6,8 @@ All notable changes to this package are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-23
+
 ### Fixed
 
 - `Iyu.UBoard.EntityFrameworkCore`: a host on EF Core 11 whose board tables are keyed on a column of their own, with a unique index over

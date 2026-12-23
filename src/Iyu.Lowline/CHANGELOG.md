@@ -15,10 +15,9 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
-### Fixed
+## [0.57.0] - 2026-12-23
 
-- `Iyu.Lowline.EntityFrameworkCore` works in an application on EF Core 11. Every read and write of a record failed there with a
-  `MissingMethodException`, because EF Core 11 changed the type `IIndex.Properties` returns.
+An application on EF Core 11 also needs `Iyu.Lowline.EntityFrameworkCore` 0.65.4, which is versioned with the `Iyu.*` packages.
 
 ### Changed
 

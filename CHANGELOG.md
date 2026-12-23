@@ -32,7 +32,9 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.Core`, `Iyu.Data`, `Iyu.MainServer`, `Iyu.Server.GraphQL`.
+## [0.65.4] - 2026-12-23
+
+**Packages affected:** `Iyu.Core`, `Iyu.Data`, `Iyu.Lowline.EntityFrameworkCore`, `Iyu.MainServer`, `Iyu.Server.GraphQL`.
 
 ### Added
 
@@ -50,6 +52,8 @@ onward; earlier entries state the same consequence in prose where it applies.
 - **`Iyu.Data`: a host on EF Core 11 that registers the change feed starts.** EF Core 11 changed the type `IIndex.Properties`
   returns, so the start check of `AddIyuChangeFeed` failed there with a `MissingMethodException`. The packages still target
   .NET 10; an application on .NET 11 and EF Core 11 can use them.
+- **`Iyu.Lowline.EntityFrameworkCore` works in an application on EF Core 11.** Every read and write of a record failed there with a
+  `MissingMethodException`, for the same reason. It needs `Iyu.Lowline` 0.57.0.
 - **`Iyu.Core`: `[DecimalDigits]` judges a `double` or `float` by the digits it was written with, on .NET 11 too.** .NET 11 converts
   a floating-point value to `decimal` without rounding, so `49.97` became 28 digits and was refused where .NET 10 accepted it.
 

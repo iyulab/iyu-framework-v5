@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-23
+
 ### Fixed
 
 - On .NET 11 a correct answer about a `double` or `real` column could be withheld as `Unverified`: .NET 11 converts such a value to
