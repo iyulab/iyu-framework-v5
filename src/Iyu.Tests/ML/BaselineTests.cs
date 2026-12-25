@@ -249,5 +249,9 @@ public class BaselineTests
             Callers.Add(caller);
             return dataset == definition.Name ? AsAsync(rows) : throw new ArgumentException($"No dataset '{dataset}'.", nameof(dataset));
         }
+
+        public Task<IReadOnlyDictionary<string, object?>?> InputAsync(
+            string dataset, object subject, ClaimsPrincipal caller, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 }

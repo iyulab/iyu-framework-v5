@@ -51,17 +51,19 @@ internal static class EFMLDeclarations
 
     /// <summary>The entity, navigations or properties that are not part of the context's model.</summary>
     public static List<string> ModelProblems(IEFDatasetPlan plan, IModel model, Type contextType) =>
-        model.FindEntityType(plan.EntityType) is null
-            ? [$"dataset '{plan.Definition.Name}': {plan.EntityType.Name} is not part of the {contextType.Name} model"]
-            : Resolve(plan, model).Problems;
+        plan.Reads.Select(r => r.Root).Distinct().Where(root => model.FindEntityType(root) is null)
+            .Select(root => $"dataset '{plan.Definition.Name}': {root.Name} is not part of the {contextType.Name} model")
+            .Concat(Resolve(plan, model).Problems).ToList();
 
     private static Resolution Resolve(IEFDatasetPlan plan, IModel model)
     {
         var resolution = new Resolution([plan.EntityType], [], []);
         foreach (var read in plan.Reads)
         {
-            var type = plan.EntityType;
+            var type = read.Root;
+            if (!resolution.Entities.Contains(type)) resolution.Entities.Add(type);
             var entity = model.FindEntityType(type);
+            if (entity is null) continue; // said once for the entity, not for each of its properties
             foreach (var step in read.Path.Via)
             {
                 var navigation = entity?.FindNavigation(step.Name);

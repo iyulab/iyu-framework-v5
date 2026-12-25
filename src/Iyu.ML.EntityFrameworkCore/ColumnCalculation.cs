@@ -52,6 +52,9 @@ internal sealed class ColumnCalculation
     /// <summary>Whether the column is one stored value, unchanged.</summary>
     public bool IsStoredValue { get; private set; }
 
+    /// <summary>Whether a type, or its nullable form, is one of the numbers a calculation adds and multiplies.</summary>
+    public static bool IsArithmetic(Type type) => Numbers.Contains(Plain(type));
+
     /// <exception cref="ArgumentException">The expression reads or computes in a way that is not allowed in a column.</exception>
     public static ColumnCalculation Of(LambdaExpression column)
     {

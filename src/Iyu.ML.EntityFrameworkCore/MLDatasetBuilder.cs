@@ -11,7 +11,11 @@ namespace Iyu.ML.EntityFrameworkCore;
 public sealed class MLDatasetBuilder<TEntity> where TEntity : class
 {
     private readonly List<ColumnBinding> _columns = [];
+    private readonly List<IEFPast> _pasts = [];
     private Expression<Func<TEntity, bool>>? _filter;
+    private ColumnCalculation? _asOf;
+    private Type? _asOfType;
+    private Type? _pastType;
 
     /// <summary>Adds an input column.</summary>
     /// <param name="value">
@@ -44,6 +48,67 @@ public sealed class MLDatasetBuilder<TEntity> where TEntity : class
     }
 
     /// <summary>
+    /// Says at which moment a row's question was asked, or would have been: what was known before it may be used to answer, and
+    /// nothing later. Required by <see cref="Past{TPast}"/>.
+    /// </summary>
+    /// <param name="time">A property of the entity itself of type <see cref="DateTime"/>, <see cref="DateTimeOffset"/> or <see cref="DateOnly"/>.</param>
+    /// <typeparam name="TTime">The time's type.</typeparam>
+    /// <exception cref="ArgumentException">The expression is not such a property, or a time was already given.</exception>
+    public MLDatasetBuilder<TEntity> AsOf<TTime>(Expression<Func<TEntity, TTime>> time)
+    {
+        ArgumentNullException.ThrowIfNull(time);
+        if (_asOf is not null) throw new ArgumentException("A row has one time.", nameof(time));
+        var type = Nullable.GetUnderlyingType(typeof(TTime)) ?? typeof(TTime);
+        var calculation = ColumnCalculation.Of(time);
+        if (calculation is not { IsStoredValue: true, Reads: [{ Via.Count: 0 }] } || (type != typeof(DateTime) && type != typeof(DateTimeOffset) && type != typeof(DateOnly)))
+            throw new ArgumentException("A row's time is a date or time property of the entity itself, such as e => e.StartedAt.", nameof(time));
+        (_asOf, _asOfType) = (calculation, type);
+        RefuseWrongTime();
+        return this;
+    }
+
+    /// <summary>
+    /// Adds columns that sum up what was already known at the row's time: how many records there were, and what <paramref name="configure"/>
+    /// takes of them. The records are chosen by when they became known, so the answer cannot leak in from a record that was still
+    /// open — which a column written as a nested query would not notice.
+    /// </summary>
+    /// <param name="countColumn">The column for the number of records; a median of two is not a median of two hundred, and the model should see which it is.</param>
+    /// <param name="configure">Says when a record became known, which records belong to a row, and the statistics.</param>
+    /// <typeparam name="TPast">The entity the records are; it may be the dataset's own.</typeparam>
+    /// <remarks>
+    /// Reading the dataset holds the needed values of all past records in memory at once. A row whose time has no value has none in
+    /// these columns.
+    /// </remarks>
+    /// <exception cref="ArgumentException">There is no <c>KnownAt</c>, no <c>Same</c>, or the time's type is not the one of <see cref="AsOf{TTime}"/>.</exception>
+    public MLDatasetBuilder<TEntity> Past<TPast>(string countColumn, Action<MLPastBuilder<TEntity, TPast>> configure) where TPast : class
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(countColumn);
+        ArgumentNullException.ThrowIfNull(configure);
+        var past = new MLPastBuilder<TEntity, TPast>();
+        configure(past);
+        if (past.Known is null)
+            throw new ArgumentException($"Say with KnownAt when a {typeof(TPast).Name} became known; without it a value from after the row's time could be used.", nameof(configure));
+        if (past.Keys.Count == 0)
+            throw new ArgumentException($"Say with Same which {typeof(TPast).Name} records belong to a row.", nameof(configure));
+        if (_pastType is not null && _pastType != past.KnownType)
+            throw new ArgumentException("Every KnownAt of a dataset has the type of its AsOf.", nameof(configure));
+        _pastType = past.KnownType;
+        RefuseWrongTime();
+
+        var declared = new EFPast<TPast>(countColumn, past.Known, past.Filter, past.Keys, past.Statistics);
+        for (var place = 0; place < declared.Columns.Count; place++)
+            _columns.Add(new ColumnBinding(declared.Columns[place], MLColumnRole.Feature, null, null, (_pasts.Count, place)));
+        _pasts.Add(declared);
+        return this;
+    }
+
+    private void RefuseWrongTime()
+    {
+        if (_asOfType is not null && _pastType is not null && _asOfType != _pastType)
+            throw new ArgumentException($"KnownAt is a {_pastType.Name} and AsOf a {_asOfType.Name}; which came first is only certain when both have the same type.");
+    }
+
+    /// <summary>
     /// Restricts the rows. A filter reads the properties it names, so a property the host's read policies guard cannot
     /// appear in it any more than in a column. Called again, the predicates are combined with AND.
     /// </summary>
@@ -63,7 +128,9 @@ public sealed class MLDatasetBuilder<TEntity> where TEntity : class
     internal EFDatasetPlan<TEntity> Build(string name)
     {
         var definition = new MLDatasetDefinition(name, _columns.Select(c => new MLColumn(c.Column, c.Role)));
-        return new EFDatasetPlan<TEntity>(definition, _columns, _filter);
+        if (_pasts.Count > 0 && _asOf is null)
+            throw new ArgumentException($"Dataset '{name}' uses past values, so say with AsOf at which moment each row's question was asked.");
+        return new EFDatasetPlan<TEntity>(definition, _columns, _asOf, _pasts, _filter);
     }
 
     private MLDatasetBuilder<TEntity> Add<TValue>(Expression<Func<TEntity, TValue>> value, string? column, MLColumnRole role)
@@ -86,9 +153,9 @@ public sealed class MLDatasetBuilder<TEntity> where TEntity : class
                 : throw new ArgumentException($"The column '{value.Body}' needs a name: only a property of the entity itself can lend it its own.", nameof(column));
 
         var added = new ColumnBinding(name, role, calculation, value);
-        foreach (var other in _columns)
+        foreach (var other in _columns.Where(c => c.Calculation is not null))
         {
-            if (calculation.IsStoredValue && other.Calculation.IsStoredValue && calculation.Reads[0].Key == other.Calculation.Reads[0].Key)
+            if (calculation.IsStoredValue && other.Calculation!.IsStoredValue && calculation.Reads[0].Key == other.Calculation.Reads[0].Key)
                 throw new ArgumentException($"The property '{calculation.Reads[0].Key}' is already a column of this dataset; the same value as both an input and the answer would leak the answer.", nameof(value));
             if (added.Role != other.Role)
                 RefuseLeak(added.Role == MLColumnRole.Label ? added : other, added.Role == MLColumnRole.Label ? other : added);
@@ -99,14 +166,16 @@ public sealed class MLDatasetBuilder<TEntity> where TEntity : class
 
     private static void RefuseLeak(ColumnBinding label, ColumnBinding feature)
     {
-        if (label.Calculation.IsStoredValue && feature.Calculation.Reads.Any(r => r.Key == label.Calculation.Reads[0].Key))
+        if (label.Calculation!.IsStoredValue && feature.Calculation!.Reads.Any(r => r.Key == label.Calculation.Reads[0].Key))
             throw new ArgumentException($"The input '{feature.Column}' reads '{label.Calculation.Reads[0].Key}', which is the answer.", "value");
         if (ExpressionEqualityComparer.Instance.Equals(
-                label.Declared.Body, new ParameterReplacer(feature.Declared.Parameters[0], label.Declared.Parameters[0]).Visit(feature.Declared.Body)))
+                label.Declared!.Body, new ParameterReplacer(feature.Declared!.Parameters[0], label.Declared.Parameters[0]).Visit(feature.Declared.Body)))
             throw new ArgumentException($"The input '{feature.Column}' is calculated the same way as the answer.", "value");
     }
 
-    internal sealed record ColumnBinding(string Column, MLColumnRole Role, ColumnCalculation Calculation, LambdaExpression Declared);
+    /// <summary>A column: calculated from the row, or — when <c>Past</c> says which look at the past and which of its values — known from earlier records.</summary>
+    internal sealed record ColumnBinding(
+        string Column, MLColumnRole Role, ColumnCalculation? Calculation, LambdaExpression? Declared, (int Past, int Place)? Past = null);
 
     private sealed class ParameterReplacer(ParameterExpression from, Expression to) : ExpressionVisitor
     {

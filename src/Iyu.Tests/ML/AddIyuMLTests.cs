@@ -21,6 +21,10 @@ public sealed class AddIyuMLTests
         public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(
             string dataset, ClaimsPrincipal caller, CancellationToken cancellationToken = default) =>
             MLTestData.AsAsync([]);
+
+        public Task<IReadOnlyDictionary<string, object?>?> InputAsync(
+            string dataset, object subject, ClaimsPrincipal caller, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyDictionary<string, object?>?>(null);
     }
 
     private sealed class FixedGuard : IMLReadGuard

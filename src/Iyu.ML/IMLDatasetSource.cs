@@ -29,4 +29,22 @@ public interface IMLDatasetSource
     /// <exception cref="UnauthorizedAccessException">The caller may not read the dataset.</exception>
     IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(
         string dataset, ClaimsPrincipal caller, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Makes the input of a prediction about something that is not stored yet: the row <paramref name="dataset"/> would hold for it,
+    /// without the label. The same declaration makes both, so a model is asked with values worked out the way it was trained on.
+    /// </summary>
+    /// <param name="dataset">The dataset's name, as in <see cref="Datasets"/>.</param>
+    /// <param name="subject">
+    /// What the prediction is about: an instance of the dataset's entity with what is known filled in — the keys of what it refers to, and
+    /// the time the question is asked when the dataset has one. A property that was not set reads as what the instance holds, so a
+    /// number that may be unknown should be nullable. The dataset's row filter does not apply: it chooses rows to learn from.
+    /// </param>
+    /// <param name="caller">Who is asking; the same read permissions apply as for the rows.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>The input, or <c>null</c> when the caller may not read what it is made of.</returns>
+    /// <exception cref="ArgumentException">No dataset has that name, or the subject is of another type or has no time.</exception>
+    /// <exception cref="UnauthorizedAccessException">The caller may not read the dataset.</exception>
+    Task<IReadOnlyDictionary<string, object?>?> InputAsync(
+        string dataset, object subject, ClaimsPrincipal caller, CancellationToken cancellationToken = default);
 }

@@ -29,6 +29,18 @@ internal sealed class EFPropertyPath
     public string Key => string.Join('.', Via.Append(Property).Select(p => p.Name));
 
     /// <summary>
+    /// The same path from another expression, leaving out its first <paramref name="skip"/> navigations. A value behind a navigation may
+    /// be missing even when its own type cannot be: it comes as nullable, so it arrives as null.
+    /// </summary>
+    public Expression On(Expression entity, int skip = 0)
+    {
+        var value = Via.Skip(skip).Append(Property).Aggregate(entity, System.Linq.Expressions.Expression.Property);
+        return Via.Count > skip && value.Type.IsValueType && Nullable.GetUnderlyingType(value.Type) is null
+            ? System.Linq.Expressions.Expression.Convert(value, typeof(Nullable<>).MakeGenericType(value.Type))
+            : value;
+    }
+
+    /// <summary>
     /// The stored value a chain of member accesses on <paramref name="root"/> reads, or <c>null</c> when the node is not such a
     /// chain. What follows the stored value — the hour of a time, the length of a text — is not part of the path.
     /// </summary>
