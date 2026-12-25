@@ -15,6 +15,8 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
 
 ## [Unreleased]
 
+## [0.58.0] - 2026-12-26
+
 ### Changed
 
 - **BREAKING: `ILowlineRecordIndex` is gone.** The engine's `ILowlineStore` now says itself which scopes it holds records for

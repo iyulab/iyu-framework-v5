@@ -3819,7 +3819,7 @@ Without them those tests are skipped, except under CI (`CI` set), where a missin
 
 ## Status
 
-Version **0.65.4**. Unit and integration tests run against every project on each
+Version **0.66.0**. Unit and integration tests run against every project on each
 build, and warnings are errors. The OData/GraphQL runtime, identity, attachments, chat, and
 scheduled-report modules are all in place and consumed in production.
 

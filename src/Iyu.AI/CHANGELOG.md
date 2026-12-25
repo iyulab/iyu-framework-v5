@@ -12,6 +12,8 @@ so one release moves both, and this changelog describes them both.
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-26
+
 ### Changed
 
 - `Iyu.AI.IronHive` needs IronProw 0.25.7.

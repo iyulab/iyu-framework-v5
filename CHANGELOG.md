@@ -32,10 +32,15 @@ onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
 
-**Packages affected:** `Iyu.VaultAI`.
+## [0.66.0] - 2026-12-26
+
+**Packages affected:** `Iyu.VaultAI`, `Iyu.Lowline.EntityFrameworkCore`.
 
 ### Changed
 
+- **`Iyu.Lowline.EntityFrameworkCore` needs `Iyu.Lowline` 0.58.0**, whose engine asks the store itself which scopes and record ids it
+  holds. An application that calls `AddIyuLowline<TContext, TRecord, TTuning>` changes nothing in its registration; take both
+  packages together, since the host does not start on a mixed pair. What else changed is in the changelog of `Iyu.Lowline`.
 - **`Iyu.VaultAI`: a report with a few Chinese or Japanese characters in it has those lines rewritten, not the whole report.**
   Until now the report was generated again, up to three times; a model often repeated the characters in the same place, and
   figures and sentences that were right changed with them. Now only the lines at fault are sent back, at most twice for each
