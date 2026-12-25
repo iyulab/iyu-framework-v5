@@ -91,7 +91,7 @@ internal sealed class EFMLDeclarationCheck<TContext> : IHostedService where TCon
         foreach (var plan in plans)
         {
             problems.AddRange(EFMLDeclarations.ModelProblems(plan, model, typeof(TContext)));
-            problems.AddRange(EFMLDeclarations.Refusals(plan, guard));
+            problems.AddRange(EFMLDeclarations.Refusals(plan, model, guard));
         }
 
         if (problems.Count == 0) return;

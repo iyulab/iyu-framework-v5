@@ -5,9 +5,10 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Iyu.ML.EntityFrameworkCore;
 
 /// <summary>
-/// Reads declared datasets from the application's own <typeparamref name="TContext"/>. A column is a property the host named; a
-/// property it did not name is not selected from the database. The caller bounds what comes back: an anonymous caller is
-/// refused, and a caller the registered <see cref="IMLReadGuard"/> says may not read the entity gets no rows.
+/// Reads declared datasets from the application's own <typeparamref name="TContext"/>. A column is made of properties the host named;
+/// a property it did not name is not selected from the database. The caller bounds what comes back: an anonymous caller is
+/// refused, and a caller the registered <see cref="IMLReadGuard"/> says may not read the entity, or one of the entities
+/// it refers to that the columns or the filter use, gets no rows.
 /// </summary>
 /// <remarks>
 /// The rows are read in a scope of their own, so services that carry the current request — a tenant the middleware filled in,
@@ -58,16 +59,18 @@ public sealed class EFMLDatasetSource<TContext> : IMLDatasetSource where TContex
         if (unsaid.Count > 0)
             throw new InvalidOperationException("The dataset cannot be read: " + string.Join("; ", unsaid) + ".");
         var guard = scope.ServiceProvider.GetService<IMLReadGuard>();
-        var refused = EFMLDeclarations.Refusals(plan, guard);
-        if (refused.Count > 0)
-            throw new InvalidOperationException("The dataset cannot be read: " + string.Join("; ", refused) + ".");
-        if (guard is not null && !await guard.MayReadAsync(plan.EntityType, caller, cancellationToken).ConfigureAwait(false))
-            yield break;
-
         var context = scope.ServiceProvider.GetRequiredService<TContext>();
         var missing = EFMLDeclarations.ModelProblems(plan, context.Model, typeof(TContext));
         if (missing.Count > 0)
             throw new InvalidOperationException("The dataset cannot be read: " + string.Join("; ", missing) + ".");
+        var refused = EFMLDeclarations.Refusals(plan, context.Model, guard);
+        if (refused.Count > 0)
+            throw new InvalidOperationException("The dataset cannot be read: " + string.Join("; ", refused) + ".");
+        if (guard is not null)
+            foreach (var entity in EFMLDeclarations.Entities(plan, context.Model))
+                if (!await guard.MayReadAsync(entity, caller, cancellationToken).ConfigureAwait(false))
+                    yield break;
+
         await foreach (var row in plan.ReadAsync(context, cancellationToken).ConfigureAwait(false))
             yield return row;
     }

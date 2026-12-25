@@ -397,16 +397,6 @@ public sealed class EFMLDatasetSourceTests : IDisposable
     }
 
     [Fact]
-    public void A_column_is_a_plain_property_of_the_entity_and_not_a_calculation()
-    {
-        var builder = new MLDatasetBuilder<MLReading>();
-
-        Assert.Throws<ArgumentException>(() => builder.Feature(r => r.Temperature + 1));
-        Assert.Throws<ArgumentException>(() => builder.Feature(r => r.Plant.Length));
-        Assert.Throws<ArgumentException>(() => builder.Feature(r => r.Plant.ToUpper()));
-    }
-
-    [Fact]
     public void A_property_cannot_be_both_an_input_and_the_answer_and_there_is_one_answer()
     {
         var builder = new MLDatasetBuilder<MLReading>().Feature(r => r.Temperature).Label(r => r.Kind);

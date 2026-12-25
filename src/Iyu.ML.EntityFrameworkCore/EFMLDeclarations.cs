@@ -34,31 +34,64 @@ internal static class EFMLDeclarations
         return problems;
     }
 
-    /// <summary>The columns and filter properties the guard refuses. Needs no database and no model.</summary>
-    public static List<string> Refusals(IEFDatasetPlan plan, IMLReadGuard? guard)
+    /// <summary>What the guard refuses. Every road to a value is asked about: the property, the navigations that lead to it and their foreign keys.</summary>
+    public static List<string> Refusals(IEFDatasetPlan plan, IModel model, IMLReadGuard? guard)
     {
         var problems = new List<string>();
         if (guard is null) return problems;
 
-        foreach (var read in plan.Reads)
-            if (guard.RefusalFor(plan.EntityType, read.Property) is { } refusal)
-                problems.Add($"dataset '{plan.Definition.Name}': {plan.EntityType.Name}.{read.Property} cannot be read as a {read.Use} — {refusal}");
-        return problems;
+        foreach (var read in Resolve(plan, model).Reads)
+            if (guard.RefusalFor(read.Entity, read.Property) is { } refusal)
+                problems.Add($"dataset '{plan.Definition.Name}': {read.Entity.Name}.{read.Property} cannot be read as a {read.Use} — {refusal}");
+        return problems.Distinct().ToList();
     }
 
-    /// <summary>The entity or properties that are not part of the context's model.</summary>
-    public static List<string> ModelProblems(IEFDatasetPlan plan, IModel model, Type contextType)
+    /// <summary>The entities the dataset reads: the one its rows come from and every one a navigation reaches.</summary>
+    public static IReadOnlyList<Type> Entities(IEFDatasetPlan plan, IModel model) => Resolve(plan, model).Entities;
+
+    /// <summary>The entity, navigations or properties that are not part of the context's model.</summary>
+    public static List<string> ModelProblems(IEFDatasetPlan plan, IModel model, Type contextType) =>
+        model.FindEntityType(plan.EntityType) is null
+            ? [$"dataset '{plan.Definition.Name}': {plan.EntityType.Name} is not part of the {contextType.Name} model"]
+            : Resolve(plan, model).Problems;
+
+    private static Resolution Resolve(IEFDatasetPlan plan, IModel model)
     {
-        var problems = new List<string>();
-        var entity = model.FindEntityType(plan.EntityType);
-        if (entity is null)
+        var resolution = new Resolution([plan.EntityType], [], []);
+        foreach (var read in plan.Reads)
         {
-            problems.Add($"dataset '{plan.Definition.Name}': {plan.EntityType.Name} is not part of the {contextType.Name} model");
-            return problems;
-        }
+            var type = plan.EntityType;
+            var entity = model.FindEntityType(type);
+            foreach (var step in read.Path.Via)
+            {
+                var navigation = entity?.FindNavigation(step.Name);
+                if (navigation is null || navigation.IsCollection)
+                {
+                    resolution.Problems.Add($"dataset '{plan.Definition.Name}': {type.Name}.{step.Name} is not a reference to another entity ({read.Use})");
+                    entity = null;
+                    break;
+                }
 
-        foreach (var read in plan.Reads.Where(r => entity.FindProperty(r.Property) is null))
-            problems.Add($"dataset '{plan.Definition.Name}': {plan.EntityType.Name}.{read.Property} is not a mapped column ({read.Use})");
-        return problems;
+                resolution.Reads.Add(new Read(type, step.Name, read.Use));
+                // Which row a navigation leads to is what its foreign key holds, so following one reads the key as well.
+                var holder = navigation.IsOnDependent ? type : navigation.TargetEntityType.ClrType;
+                if (!navigation.ForeignKey.IsOwnership)
+                    resolution.Reads.AddRange(navigation.ForeignKey.Properties.Select(p => new Read(holder, p.Name, read.Use)));
+
+                entity = navigation.TargetEntityType;
+                type = entity.ClrType;
+                if (!navigation.ForeignKey.IsOwnership && !resolution.Entities.Contains(type)) resolution.Entities.Add(type);
+            }
+
+            if (entity is null) continue;
+            resolution.Reads.Add(new Read(type, read.Path.Property.Name, read.Use));
+            if (entity.FindProperty(read.Path.Property.Name) is null)
+                resolution.Problems.Add($"dataset '{plan.Definition.Name}': {type.Name}.{read.Path.Property.Name} is not a mapped column ({read.Use})");
+        }
+        return resolution;
     }
+
+    private sealed record Read(Type Entity, string Property, string Use);
+
+    private sealed record Resolution(List<Type> Entities, List<Read> Reads, List<string> Problems);
 }
