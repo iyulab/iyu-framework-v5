@@ -50,11 +50,11 @@ public sealed class ConstantBaseline : IMLPredictor
     public static ConstantBaseline FitClassification(
         string modelName, string version, MLDatasetDefinition definition, IEnumerable<IReadOnlyDictionary<string, object?>> rows)
     {
-        var (label, counter) = (LabelOf(definition), new ClassCounter());
+        var (label, counter) = (MLValues.LabelOf(definition), new LabelCounter());
         ArgumentNullException.ThrowIfNull(rows);
         foreach (var row in rows)
             counter.Add(row, label);
-        return counter.Build(modelName, version);
+        return BuildClassification(modelName, version, counter);
     }
 
     /// <summary>The asynchronous <see cref="FitClassification"/>.</summary>
@@ -67,11 +67,11 @@ public sealed class ConstantBaseline : IMLPredictor
         string modelName, string version, MLDatasetDefinition definition,
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows, CancellationToken cancellationToken = default)
     {
-        var (label, counter) = (LabelOf(definition), new ClassCounter());
+        var (label, counter) = (MLValues.LabelOf(definition), new LabelCounter());
         ArgumentNullException.ThrowIfNull(rows);
         await foreach (var row in rows.WithCancellation(cancellationToken).ConfigureAwait(false))
             counter.Add(row, label);
-        return counter.Build(modelName, version);
+        return BuildClassification(modelName, version, counter);
     }
 
     /// <summary>Fits the median of the label. The label values must be numbers.</summary>
@@ -84,10 +84,10 @@ public sealed class ConstantBaseline : IMLPredictor
     public static ConstantBaseline FitRegression(
         string modelName, string version, MLDatasetDefinition definition, IEnumerable<IReadOnlyDictionary<string, object?>> rows)
     {
-        var (label, values) = (LabelOf(definition), new List<double>());
+        var (label, values) = (MLValues.LabelOf(definition), new List<double>());
         ArgumentNullException.ThrowIfNull(rows);
         foreach (var row in rows)
-            AddNumber(values, row, label);
+            MLValues.AddNumber(values, row, label);
         return BuildRegression(modelName, version, values);
     }
 
@@ -101,10 +101,10 @@ public sealed class ConstantBaseline : IMLPredictor
         string modelName, string version, MLDatasetDefinition definition,
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows, CancellationToken cancellationToken = default)
     {
-        var (label, values) = (LabelOf(definition), new List<double>());
+        var (label, values) = (MLValues.LabelOf(definition), new List<double>());
         ArgumentNullException.ThrowIfNull(rows);
         await foreach (var row in rows.WithCancellation(cancellationToken).ConfigureAwait(false))
-            AddNumber(values, row, label);
+            MLValues.AddNumber(values, row, label);
         return BuildRegression(modelName, version, values);
     }
 
@@ -134,59 +134,21 @@ public sealed class ConstantBaseline : IMLPredictor
         return new MLPrediction(Value, stamp, Confidence);
     }
 
-    private static string LabelOf(MLDatasetDefinition definition)
+    private static ConstantBaseline BuildClassification(string modelName, string version, LabelCounter counter)
     {
-        ArgumentNullException.ThrowIfNull(definition);
-        return definition.Label
-            ?? throw new ArgumentException($"Dataset '{definition.Name}' has no label column, so there is nothing to answer with.", nameof(definition));
-    }
-
-    private static void AddNumber(List<double> values, IReadOnlyDictionary<string, object?> row, string label)
-    {
-        if (row.TryGetValue(label, out var value) && MLValues.TryRead(value, label, out var number))
-            values.Add(number);
+        MLValues.RequireNames(modelName, version);
+        if (counter.Total == 0)
+            throw new InvalidOperationException("No row carries a label, so there is nothing to answer with.");
+        var (value, share) = counter.MostFrequent();
+        return new ConstantBaseline(modelName, version, MLTasks.Classification, value, share, counter.Total);
     }
 
     private static ConstantBaseline BuildRegression(string modelName, string version, List<double> values)
     {
-        RequireNames(modelName, version);
+        MLValues.RequireNames(modelName, version);
         if (values.Count == 0)
             throw new InvalidOperationException("No row carries a label, so there is nothing to take the median of.");
         values.Sort();
         return new ConstantBaseline(modelName, version, MLTasks.Regression, MLValues.Median(values), null, values.Count);
-    }
-
-    private static void RequireNames(string modelName, string version)
-    {
-        if (string.IsNullOrWhiteSpace(modelName))
-            throw new ArgumentException("A baseline needs a model name.", nameof(modelName));
-        if (string.IsNullOrWhiteSpace(version))
-            throw new ArgumentException("A baseline needs a version.", nameof(version));
-    }
-
-    private sealed class ClassCounter
-    {
-        private readonly Dictionary<string, (object? Sample, long Count)> _counts = new(StringComparer.Ordinal);
-        private long _total;
-
-        public void Add(IReadOnlyDictionary<string, object?> row, string label)
-        {
-            if (!row.TryGetValue(label, out var value) || value is null)
-                return;
-            var key = MLCsv.Format(value);
-            _counts[key] = _counts.TryGetValue(key, out var seen) ? (seen.Sample, seen.Count + 1) : (value, 1);
-            _total++;
-        }
-
-        public ConstantBaseline Build(string modelName, string version)
-        {
-            RequireNames(modelName, version);
-            if (_total == 0)
-                throw new InvalidOperationException("No row carries a label, so there is nothing to answer with.");
-
-            // Most frequent; on a tie the label that sorts first, so the answer does not depend on the order rows arrived in.
-            var best = _counts.OrderByDescending(p => p.Value.Count).ThenBy(p => p.Key, StringComparer.Ordinal).First();
-            return new ConstantBaseline(modelName, version, MLTasks.Classification, best.Value.Sample, (double)best.Value.Count / _total, _total);
-        }
     }
 }

@@ -37,6 +37,42 @@ internal static class MLValues
         return sorted.Count % 2 == 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
     }
 
+    /// <summary>
+    /// Where the next value lies with probability <paramref name="coverage"/> when it comes from where <paramref name="sorted"/> came
+    /// from, or <c>null</c> when there are too few values to say. The bounds are values themselves, chosen so that the share holds for a
+    /// new value and not only for the ones at hand, among which any interval looks better than it is.
+    /// </summary>
+    public static MLInterval? IntervalOf(IReadOnlyList<double> sorted, double coverage)
+    {
+        // The next of n + 1 values is equally likely to take any place among them. The small addition undoes the rounding of 1 - coverage.
+        var outside = (int)Math.Floor((sorted.Count + 1) * (1 - coverage) / 2 + 1e-9);
+        return outside < 1 ? null : new MLInterval(sorted[outside - 1], sorted[^outside], coverage);
+    }
+
+    /// <summary>The label column, or a refusal: what is fitted or measured here needs an answer to go by.</summary>
+    public static string LabelOf(MLDatasetDefinition definition)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        return definition.Label
+            ?? throw new ArgumentException($"Dataset '{definition.Name}' has no label column, so there is no answer to go by.", nameof(definition));
+    }
+
+    /// <summary>Adds the label of a row, if it has one, as a number.</summary>
+    public static void AddNumber(List<double> values, IReadOnlyDictionary<string, object?> row, string label)
+    {
+        if (row.TryGetValue(label, out var value) && TryRead(value, label, out var number))
+            values.Add(number);
+    }
+
+    /// <summary>Refuses a baseline that could not be told from another.</summary>
+    public static void RequireNames(string modelName, string version)
+    {
+        if (string.IsNullOrWhiteSpace(modelName))
+            throw new ArgumentException("A baseline needs a model name.", nameof(modelName));
+        if (string.IsNullOrWhiteSpace(version))
+            throw new ArgumentException("A baseline needs a version.", nameof(version));
+    }
+
     /// <summary>A fresh identifier for one answer; time-ordered, so answers sort in the order they were given.</summary>
     public static string NewPredictionId() => Guid.CreateVersion7().ToString("N", CultureInfo.InvariantCulture);
 }
