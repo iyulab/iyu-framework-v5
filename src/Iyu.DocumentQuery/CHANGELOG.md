@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
 ### Added
 
 - **`FluxIndexDocumentQueryOptions.RefillOnModelChange`** — a change of embedding model without the right to make tables. The reconcile
