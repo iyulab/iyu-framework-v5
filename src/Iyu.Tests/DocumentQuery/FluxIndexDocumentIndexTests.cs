@@ -14,16 +14,16 @@ namespace Iyu.Tests.DocumentQuery;
 /// A deterministic embedding: character bigrams hashed into a small vector, so texts sharing words are close. No network, same vector for
 /// the same text.
 /// </summary>
-internal sealed class BigramEmbeddingGenerator(string modelId = "bigram-64") : IEmbeddingGenerator<string, Embedding<float>>
+internal sealed class BigramEmbeddingGenerator(string modelId = "bigram-64", int dimensions = BigramEmbeddingGenerator.Dimensions) : IEmbeddingGenerator<string, Embedding<float>>
 {
     public const int Dimensions = 64;
 
     public Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(IEnumerable<string> values, EmbeddingGenerationOptions? options = null, CancellationToken cancellationToken = default) =>
         Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(values.Select(v => new Embedding<float>(Embed(v)) { ModelId = modelId })));
 
-    private static float[] Embed(string text)
+    private float[] Embed(string text)
     {
-        var v = new double[Dimensions];
+        var v = new double[dimensions];
         var s = text.ToLowerInvariant();
         for (var i = 0; i < s.Length - 1; i++)
         {
@@ -31,14 +31,14 @@ internal sealed class BigramEmbeddingGenerator(string modelId = "bigram-64") : I
             var h = unchecked((int)2166136261u);
             h = unchecked((h ^ s[i]) * 16777619);
             h = unchecked((h ^ s[i + 1]) * 16777619);
-            v[(int)((uint)h % Dimensions)] += 1;
+            v[(int)((uint)h % dimensions)] += 1;
         }
         var norm = Math.Sqrt(v.Sum(x => x * x));
         return [.. v.Select(x => (float)(norm == 0 ? 0 : x / norm))];
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) =>
-        serviceKey is null && serviceType == typeof(EmbeddingGeneratorMetadata) ? new EmbeddingGeneratorMetadata("test", null, modelId, Dimensions)
+        serviceKey is null && serviceType == typeof(EmbeddingGeneratorMetadata) ? new EmbeddingGeneratorMetadata("test", null, modelId, dimensions)
         : serviceKey is null && serviceType.IsInstanceOfType(this) ? this : null;
 
     public void Dispose() { }
@@ -219,6 +219,108 @@ public sealed class FluxIndexDocumentIndexTests(VectorDatabase db) : IClassFixtu
         {
             await own.DisposeAsync();
         }
+    }
+
+    /// <summary>A schema tool owns the tables and the application's role may only read and write rows.</summary>
+    [PostgreSqlFact]
+    public async Task A_role_that_cannot_make_tables_changes_the_model_by_filling_the_index_again()
+    {
+        var own = new VectorDatabase();
+        await own.InitializeAsync();
+        var role = own.Database + "_app";
+        const string password = "app-only-for-this-test";
+        try
+        {
+            var source = new MemoryDocumentSource();
+            source.Put(new SourceDocument("rules", "Rules", "hr", "Overtime is paid at 150 percent."));
+            source.Put(new SourceDocument("leave", "Leave", "hr", "# Annual\nAnnual leave is 15 days.\n# Sick\nSick leave needs a note."));
+            await using (var owner = own.Index("model-a"))
+                Assert.Equal(new DocumentReconcileResult(2, 2, 0), await Service(source, owner).ReconcileAsync());
+            await ExecuteAsync(own, $"CREATE ROLE {role} LOGIN PASSWORD '{password}'; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {role}; "
+                + $"GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {role}");
+
+            Action<FluxIndexDocumentQueryOptions> AsApplication(bool refill) => o =>
+            {
+                o.ConnectionString = new NpgsqlConnectionStringBuilder(o.ConnectionString) { Username = role, Password = password }.ConnectionString;
+                o.AutoMigrate = false;
+                o.RefillOnModelChange = refill;
+            };
+
+            // Without the setting the move needs a table this role may not make: skipped, and the old vectors are still there.
+            await using (var beside = own.Index("model-b", AsApplication(refill: false)))
+            {
+                Assert.True((await Service(source, beside).ReconcileAsync()).Skipped);
+                Assert.False((await beside.CheckAsync(default)).Open);
+                Assert.Equal(3L, await ScalarAsync(own, "SELECT count(*) FROM vectors"));
+            }
+
+            await using var index = own.Index("model-b", AsApplication(refill: true));
+            Assert.True((await index.CheckAsync(default)).ModelChanged);
+            Assert.Empty(await Service(source, index).SearchAsync("overtime", ["hr"]));
+            Assert.Equal(new DocumentReconcileResult(2, 2, 0), await Service(source, index).ReconcileAsync());
+
+            Assert.True((await index.CheckAsync(default)).Open);
+            Assert.Contains(await Service(source, index).SearchAsync("overtime percent", ["hr"]), c => c.DocumentId == "rules");
+            Assert.Equal(3L, await ScalarAsync(own, "SELECT count(*) FROM vectors"));
+            Assert.Equal(new DocumentReconcileResult(2, 0, 0), await Service(source, index).ReconcileAsync());   // nothing left to do
+
+            // An instance still on the old model is refused rather than mixing its vectors in.
+            await using var late = own.Index("model-a", AsApplication(refill: true));
+            source.Put(new SourceDocument("rules", "Rules", "hr", "Overtime is paid at 200 percent."));
+            await Assert.ThrowsAnyAsync<Exception>(() => Service(source, late).SyncAsync("rules"));
+        }
+        finally
+        {
+            await own.DisposeAsync();
+            if (!string.IsNullOrEmpty(PostgreSqlDatabase.AdminConnectionString)) await DropRoleAsync(role);
+        }
+    }
+
+    [PostgreSqlFact]
+    public async Task A_model_of_another_dimension_discards_nothing_and_search_stays_closed()
+    {
+        var own = new VectorDatabase();
+        await own.InitializeAsync();
+        try
+        {
+            var source = new MemoryDocumentSource();
+            source.Put(new SourceDocument("rules", "Rules", "hr", "Overtime is paid at 150 percent."));
+            await using (var first = own.Index("model-a"))
+                Assert.Equal(new DocumentReconcileResult(1, 1, 0), await Service(source, first).ReconcileAsync());
+
+            await using var wider = own.Index("model-w", o =>
+            {
+                o.AutoMigrate = false;
+                o.RefillOnModelChange = true;
+                o.Embedding = b => b.UseEmbeddingGenerator(new BigramEmbeddingGenerator("model-w", 96));
+            });
+            Assert.True((await Service(source, wider).ReconcileAsync()).Skipped);
+            Assert.False((await wider.CheckAsync(default)).Open);
+            Assert.Equal(1L, await ScalarAsync(own, "SELECT count(*) FROM vectors"));
+
+            await using var back = own.Index("model-a");       // the old model still finds its index as it was
+            Assert.True((await back.CheckAsync(default)).Open);
+        }
+        finally
+        {
+            await own.DisposeAsync();
+        }
+    }
+
+    private static async Task DropRoleAsync(string role)
+    {
+        await using var admin = new NpgsqlConnection(PostgreSqlDatabase.AdminConnectionString);
+        await admin.OpenAsync();
+        await using var drop = new NpgsqlCommand($"DROP ROLE IF EXISTS {role}", admin);
+        await drop.ExecuteNonQueryAsync();
+    }
+
+    private static async Task ExecuteAsync(VectorDatabase own, string sql)
+    {
+        await using var connection = new NpgsqlConnection(own.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
     }
 
     private static async Task<long> ScalarAsync(VectorDatabase own, string sql)

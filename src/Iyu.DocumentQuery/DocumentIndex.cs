@@ -60,6 +60,7 @@ public interface IDocumentIndex
     /// Moves the index to the configured embedding model after <see cref="CheckAsync"/> reported <see cref="IndexState.ModelChanged"/>:
     /// every stored passage is embedded again with it, the new vectors become the ones searched, and the old ones are removed. Search stays
     /// closed until it returns. A failure leaves the old vectors in use and what was embedded so far kept, so calling it again continues.
+    /// An adapter may empty the index instead and leave the writing to the reconcile pass, which goes on to compare every document.
     /// The reconcile pass calls it while holding the reconcile lock.
     /// </summary>
     /// <returns>The passages embedded by this call (0 when the index was already on the configured model).</returns>

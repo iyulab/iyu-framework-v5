@@ -5,9 +5,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`FluxIndexDocumentQueryOptions.RefillOnModelChange`** — a change of embedding model without the right to make tables. The reconcile
+  pass empties the index and fills it again from the documents, in the tables it has. Before, with `AutoMigrate = false`, every pass was
+  skipped and search stayed closed until the schema's owner had made a table named after the model. The new model must have the dimension
+  of the table. Off by default.
+
 ### Changed
 
-- `Iyu.DocumentQuery.FluxIndex` depends on FluxIndex 0.115.0 (was 0.114.0). **With `AutoMigrate` on, the index's tables are looked for and
+- `Iyu.DocumentQuery.FluxIndex` depends on FluxIndex 0.117.1 (was 0.114.0). **With `AutoMigrate` on, the index's tables are looked for and
   made in the first schema of the connection's `search_path` alone** (🔇 no build-time signal). Before, a table of the same name in a later
   schema was used. When yours are in a later schema, name that schema first or set `AutoMigrate = false`; otherwise the index starts empty,
   and the next reconcile pass embeds every document again.

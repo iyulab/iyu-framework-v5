@@ -26,10 +26,18 @@ public sealed class FluxIndexDocumentQueryOptions
 
     /// <summary>
     /// Whether FluxIndex creates its tables, in the first schema of the connection's <c>search_path</c>. Default true. Turn it off when a schema tool owns the database; FluxIndex then expects the
-    /// tables to exist, in any schema of the path. A change of embedding model needs one more, whose name depends on the model: until the schema's owner has made it,
-    /// the reconcile is skipped with an exception that names it, and search stays closed.
+    /// tables to exist, in any schema of the path. A change of embedding model then needs <see cref="RefillOnModelChange"/>, or one more table, whose name depends on
+    /// the model: until the schema's owner has made it, the reconcile is skipped with an exception that names it, and search stays closed.
     /// </summary>
     public bool AutoMigrate { get; set; } = true;
+
+    /// <summary>
+    /// How the reconcile pass follows a change of embedding model. False (default): every stored passage is embedded again beside the old
+    /// vectors, in a table of its own, and search changes over when all are there. True: the index is emptied and the same pass fills it
+    /// again from the documents, in the tables it has. That needs no right to make tables, and search answers from what has been written so far
+    /// until the pass is done. The new model must have the dimension of the table; with another one nothing is discarded and search stays closed.
+    /// </summary>
+    public bool RefillOnModelChange { get; set; }
 
     /// <summary>
     /// Supplies the embedding: call <c>UseEmbeddingService</c> or <c>UseEmbeddingGenerator</c> on the builder. Required — the module ships
@@ -177,7 +185,7 @@ public sealed class FluxIndexDocumentIndex : IDocumentIndex, IAsyncDisposable
             var current = EmbeddingOf(context).GetIdentity();
             var store = StoreOf(context);
             if (await store.GetRecordedIdentityAsync(cancellationToken) is { } recorded && !recorded.Equals(current))
-                return store.SupportsEmbeddingSpaces
+                return store.SupportsEmbeddingSpaces || _options.RefillOnModelChange
                     ? IndexState.OtherModel($"the index was built with {recorded} and the configured embedding is {current}; the next reconcile moves it")
                     : IndexState.Closed($"the index was built with {recorded} and the configured embedding is {current}, and its store cannot switch models");
             return IndexState.Ready;
@@ -200,6 +208,13 @@ public sealed class FluxIndexDocumentIndex : IDocumentIndex, IAsyncDisposable
     public async Task<int> SwitchModelAsync(CancellationToken cancellationToken)
     {
         var context = Context;
+        if (_options.RefillOnModelChange)
+        {
+            // One transaction: the vectors and the recorded model change together or not at all. The pass that called writes the documents next.
+            var removed = await context.Indexer.ResetEmbeddingAsync(cancellationToken: cancellationToken);
+            _log.LogInformation("The document index was emptied for the configured embedding model: {Passages} passage(s) removed, to be written again from the documents", removed);
+            return 0;
+        }
         var previous = await StoreOf(context).GetRecordedIdentityAsync(cancellationToken);
         // FluxIndex builds the configured model's space beside the active one, checks it, then makes it active in one step.
         var result = await context.Indexer.SwitchEmbeddingAsync(EmbeddingOf(context), new EmbeddingSwitchOptions(), cancellationToken);

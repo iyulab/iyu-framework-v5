@@ -3476,7 +3476,9 @@ var citations = await documentQuery.SearchAsync(question, scopesOfThisCaller);
   against the role's connection limit beside the application's pool. `AutoMigrate = false` when a schema tool owns the database.
   With it off, the move needs a table the index may not create: every pass is `Skipped` and search stays closed until the schema's owner
   has made it — like `vectors`, with the new model's dimension, under the name the logged exception gives (`vectors_…`, which depends on
-  the model). Plan a change of model together with a change of schema.
+  the model). `RefillOnModelChange = true` needs no table: the pass empties the index and writes every document again with the new model,
+  which must have the same dimension. Until it is done, search answers from what has been written so far. Change the model on every instance
+  at the same time: one that still runs the old model is refused by the index, and its own next pass moves the index back.
 - **Without an index adapter the host does not start**, and the message names what is missing.
 
 ## Importing tables people fill in (`Iyu.BulkImport`)
