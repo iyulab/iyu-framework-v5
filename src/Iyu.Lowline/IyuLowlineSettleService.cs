@@ -159,7 +159,7 @@ public sealed class IyuLowlineSettleService(
             }
 
             settled = await forms.SettleAsync(
-                scope, recordId, saved.Values, draft, SettledBy.Person, attestation, cancellationToken);
+                scope, recordId, saved.Values, draft is null ? null : Draft.Parse(draft), SettledBy.Person, attestation, cancellationToken);
 
             // Used up only now that the record is settled: a settle that failed leaves the draw for the retry.
             if (drawn) await recheck.ClearAsync(scope, recordId, settler!, cancellationToken);

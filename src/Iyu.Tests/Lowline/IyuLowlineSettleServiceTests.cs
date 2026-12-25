@@ -165,6 +165,18 @@ public sealed class IyuLowlineSettleServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_draft_that_names_a_field_the_form_does_not_have_is_refused_and_nothing_is_stored()
+    {
+        _hook.Save("r1", owner: "alice", space: "plant-a", customer: "acme", colour: "red");
+
+        var outcome = await Settle("order", "r1", """{"fields":{"colr":{"shown":{"value":"red"}}}}""", Person("alice"));
+
+        Assert.Equal(IyuLowlineSettleStatus.Refused, outcome.Status);
+        Assert.Equal(IyuLowlineSettleRefusal.NotLearned, outcome.Refusal);
+        Assert.Empty(await Stored());
+    }
+
+    [Fact]
     public async Task A_draft_over_the_limit_is_refused_before_the_hook_reads_anything()
     {
         _hook.Save("r1", owner: "alice", space: "plant-a", customer: "acme", colour: "red");

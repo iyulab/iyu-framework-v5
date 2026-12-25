@@ -24,6 +24,22 @@ Releases up to 0.47.0 are recorded in the repository's `CHANGELOG.md`; this file
   own moves `ListScopesAsync` and `ListRecordIdsAsync` onto that store under the engine's names and drops the second
   registration. Code that injected `ILowlineRecordIndex` injects `ILowlineStore`. Take `Iyu.Lowline.EntityFrameworkCore`
   of the same release with it: an earlier one was built for the interface that is gone, and the host does not start on the pair.
+- **The engine is `Lowline` 0.19.0** (from 0.17.0). A host that also uses `Lowline.Sqlite` or `Lowline.Extensions.AI` takes them at
+  the same version.
+- A draft that says a suggestion was shown or held back for a field the form does not have is refused, and the record is not
+  learned (🔇 no build-time signal). The name was dropped before, and the value counted as typed with nothing in view. What `<lowline-form>` sends
+  is unaffected; a page that writes its own draft may send a misspelt name.
+- A field left without a suggestion because a value it must not miss was settled before under the same key says `must-catch`; it
+  said `unsure` before (🔇 no build-time signal). A page that turns the reasons into text adds this one.
+
+### Added
+
+- A form's definition may carry `revisions`: what became of the codes of a choice field when its list changed. Records settled
+  before the change then teach by today's codes.
+
+### Fixed
+
+- A field that was opened empty and saved empty is no longer recorded as emptied by the person.
 
 ## [0.57.0] - 2026-12-23
 
