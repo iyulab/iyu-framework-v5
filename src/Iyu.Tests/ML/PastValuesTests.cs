@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.RegularExpressions;
 using Iyu.ML;
 using Iyu.ML.EntityFrameworkCore;
 using Iyu.Tests.DataQuery;
@@ -48,7 +49,8 @@ public class MLTaskDb(DbContextOptions<MLTaskDb> options) : DbContext(options)
 }
 
 /// <summary>What was known at a row's time, and that a prediction is asked with the values a stored row would have.</summary>
-public sealed class PastValuesTests(PostgreSqlDatabase postgres) : IClassFixture<PostgreSqlDatabase>, IDisposable
+public sealed class PastValuesTests(PostgreSqlDatabase postgres, SqlServerDatabase sqlServer)
+    : IClassFixture<PostgreSqlDatabase>, IClassFixture<SqlServerDatabase>, IDisposable
 {
     private static readonly DateTime Day = new(2026, 3, 2, 0, 0, 0, DateTimeKind.Utc);
     private static readonly ClaimsPrincipal Analyst = new(new ClaimsIdentity([new Claim("sub", "analyst")], "test"));
@@ -156,6 +158,9 @@ public sealed class PastValuesTests(PostgreSqlDatabase postgres) : IClassFixture
     [PostgreSqlFact]
     public Task A_prediction_is_asked_with_the_values_a_stored_row_would_have_on_postgresql() => Same(o => o.UseNpgsql(postgres.ConnectionString));
 
+    [SqlServerFact]
+    public Task A_prediction_is_asked_with_the_values_a_stored_row_would_have_on_sql_server() => Same(o => o.UseSqlServer(sqlServer.ConnectionString));
+
     private async Task Same(Action<DbContextOptionsBuilder>? database)
     {
         using var app = Host(d => d
@@ -181,7 +186,8 @@ public sealed class PastValuesTests(PostgreSqlDatabase postgres) : IClassFixture
             // The fixture's database holds other tables, so the context's own have to be made by script.
             using var scope = app.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<MLTaskDb>();
-            await db.Database.ExecuteSqlRawAsync(db.Database.GenerateCreateScript());
+            foreach (var batch in Regex.Split(db.Database.GenerateCreateScript(), @"^GO\s*$", RegexOptions.Multiline).Where(b => !string.IsNullOrWhiteSpace(b)))
+                await db.Database.ExecuteSqlRawAsync(batch);
         }
 
         var random = new Random(7);

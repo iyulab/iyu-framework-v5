@@ -34,6 +34,8 @@
     <!-- A relational provider where a query's meaning depends on one: an absent reference reads as null (LEFT JOIN),
          where the in-memory provider dereferences it. -->
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="$(PlatformVersion)" />
+    <!-- Tests alone: a dataset's rows and a prediction's input are compared on a live SQL Server too. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="$(PlatformVersion)" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
   </ItemGroup>
 
