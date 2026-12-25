@@ -16,6 +16,7 @@ public sealed class MLDatasetBuilder<TEntity> where TEntity : class
     private ColumnCalculation? _asOf;
     private Type? _asOfType;
     private Type? _pastType;
+    private Type? _labelKnownType;
 
     /// <summary>Adds an input column.</summary>
     /// <param name="value">
@@ -48,13 +49,59 @@ public sealed class MLDatasetBuilder<TEntity> where TEntity : class
     }
 
     /// <summary>
+    /// Says when a row's label became known, which is often long after the question was asked: a model trained in between could not have
+    /// learned from it, and <see cref="MLTimeSplit"/> then leaves the row out.
+    /// </summary>
+    /// <param name="time">A property or a calculation, as for <see cref="Feature{TValue}"/>, of the same type as <see cref="AsOf{TTime}"/>.</param>
+    /// <param name="column">The column's name in the exported file. A property of the entity itself defaults to its own name; anything else needs one.</param>
+    /// <typeparam name="TTime">The time's type.</typeparam>
+    /// <exception cref="ArgumentException">The expression is not allowed in a column, has no name or another type than the row's time, or this was already said.</exception>
+    public MLDatasetBuilder<TEntity> LabelKnownAt<TTime>(Expression<Func<TEntity, TTime>> time, string? column = null)
+    {
+        if (_labelKnownType is not null) throw new ArgumentException("When the label became known is said once.", nameof(time));
+        Add(time, column, MLColumnRole.LabelKnownAt);
+        _labelKnownType = Nullable.GetUnderlyingType(typeof(TTime)) ?? typeof(TTime);
+        RefuseWrongTime();
+        return this;
+    }
+
+    /// <summary>
+    /// Says which rows belong together, such as the order they are lines of, so that <see cref="MLTimeSplit"/> does not test on a group the
+    /// model learned from. The column is in the file and is not an input; to use the value as one too, add it as a feature under
+    /// another name.
+    /// </summary>
+    /// <param name="value">A property or a calculation, as for <see cref="Feature{TValue}"/>.</param>
+    /// <param name="column">The column's name in the exported file. A property of the entity itself defaults to its own name; anything else needs one.</param>
+    /// <typeparam name="TValue">The column's type.</typeparam>
+    /// <exception cref="ArgumentException">The expression is not allowed in a column, has no name or gives away the answer, or a group was already given.</exception>
+    public MLDatasetBuilder<TEntity> Group<TValue>(Expression<Func<TEntity, TValue>> value, string? column = null)
+    {
+        if (_columns.Any(c => c.Role == MLColumnRole.Group))
+            throw new ArgumentException("A dataset has at most one group column.", nameof(value));
+        return Add(value, column, MLColumnRole.Group);
+    }
+
+    /// <summary>
+    /// Adds a column that tells which record a row is, so an answer finds its way back to it. It is in the file and is not an input. A
+    /// dataset may have several.
+    /// </summary>
+    /// <param name="value">A property or a calculation, as for <see cref="Feature{TValue}"/>.</param>
+    /// <param name="column">The column's name in the exported file. A property of the entity itself defaults to its own name; anything else needs one.</param>
+    /// <typeparam name="TValue">The column's type.</typeparam>
+    /// <exception cref="ArgumentException">The expression is not allowed in a column, has no name, or gives away the answer.</exception>
+    public MLDatasetBuilder<TEntity> Key<TValue>(Expression<Func<TEntity, TValue>> value, string? column = null) =>
+        Add(value, column, MLColumnRole.Key);
+
+    /// <summary>
     /// Says at which moment a row's question was asked, or would have been: what was known before it may be used to answer, and
-    /// nothing later. Required by <see cref="Past{TPast}"/>.
+    /// nothing later. Required by <see cref="Past{TPast}"/>. It is a column of the file and not an input; to use the time or a part of
+    /// it as one, add that as a feature under another name.
     /// </summary>
     /// <param name="time">A property of the entity itself of type <see cref="DateTime"/>, <see cref="DateTimeOffset"/> or <see cref="DateOnly"/>.</param>
+    /// <param name="column">The column's name in the exported file; the property's own when not given.</param>
     /// <typeparam name="TTime">The time's type.</typeparam>
-    /// <exception cref="ArgumentException">The expression is not such a property, or a time was already given.</exception>
-    public MLDatasetBuilder<TEntity> AsOf<TTime>(Expression<Func<TEntity, TTime>> time)
+    /// <exception cref="ArgumentException">The expression is not such a property or is the answer, or a time was already given.</exception>
+    public MLDatasetBuilder<TEntity> AsOf<TTime>(Expression<Func<TEntity, TTime>> time, string? column = null)
     {
         ArgumentNullException.ThrowIfNull(time);
         if (_asOf is not null) throw new ArgumentException("A row has one time.", nameof(time));
@@ -62,6 +109,7 @@ public sealed class MLDatasetBuilder<TEntity> where TEntity : class
         var calculation = ColumnCalculation.Of(time);
         if (calculation is not { IsStoredValue: true, Reads: [{ Via.Count: 0 }] } || (type != typeof(DateTime) && type != typeof(DateTimeOffset) && type != typeof(DateOnly)))
             throw new ArgumentException("A row's time is a date or time property of the entity itself, such as e => e.StartedAt.", nameof(time));
+        Add(time, column, MLColumnRole.Time);
         (_asOf, _asOfType) = (calculation, type);
         RefuseWrongTime();
         return this;
@@ -106,6 +154,8 @@ public sealed class MLDatasetBuilder<TEntity> where TEntity : class
     {
         if (_asOfType is not null && _pastType is not null && _asOfType != _pastType)
             throw new ArgumentException($"KnownAt is a {_pastType.Name} and AsOf a {_asOfType.Name}; which came first is only certain when both have the same type.");
+        if (_asOfType is not null && _labelKnownType is not null && _asOfType != _labelKnownType)
+            throw new ArgumentException($"LabelKnownAt is a {_labelKnownType.Name} and AsOf a {_asOfType.Name}; which came first is only certain when both have the same type.");
     }
 
     /// <summary>
@@ -155,22 +205,26 @@ public sealed class MLDatasetBuilder<TEntity> where TEntity : class
         var added = new ColumnBinding(name, role, calculation, value);
         foreach (var other in _columns.Where(c => c.Calculation is not null))
         {
-            if (calculation.IsStoredValue && other.Calculation!.IsStoredValue && calculation.Reads[0].Key == other.Calculation.Reads[0].Key)
+            if (IsLearned(added) && IsLearned(other)
+                && calculation.IsStoredValue && other.Calculation!.IsStoredValue && calculation.Reads[0].Key == other.Calculation.Reads[0].Key)
                 throw new ArgumentException($"The property '{calculation.Reads[0].Key}' is already a column of this dataset; the same value as both an input and the answer would leak the answer.", nameof(value));
-            if (added.Role != other.Role)
+            // When the answer became known may well be the answer itself. Any other column goes into a prediction's input, where the answer has no place.
+            if ((added.Role == MLColumnRole.Label) != (other.Role == MLColumnRole.Label) && added.Role != MLColumnRole.LabelKnownAt && other.Role != MLColumnRole.LabelKnownAt)
                 RefuseLeak(added.Role == MLColumnRole.Label ? added : other, added.Role == MLColumnRole.Label ? other : added);
         }
         _columns.Add(added);
         return this;
     }
 
-    private static void RefuseLeak(ColumnBinding label, ColumnBinding feature)
+    private static bool IsLearned(ColumnBinding column) => column.Role is MLColumnRole.Feature or MLColumnRole.Label;
+
+    private static void RefuseLeak(ColumnBinding label, ColumnBinding other)
     {
-        if (label.Calculation!.IsStoredValue && feature.Calculation!.Reads.Any(r => r.Key == label.Calculation.Reads[0].Key))
-            throw new ArgumentException($"The input '{feature.Column}' reads '{label.Calculation.Reads[0].Key}', which is the answer.", "value");
+        if (label.Calculation!.IsStoredValue && other.Calculation!.Reads.Any(r => r.Key == label.Calculation.Reads[0].Key))
+            throw new ArgumentException($"The column '{other.Column}' reads '{label.Calculation.Reads[0].Key}', which is the answer.", "value");
         if (ExpressionEqualityComparer.Instance.Equals(
-                label.Declared!.Body, new ParameterReplacer(feature.Declared!.Parameters[0], label.Declared.Parameters[0]).Visit(feature.Declared.Body)))
-            throw new ArgumentException($"The input '{feature.Column}' is calculated the same way as the answer.", "value");
+                label.Declared!.Body, new ParameterReplacer(other.Declared!.Parameters[0], label.Declared.Parameters[0]).Visit(other.Declared.Body)))
+            throw new ArgumentException($"The column '{other.Column}' is calculated the same way as the answer.", "value");
     }
 
     /// <summary>A column: calculated from the row, or — when <c>Past</c> says which look at the past and which of its values — known from earlier records.</summary>

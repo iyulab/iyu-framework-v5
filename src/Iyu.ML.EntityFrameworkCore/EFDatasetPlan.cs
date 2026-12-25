@@ -48,7 +48,7 @@ internal sealed class EFDatasetPlan<TEntity> : IEFDatasetPlan where TEntity : cl
         _asOf = asOf;
 
         _columns = columns.Select(c => new Column(
-            c.Column, c.Role == MLColumnRole.Label,
+            c.Column, c.Role is MLColumnRole.Label or MLColumnRole.LabelKnownAt,
             c.Calculation is null ? null : new PlacedCalculation(c.Calculation, _stored.Place(c.Calculation)),
             c.Past)).ToList();
         _asOfPlace = asOf is null ? -1 : _stored.Place(asOf)[0];
@@ -56,8 +56,7 @@ internal sealed class EFDatasetPlan<TEntity> : IEFDatasetPlan where TEntity : cl
         _projection = _stored.Projection();
 
         var reads = columns.Where(c => c.Calculation is not null)
-            .SelectMany(c => c.Calculation!.Reads.Select(p => Own(p, c.Role == MLColumnRole.Label ? "label" : "feature"))).ToList();
-        if (asOf is not null) reads.Add(Own(asOf.Reads[0], "row's time"));
+            .SelectMany(c => c.Calculation!.Reads.Select(p => Own(p, UseOf(c.Role)))).ToList();
         reads.AddRange(pasts.SelectMany(p => p.RowKeys).SelectMany(k => k.Reads).Select(p => Own(p, "key of past values")));
         reads.AddRange(pasts.SelectMany(p => p.Reads));
         if (filter is not null)
@@ -67,6 +66,16 @@ internal sealed class EFDatasetPlan<TEntity> : IEFDatasetPlan where TEntity : cl
             reads.AddRange(named.Paths.Select(p => Own(p, "filter")));
         }
         Reads = reads.DistinctBy(r => (r.Root, r.Path.Key, r.Use)).ToList();
+
+        static string UseOf(MLColumnRole role) => role switch
+        {
+            MLColumnRole.Label => "label",
+            MLColumnRole.Time => "row's time",
+            MLColumnRole.Group => "group",
+            MLColumnRole.Key => "key",
+            MLColumnRole.LabelKnownAt => "time the label became known",
+            _ => "feature",
+        };
 
         static EFDatasetRead Own(EFPropertyPath path, string use) => new(typeof(TEntity), path, use);
     }
@@ -93,7 +102,7 @@ internal sealed class EFDatasetPlan<TEntity> : IEFDatasetPlan where TEntity : cl
             query = InOrder(query, _asOf!.Reads[0]);
 
         await foreach (var stored in query.Select(_projection).AsAsyncEnumerable().WithCancellation(cancellationToken).ConfigureAwait(false))
-            yield return Row(stored, followers, withLabel: true);
+            yield return Row(stored, followers, withAnswer: true);
     }
 
     public void CheckSubject(object subject)
@@ -108,8 +117,8 @@ internal sealed class EFDatasetPlan<TEntity> : IEFDatasetPlan where TEntity : cl
 
     public async Task<IReadOnlyDictionary<string, object?>> InputAsync(DbContext context, object subject, CancellationToken cancellationToken)
     {
-        // The label's own values are left out: it is what will be predicted.
-        var needed = _columns.Where(c => !c.IsLabel && c.Own is not null).SelectMany(c => c.Own!.Places)
+        // The answer's own values are left out: it is what will be predicted.
+        var needed = _columns.Where(c => !c.IsAnswer && c.Own is not null).SelectMany(c => c.Own!.Places)
             .Concat(_pasts.SelectMany(p => p.Keys).SelectMany(k => k.Places)).ToHashSet();
         if (_asOf is not null) needed.Add(_asOfPlace);
 
@@ -120,10 +129,10 @@ internal sealed class EFDatasetPlan<TEntity> : IEFDatasetPlan where TEntity : cl
             var key = past.Keys.Select(k => k.Compute(stored)).ToArray();
             followers.Add(await past.Declared.LoadAsync(context, key, cancellationToken).ConfigureAwait(false));
         }
-        return Row(stored, followers, withLabel: false);
+        return Row(stored, followers, withAnswer: false);
     }
 
-    private Dictionary<string, object?> Row(object?[] stored, List<PastFollower> followers, bool withLabel)
+    private Dictionary<string, object?> Row(object?[] stored, List<PastFollower> followers, bool withAnswer)
     {
         var known = new object?[_pasts.Count][];
         for (var i = 0; i < _pasts.Count; i++)
@@ -134,7 +143,7 @@ internal sealed class EFDatasetPlan<TEntity> : IEFDatasetPlan where TEntity : cl
         var row = new Dictionary<string, object?>(_columns.Count, StringComparer.Ordinal);
         foreach (var column in _columns)
         {
-            if (column.IsLabel && !withLabel) continue;
+            if (column.IsAnswer && !withAnswer) continue;
             try
             {
                 row[column.Name] = column.Own is { } own ? own.Compute(stored) : known[column.Past!.Value.Past][column.Past.Value.Place];
@@ -156,7 +165,8 @@ internal sealed class EFDatasetPlan<TEntity> : IEFDatasetPlan where TEntity : cl
             typeof(Queryable), nameof(Queryable.OrderBy), [typeof(TEntity), key.Type], query.Expression, Expression.Quote(Expression.Lambda(key, entity))));
     }
 
-    private sealed record Column(string Name, bool IsLabel, PlacedCalculation? Own, (int Past, int Place)? Past);
+    /// <summary>A column; <c>IsAnswer</c> for the label and for when it became known, as neither is there when the question is asked.</summary>
+    private sealed record Column(string Name, bool IsAnswer, PlacedCalculation? Own, (int Past, int Place)? Past);
 
     private sealed record Past(IEFPast Declared, IReadOnlyList<PlacedCalculation> Keys);
 }

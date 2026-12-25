@@ -31,6 +31,60 @@ public class MLContractTests
         Assert.Null(new MLDatasetDefinition("d", [new("a", MLColumnRole.Feature)]).Label);
     }
 
+    [Fact]
+    public void A_column_that_says_when_whose_or_which_is_not_an_input()
+    {
+        var definition = new MLDatasetDefinition("d",
+        [
+            new("at", MLColumnRole.Time), new("order", MLColumnRole.Group), new("id", MLColumnRole.Key), new("line", MLColumnRole.Key),
+            new("a", MLColumnRole.Feature), new("y", MLColumnRole.Label), new("done", MLColumnRole.LabelKnownAt),
+        ]);
+
+        Assert.Equal(["a"], definition.Features);
+        Assert.Equal(("at", "order", "done", "y"), (definition.Time, definition.Group, definition.LabelKnownAt, definition.Label));
+        Assert.Equal(["id", "line"], definition.Keys);
+    }
+
+    [Theory]
+    [InlineData(MLColumnRole.Time, "time")]
+    [InlineData(MLColumnRole.Group, "group")]
+    [InlineData(MLColumnRole.LabelKnownAt, "label-known-at")]
+    public void A_role_a_dataset_has_once_is_refused_twice(MLColumnRole role, string named)
+    {
+        var refusal = Assert.Throws<ArgumentException>(() => new MLDatasetDefinition("d",
+            [new("a", MLColumnRole.Feature), new("y", MLColumnRole.Label), new("one", role), new("two", role)]));
+
+        Assert.Contains($"more than one {named} column", refusal.Message);
+    }
+
+    [Fact]
+    public void When_a_label_became_known_needs_a_label()
+    {
+        Assert.Throws<ArgumentException>(() => new MLDatasetDefinition("d", [new("a", MLColumnRole.Feature), new("done", MLColumnRole.LabelKnownAt)]));
+    }
+
+    [Theory]
+    [InlineData(2, 1, 0.8)]
+    [InlineData(double.NaN, 1, 0.8)]
+    [InlineData(double.NegativeInfinity, 1, 0.8)]
+    [InlineData(0, double.PositiveInfinity, 0.8)]
+    [InlineData(0, double.NaN, 0.8)]
+    [InlineData(0, 1, 0)]
+    [InlineData(0, 1, 1.01)]
+    [InlineData(0, 1, double.NaN)]
+    public void An_interval_without_two_ordered_bounds_and_a_share_is_refused(double lower, double upper, double coverage) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => new MLInterval(lower, upper, coverage));
+
+    [Fact]
+    public void A_prediction_carries_an_interval_only_when_it_is_given_one()
+    {
+        var stamp = new MLStamp("m", "1", MLTasks.Regression, "p");
+
+        Assert.Null(new MLPrediction(40.0, stamp).Interval);
+        Assert.Equal(new MLInterval(30, 65, 0.8), new MLPrediction(40.0, stamp, interval: new MLInterval(30, 65, 0.8)).Interval);
+        Assert.Equal(5, new MLInterval(5, 5, 1).Upper);
+    }
+
     [Theory]
     [InlineData(-0.01)]
     [InlineData(1.01)]

@@ -32,7 +32,7 @@ public interface IMLDatasetSource
 
     /// <summary>
     /// Makes the input of a prediction about something that is not stored yet: the row <paramref name="dataset"/> would hold for it,
-    /// without the label. The same declaration makes both, so a model is asked with values worked out the way it was trained on.
+    /// without the label and when it became known. The same declaration makes both, so a model is asked with values worked out the way it was trained on.
     /// </summary>
     /// <param name="dataset">The dataset's name, as in <see cref="Datasets"/>.</param>
     /// <param name="subject">

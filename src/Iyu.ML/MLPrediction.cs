@@ -41,6 +41,40 @@ public sealed record MLStamp
         string.IsNullOrWhiteSpace(value) ? throw new ArgumentException("A stamp field cannot be empty.", name) : value;
 }
 
+/// <summary>
+/// Where the true number lies, and how often it does: "between 30 and 65, eight times in ten" says what a plan can rely on, which a
+/// single number does not.
+/// </summary>
+public sealed record MLInterval
+{
+    /// <summary>Creates an interval.</summary>
+    /// <param name="lower">The lower bound, included.</param>
+    /// <param name="upper">The upper bound, included.</param>
+    /// <param name="coverage">The share of true values the implementation expects inside, above 0 and at most 1.</param>
+    /// <exception cref="ArgumentOutOfRangeException">A bound is not a finite number, the upper one is below the lower one, or the coverage is not such a share.</exception>
+    public MLInterval(double lower, double upper, double coverage)
+    {
+        if (!double.IsFinite(lower))
+            throw new ArgumentOutOfRangeException(nameof(lower), "A bound is a finite number; an answer with no bound has no interval.");
+        if (!double.IsFinite(upper) || upper < lower)
+            throw new ArgumentOutOfRangeException(nameof(upper), "The upper bound is a finite number, not below the lower one.");
+        if (!(coverage > 0 && coverage <= 1))
+            throw new ArgumentOutOfRangeException(nameof(coverage), "A coverage is above 0 and at most 1.");
+        Lower = lower;
+        Upper = upper;
+        Coverage = coverage;
+    }
+
+    /// <summary>The lower bound, included.</summary>
+    public double Lower { get; }
+
+    /// <summary>The upper bound, included.</summary>
+    public double Upper { get; }
+
+    /// <summary>The share of true values the implementation expects inside.</summary>
+    public double Coverage { get; }
+}
+
 /// <summary>One answer: the value, how sure the implementation is when it can say, and where it came from.</summary>
 public sealed record MLPrediction
 {
@@ -48,7 +82,8 @@ public sealed record MLPrediction
     /// <param name="value">A label, a number or a score, according to <see cref="MLStamp.Task"/>.</param>
     /// <param name="stamp">Where the answer came from.</param>
     /// <param name="confidence">From 0 to 1, or <c>null</c> when the implementation has no honest figure. Never a stand-in such as 1.</param>
-    public MLPrediction(object? value, MLStamp stamp, double? confidence = null)
+    /// <param name="interval">For a number, where the true one lies, or <c>null</c> when the implementation has no honest one.</param>
+    public MLPrediction(object? value, MLStamp stamp, double? confidence = null, MLInterval? interval = null)
     {
         ArgumentNullException.ThrowIfNull(stamp);
         if (confidence is { } c && !(c >= 0 && c <= 1))
@@ -56,6 +91,7 @@ public sealed record MLPrediction
         Value = value;
         Stamp = stamp;
         Confidence = confidence;
+        Interval = interval;
     }
 
     /// <summary>The answer.</summary>
@@ -63,6 +99,9 @@ public sealed record MLPrediction
 
     /// <summary>From 0 to 1, or <c>null</c> when the implementation has no honest figure.</summary>
     public double? Confidence { get; }
+
+    /// <summary>For a number, where the true one lies, or <c>null</c> when the implementation has no honest interval. It need not be centred on <see cref="Value"/>.</summary>
+    public MLInterval? Interval { get; }
 
     /// <summary>Where the answer came from.</summary>
     public MLStamp Stamp { get; }

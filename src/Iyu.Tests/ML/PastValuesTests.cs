@@ -179,6 +179,9 @@ public sealed class PastValuesTests(PostgreSqlDatabase postgres, SqlServerDataba
                 .Where(t => t.Quantity > 0)
                 .Median(t => (t.EndedAt!.Value - t.StartedAt).TotalMinutes, "region_median")
                 .Last(t => t.Kind, "region_last"))
+            .Group(t => t.Worker!.SiteId, "site")
+            .Key(t => t.WorkerId, "worker")
+            .LabelKnownAt(t => t.EndedAt)
             .Label(t => (t.EndedAt!.Value - t.StartedAt).TotalMinutes, "minutes"), database: database);
 
         if (database is not null)
@@ -219,8 +222,8 @@ public sealed class PastValuesTests(PostgreSqlDatabase postgres, SqlServerDataba
 
         for (var i = 0; i < stored.Count; i++)
         {
-            Assert.False(inputs[i].ContainsKey("minutes"));
-            Assert.Equal(stored[i].Where(c => c.Key != "minutes").ToDictionary(), inputs[i].ToDictionary());
+            Assert.Equal(stored[i].Where(c => c.Key is not ("minutes" or "EndedAt")).ToDictionary(), inputs[i].ToDictionary());
+            Assert.Equal(stored[i].Count - 2, inputs[i].Count);
         }
     }
 
