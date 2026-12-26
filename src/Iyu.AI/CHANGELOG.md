@@ -12,6 +12,11 @@ so one release moves both, and this changelog describes them both.
 
 ## [Unreleased]
 
+### Changed
+
+- `Iyu.AI.IronHive` needs `IronProw.Core`, `IronProw.IronHive` and `IronProw.FluxGuard` 0.25.10 (was 0.25.7). An application that also
+  uses `Iyu.UBoard.IronHive` takes both packages from the releases made together: they share exact dependency versions.
+
 ## [0.4.2] - 2026-12-26
 
 ### Changed

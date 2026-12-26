@@ -31,6 +31,12 @@ covered "easy to overlook" would end up on every entry and stop meaning anything
 onward; earlier entries state the same consequence in prose where it applies.
 
 ## [Unreleased]
+**Packages affected:** `Iyu.UBoard.IronHive`.
+
+### Changed
+
+- `Iyu.UBoard.IronHive` needs `IronHive.Agent` 0.103.0 (was 0.100.0). An application that also uses `Iyu.AI.IronHive` raises it to the
+  release made with this one: the two share exact dependency versions.
 
 ## [0.66.0] - 2026-12-26
 
