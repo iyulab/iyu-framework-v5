@@ -153,8 +153,39 @@ public static class SqlServerDataQuerySetup
         return found;
     }
 
-    /// <summary>Whether the read user is bounded and no registered view lets a statement see past its filter (<see cref="BoundarySql"/>
-    /// and the views' own definitions), asked on the application's connection.</summary>
+    // The names come from the application and the answer from the read user: the read user does not see every database it may enter. Sent
+    // with parameters, so the batch is a module of its own and the application is back when it ends, even on an error. Azure SQL Database
+    // has no other database to name.
+    private const string Elsewhere =
+        "SET NOCOUNT ON; DECLARE @names nvarchar(max) = (SELECT d.name AS n FROM sys.databases d WHERE d.database_id <> DB_ID() "
+        + "AND d.name NOT IN (N'master', N'tempdb', N'msdb') AND SERVERPROPERTY('EngineEdition') <> 5 FOR JSON PATH); "
+        + "DECLARE @all bit = CASE WHEN SERVERPROPERTY('EngineEdition') = 5 OR HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW ANY DATABASE') = 1 THEN 1 ELSE 0 END; "
+        + "EXECUTE AS USER = @reader; "
+        + "SELECT v.n FROM OPENJSON(@names) WITH (n sysname) v WHERE HAS_DBACCESS(v.n) = 1 "
+        + "UNION ALL SELECT N'not known, the application may not see every database' WHERE @all = 0; REVERT";
+
+    /// <summary>The other databases the read user may enter that <see cref="SqlServerDataQueryOptions.AcceptedDatabases"/> does not name, or
+    /// why that is not known. The read user must exist.</summary>
+    internal static async Task<IReadOnlyList<string>> OtherDatabasesAsync(SqlConnection app, SqlServerDataQueryOptions options, CancellationToken cancellationToken)
+    {
+        var found = new List<string>();
+        try
+        {
+            await using var command = new SqlCommand(Elsewhere, app);
+            command.Parameters.AddWithValue("@reader", options.ReaderUser);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                if (!options.AcceptedDatabases.Contains(reader.GetString(0))) found.Add(reader.GetString(0));
+        }
+        catch (SqlException e) when (e.Class < 17 && !cancellationToken.IsCancellationRequested)
+        {
+            found.Add($"not known, the application may not become the read user ({e.Number})");
+        }
+        return found;
+    }
+
+    /// <summary>Whether the read user is bounded, no registered view lets a statement see past its filter (<see cref="BoundarySql"/>
+    /// and the views' own definitions) and no other database lets the user in, asked on the application's connection.</summary>
     internal static async Task<bool> IsBoundedAsync(SqlConnection app, SqlServerDataQueryOptions options, string views, CancellationToken cancellationToken)
     {
         await using (var bounded = new SqlCommand(BoundarySql(options), app))
@@ -162,7 +193,8 @@ public static class SqlServerDataQuerySetup
             AddBoundaryParameters(bounded, options, views);
             if (await bounded.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not 1) return false;
         }
-        return (await FilteringInTheViewAsync(app, options, views, cancellationToken).ConfigureAwait(false)).Count == 0;
+        return (await FilteringInTheViewAsync(app, options, views, cancellationToken).ConfigureAwait(false)).Count == 0
+            && (await OtherDatabasesAsync(app, options, cancellationToken).ConfigureAwait(false)).Count == 0;
     }
 
     private static async Task<bool> IsReadyAsync(SqlConnection app, SqlServerDataQueryOptions options, string views, CancellationToken cancellationToken)
@@ -233,9 +265,11 @@ public static class SqlServerDataQuerySetup
             + "must hold VIEW DEFINITION on the database and SELECT on sys.sql_expression_dependencies; the user must exist without a login and with the default schema {Schema}, own nothing and be a "
             + "member of no role (it has: {Owned}), hold no permission but SELECT on the registered views (it may: {Reachable}), and every "
             + "registered view must read only multi-statement functions or be named in UnfilteredViews (not so: {Unbarred}), with every filter inside "
-            + "the function and none in the view's own SELECT (not so: {Filtering}).",
+            + "the function and none in the view's own SELECT (not so: {Filtering}). No other database may let the user in through its guest unless "
+            + "AcceptedDatabases names it (it may enter: {Databases}).",
             options.ReaderUser, options.Schema, await List(Owned).ConfigureAwait(false), await List(Reachable).ConfigureAwait(false),
             await List(Unbarred).ConfigureAwait(false),
-            string.Join(", ", await FilteringInTheViewAsync(connection, options, views, cancellationToken).ConfigureAwait(false)));
+            string.Join(", ", await FilteringInTheViewAsync(connection, options, views, cancellationToken).ConfigureAwait(false)),
+            string.Join(", ", (await OtherDatabasesAsync(connection, options, cancellationToken).ConfigureAwait(false)).Take(20)));
     }
 }

@@ -146,6 +146,11 @@ On SQL Server:
 - **A view that filters costs more there.** Its rows are copied out of a multi-statement function before the statement sees them,
   without the table's indexes. Counting 500,000 rows took 1.9 seconds that way and 0.06 without the function (one measurement, SQL
   Server 2022). Keep the function's own `WHERE` narrow, or raise `StatementTimeout`.
+- **`master`, `tempdb` and `msdb` stay open to the read user** — SQL Server needs their `guest`, so what `public` may read there
+  (the backup history in `msdb`, for one) is kept from a statement by the guard alone. Any other database whose `guest` may connect
+  closes the executor unless `AcceptedDatabases` names it.
+- A statement that fails is compiled once more to tell its own error from one a row caused, which over deeply nested views can take
+  seconds of the time limit. One that runs is not.
 - **How long a statement takes is not hidden** — the function keeps values out of errors, not out of timing.
 - The guard refuses hints, `PIVOT`, `FOR JSON` / `FOR XML`, `OPENJSON` and every other function used as a table, temporary tables, and
   names with a schema. It compares names without regard to case, whatever the database's collation; two views whose names

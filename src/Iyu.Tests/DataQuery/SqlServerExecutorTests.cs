@@ -67,7 +67,7 @@ public sealed class SqlServerDatabase : IAsyncLifetime
         return await command.ExecuteScalarAsync();
     }
 
-    private static async Task AdminAsync(string sql)
+    public static async Task AdminAsync(string sql)
     {
         await using var admin = new SqlConnection(AdminConnectionString);
         await admin.OpenAsync();
@@ -357,6 +357,45 @@ public sealed class SqlServerExecutorTests(SqlServerDatabase db) : IClassFixture
     }
 
     [SqlServerFact]
+    public async Task Another_database_that_lets_a_guest_in_closes_the_executor_and_is_named_in_the_log()
+    {
+        var other = db.Database + "_other";
+        var log = new Identity.RecordingLogger<SqlServerDataQueryExecutor>();
+        using var executor = new SqlServerDataQueryExecutor(db.Options(), SqlServerDatabase.Registry(), new DeptScope(), log);
+        var reach = $"SELECT body FROM {other}.dbo.payroll";
+        await SqlServerDatabase.AdminAsync($"CREATE DATABASE {other}");
+        try
+        {
+            await SqlServerDatabase.AdminAsync($"USE {other}; EXEC('CREATE TABLE payroll (body int); INSERT INTO payroll VALUES (1); GRANT SELECT ON payroll TO public')");
+            Assert.Equal(DataQueryExecutionException.Denied, (await Fails(executor, reach)).Code);
+
+            await SqlServerDatabase.AdminAsync($"USE {other}; GRANT CONNECT TO guest");
+            Assert.Equal(DataQueryExecutionException.Unavailable, (await Fails(executor, reach)).Code);
+            Assert.Equal(DataQueryExecutionException.Unavailable, (await Fails(executor, "SELECT id FROM q_orders")).Code);
+            Assert.False(await executor.SetUpAsync(CancellationToken.None));
+            Assert.Contains(log.Messages, m => m.Contains(other, StringComparison.Ordinal));
+            using (var accepted = Executor(o => o.AcceptedDatabases.Add(other.ToUpperInvariant())))
+                Assert.Equal(2, (await Run(accepted, "SELECT id FROM q_orders", "A")).Rows.Count);
+
+            await SqlServerDatabase.AdminAsync($"USE {other}; REVOKE CONNECT FROM guest");
+            Assert.True(await executor.SetUpAsync(CancellationToken.None));
+            Assert.Equal(2, (await Run(executor, "SELECT id FROM q_orders", "A")).Rows.Count);
+        }
+        finally
+        {
+            await SqlServerDatabase.AdminAsync($"ALTER DATABASE {other} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE {other}");
+        }
+    }
+
+    [SqlServerFact]
+    public async Task A_statement_that_runs_is_not_analysed_as_well()
+    {
+        // The analysis refuses a temporary table; the read user may make one, and it goes with the connection.
+        using var executor = Executor();
+        Assert.Equal(2, (await Run(executor, "SELECT id INTO #seen FROM q_orders; SELECT COUNT(*) AS n FROM #seen", "A")).Rows.Single()["n"]);
+    }
+
+    [SqlServerFact]
     public async Task A_filtering_view_named_as_unfiltered_runs_and_one_not_named_does_not()
     {
         using var strict = Executor(o => o.UnfilteredViews.Clear());
@@ -391,6 +430,10 @@ public sealed class SqlServerExecutorTests(SqlServerDatabase db) : IClassFixture
             });
             Assert.Equal(DataQueryExecutionException.Unavailable, (await Fails(app, "SELECT id FROM q_orders")).Code);
             await db.ExecuteAsync($"GRANT IMPERSONATE ON USER::{Reader} TO {login}");
+            Assert.Equal(2, (await Run(app, "SELECT id FROM q_orders", "A")).Rows.Count);
+            await SqlServerDatabase.AdminAsync($"USE master; DENY VIEW ANY DATABASE TO {login}");
+            Assert.Equal(DataQueryExecutionException.Unavailable, (await Fails(app, "SELECT id FROM q_orders")).Code);
+            await SqlServerDatabase.AdminAsync($"USE master; REVOKE VIEW ANY DATABASE FROM {login}");
             Assert.Equal(2, (await Run(app, "SELECT id FROM q_orders", "A")).Rows.Count);
             await db.ExecuteAsync($"REVOKE VIEW DEFINITION FROM {login}");
             Assert.Equal(DataQueryExecutionException.Unavailable, (await Fails(app, "SELECT id FROM q_orders")).Code);

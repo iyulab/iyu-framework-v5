@@ -5,6 +5,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- `SqlServerDataQueryOptions.AcceptedDatabases` — the other databases of the server the SQL Server read user may enter (see Fixed).
+
+### Changed
+
+- On SQL Server a statement is no longer analysed before every run, only after one that failed, to tell the statement's own error from
+  one a row caused. SQL Server keeps no plan for that analysis: over a view of nested views it took about 1.8 seconds of every
+  question, however fast the statement itself was.
+
+### Fixed
+
+- On SQL Server the read user could read another database of the same server when that database lets its `guest` connect: whatever
+  `public` may read there, although the user is meant to read the registered views and nothing else. `SqlServerGuard` refuses a name
+  with a schema, so a statement it passed did not reach there. Every run now asks which other databases the user may enter and refuses
+  to run while there is one. **After upgrading**, a server with such a database closes the executor until `REVOKE CONNECT FROM guest`
+  is run in it, or `AcceptedDatabases` names it; the log names the databases. The application's login must be able to see every
+  database (`VIEW ANY DATABASE`, which `public` has by default). `master`, `tempdb` and `msdb` need their `guest`: what `public` may
+  read there stays readable to the user, and the guard is what keeps a statement out.
+
 ## [0.7.0] - 2026-12-26
 
 ### Added

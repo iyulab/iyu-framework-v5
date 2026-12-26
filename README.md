@@ -3347,10 +3347,12 @@ var answer = await dataQuery.AskAsync("Spending by category last month?", user, 
 
   A view every caller may read whole is named in `UnfilteredViews` and needs no function. Every run checks that the user has no login,
   role, owned object or permission but `SELECT` on the registered views (its own or `public`'s), and that each registered view only
-  hands on what such a function returns or is named as unfiltered; it refuses to run otherwise. `SetUp` (default on) creates the scope table and
+  hands on what such a function returns or is named as unfiltered; it refuses to run otherwise. It also refuses while another database
+  of the server lets the user in through its `guest` — run `REVOKE CONNECT FROM guest` there, or name it in `AcceptedDatabases`
+  (`master`, `tempdb` and `msdb` need theirs: [limitations](docs/limitations.md)). `SetUp` (default on) creates the scope table and
   view and the user, and grants the views; turn it off when the database's owner does that. An application that is not `db_owner` needs
   `IMPERSONATE` on the user, `VIEW DEFINITION` on the database, `SELECT` on `sys.sql_expression_dependencies`, and `SELECT`, `INSERT`
-  and `DELETE` on the scope table. The guard reads the statement with Microsoft's T-SQL parser and lets through only the kinds of
+  and `DELETE` on the scope table, and must not have lost `VIEW ANY DATABASE`. The guard reads the statement with Microsoft's T-SQL parser and lets through only the kinds of
   expression, function and type on its lists; parameters are `@p1`, `@p2`. What the function costs: [limitations](docs/limitations.md).
 - **The words are the host's to change.** `DataQueryPrompts` holds every prompt in plain English; derive from it and register the
   derived class for another language or vocabulary. `progress` reports each step (`split`, `branch`, `shortcut`, `sql`, `guard`,

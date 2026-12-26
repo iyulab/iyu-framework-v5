@@ -234,25 +234,6 @@ public sealed class SqlServerDataQueryExecutor : IDataQueryExecutor, IDisposable
 
     private async Task<DataQueryResult> QueryUntilAsync(SqlConnection reader, DataQueryStatement statement, CancellationToken cancellationToken)
     {
-        // Compiled before it runs: what the database refuses here, no row had a part in. An error while it runs may be a row's doing, and
-        // SQL Server quotes the row's value in it.
-        try
-        {
-            await using var describe = new SqlCommand("sys.sp_describe_first_result_set", reader)
-            {
-                CommandType = System.Data.CommandType.StoredProcedure,
-                CommandTimeout = TimeoutSeconds,
-            };
-            describe.Parameters.Add("@tsql", System.Data.SqlDbType.NVarChar, -1).Value = statement.Sql;
-            if (statement.Parameters.Count > 0)
-                describe.Parameters.Add("@params", System.Data.SqlDbType.NVarChar, -1).Value = string.Join(", ", statement.Parameters.Select((v, i) => $"@p{i + 1} {TypeOf(v)}"));
-            await describe.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception e) when (IsDatabaseFailure(e) && !cancellationToken.IsCancellationRequested)
-        {
-            throw Failure(e, reading: false);
-        }
-
         await using var command = new SqlCommand(statement.Sql, reader) { CommandTimeout = TimeoutSeconds };
         for (var i = 0; i < statement.Parameters.Count; i++)
         {
@@ -284,7 +265,36 @@ public sealed class SqlServerDataQueryExecutor : IDataQueryExecutor, IDisposable
         }
         catch (Exception e) when (IsDatabaseFailure(e) && !cancellationToken.IsCancellationRequested)
         {
-            throw Failure(e, reading: true);
+            var failure = Failure(e, reading: true);
+            // Only an error no other name was found for may be the statement's own.
+            if (failure is { Code: DataQueryExecutionException.InvalidQuery } && e is SqlException { Number: not 8134 } ran
+                && await RefusalAsync(reader, statement, cancellationToken).ConfigureAwait(false) is { } refused && refused.Number == ran.Number)
+                failure = Failure(refused, reading: false);
+            throw failure;
+        }
+    }
+
+    /// <summary>What the database refuses about a statement before any row has a part in it, or null. An error while a statement runs may
+    /// be a row's doing, and SQL Server quotes the row's value in it, so a failed run is told apart by compiling the statement without
+    /// running it. Asked only after a failure: the server keeps no plan for this, and over nested views it can take seconds.</summary>
+    private async Task<SqlException?> RefusalAsync(SqlConnection reader, DataQueryStatement statement, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var describe = new SqlCommand("sys.sp_describe_first_result_set", reader)
+            {
+                CommandType = System.Data.CommandType.StoredProcedure,
+                CommandTimeout = TimeoutSeconds,
+            };
+            describe.Parameters.Add("@tsql", System.Data.SqlDbType.NVarChar, -1).Value = statement.Sql;
+            if (statement.Parameters.Count > 0)
+                describe.Parameters.Add("@params", System.Data.SqlDbType.NVarChar, -1).Value = string.Join(", ", statement.Parameters.Select((v, i) => $"@p{i + 1} {TypeOf(v)}"));
+            await describe.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            return null;
+        }
+        catch (SqlException e) when (!cancellationToken.IsCancellationRequested)
+        {
+            return e;
         }
     }
 

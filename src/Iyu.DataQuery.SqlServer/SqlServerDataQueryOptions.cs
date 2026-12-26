@@ -8,7 +8,8 @@ public sealed class SqlServerDataQueryOptions
     /// <see cref="ReaderUser"/> for as long as that connection lives, so the login must be able to impersonate that user and to read the whole
     /// catalog. A member of <c>db_owner</c> can; any other needs <c>IMPERSONATE</c> on the user, <c>VIEW DEFINITION</c> on the database and
     /// <c>SELECT</c> on <c>sys.sql_expression_dependencies</c>, beside <c>SELECT</c>, <c>INSERT</c> and <c>DELETE</c> on the scope table. It
-    /// also sets up (<see cref="SetUp"/>).
+    /// must see every database of the server (<c>VIEW ANY DATABASE</c>, which <c>public</c> has unless it was taken away), and it also sets
+    /// up (<see cref="SetUp"/>).
     /// </summary>
     public string? ConnectionString { get; set; }
 
@@ -40,6 +41,13 @@ public sealed class SqlServerDataQueryOptions
     /// filters out. A view named here that does filter gives that protection up.
     /// </summary>
     public ISet<string> UnfilteredViews { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The other databases of the server the read user may enter. SQL Server lets any user into a database whose <c>guest</c> may connect,
+    /// where it reads what <c>public</c> may read; one that is not named here closes the executor. Take <c>CONNECT</c> from its
+    /// <c>guest</c> instead where that is possible. <c>master</c>, <c>tempdb</c> and <c>msdb</c> need <c>guest</c> and are never asked about.
+    /// </summary>
+    public ISet<string> AcceptedDatabases { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>How many read connections may be open at once. A read connection is opened for one run and closed after it, outside any
     /// pool: a connection that became the read user cannot go back. Default 2.</summary>
