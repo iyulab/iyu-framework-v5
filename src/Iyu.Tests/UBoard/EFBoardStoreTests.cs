@@ -200,8 +200,7 @@ public sealed class EFBoardStoreTests : EFBoardStoreContract
 
     protected override void DropDatabase()
     {
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 }
 
@@ -215,8 +214,7 @@ public sealed class EFBoardStoreRetryingStrategyTests : EFBoardStoreContract
 
     protected override void DropDatabase()
     {
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 }
 
@@ -692,8 +690,7 @@ public sealed class EFBoardStoreSurrogateKeyTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 
     private ServiceProvider Start<TContext>()
@@ -762,8 +759,7 @@ public sealed class EFBoardStoreForeignKeyTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 
     [Fact]

@@ -32,8 +32,7 @@ public sealed class IyuLowlineProposeServiceTests : IAsyncLifetime
         if (_provider is null) return;
         await _provider.GetRequiredService<LowlineForms>().WhenTunedAsync(new LowlineScope("order", "plant-a"));
         _provider.Dispose();
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 
     private static ClaimsPrincipal Person(string name) =>
@@ -97,8 +96,7 @@ public sealed class IyuLowlineProposeServiceTests : IAsyncLifetime
         Assert.True(HasSuggestion(answered.Proposals!.Single(p => p.Field == "colour")));
 
         await _provider.DisposeAsync();
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
         _provider = null!;
 
         await StartAsync(roll: 0);
@@ -142,8 +140,7 @@ public sealed class IyuLowlineProposeServiceTests : IAsyncLifetime
         Assert.Equal(IyuLowlineProposeStatus.FormUnknown, (await Propose("x", form: "nothing")).Status);
 
         await _provider.DisposeAsync();
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
         _provider = null!;
 
         await StartAsync(roll: 0, hook: new ClosedHook(_hook));

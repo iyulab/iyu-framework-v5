@@ -41,8 +41,7 @@ public sealed class LowlineHistoryEffectTests : IAsyncLifetime
         foreach (var space in new[] { "none", "application", "person" })
             await forms.WhenTunedAsync(new LowlineScope("order", space));
         _provider.Dispose();
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 
     /// <summary>Hands the engine <see cref="History"/> orders for acme, all red, the way a host's import would.</summary>

@@ -102,8 +102,7 @@ public class LowlineSampleCompilationTests
         finally
         {
             await app.DisposeAsync();
-            SqliteConnection.ClearAllPools();
-            File.Delete(file);
+            SqliteTestFile.Delete(file);
         }
     }
 

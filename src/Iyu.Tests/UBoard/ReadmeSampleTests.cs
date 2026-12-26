@@ -159,8 +159,7 @@ public sealed class ReadmeSampleTests
         finally
         {
             await app.StopAsync();
-            SqliteConnection.ClearAllPools();
-            File.Delete(file);
+            SqliteTestFile.Delete(file);
         }
     }
 

@@ -59,8 +59,7 @@ public sealed class PastValuesTests(PostgreSqlDatabase postgres, SqlServerDataba
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 
     private static void Minutes(MLDatasetBuilder<MLTask> dataset) => dataset

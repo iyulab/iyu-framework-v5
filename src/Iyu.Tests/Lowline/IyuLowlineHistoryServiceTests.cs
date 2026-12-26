@@ -33,8 +33,7 @@ public sealed class IyuLowlineHistoryServiceTests : IAsyncLifetime
         if (_provider is null) return;
         await _provider.GetRequiredService<LowlineForms>().WhenTunedAsync(PlantA);
         _provider.Dispose();
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 
     private void Start(int batchSize = 500, bool withSource = true)

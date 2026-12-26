@@ -46,8 +46,7 @@ public sealed class IyuLowlineIdentityFormPolicyTests : IAsyncLifetime
             _client.Dispose();
             await _app.DisposeAsync();
         }
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 
     private async Task StartAsync(string? groupPolicy, string orderPolicy = "order.write")

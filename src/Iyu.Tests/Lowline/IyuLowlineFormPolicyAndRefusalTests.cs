@@ -48,8 +48,7 @@ public sealed class IyuLowlineFormPolicyAndRefusalTests : IAsyncLifetime
             _client.Dispose();
             await _app.DisposeAsync();
         }
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 
     private WebApplication Build(

@@ -214,8 +214,7 @@ public sealed class ReadExecutionEndToEndTests : IAsyncLifetime
     {
         _client.Dispose();
         await _app.DisposeAsync();
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        File.Delete(_path);
+        SqliteTestFile.Delete(_path);
     }
 
     private async Task<(HttpStatusCode Status, JsonElement Body)> GetAsync(string url)

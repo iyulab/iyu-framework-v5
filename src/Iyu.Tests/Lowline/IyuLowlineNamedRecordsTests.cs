@@ -58,8 +58,7 @@ public sealed class IyuLowlineNamedRecordsTests : IAsyncLifetime
     public Task DisposeAsync()
     {
         _provider.Dispose();
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
         return Task.CompletedTask;
     }
 

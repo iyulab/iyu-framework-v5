@@ -19,8 +19,7 @@ public sealed class ColumnRoleDatasetTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 
     private IHost Host(Action<MLDatasetBuilder<MLTask>> dataset, IMLReadGuard? guard = null)

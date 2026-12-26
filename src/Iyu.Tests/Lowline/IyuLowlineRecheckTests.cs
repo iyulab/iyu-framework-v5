@@ -47,8 +47,7 @@ public sealed class IyuLowlineRecheckTests : IAsyncLifetime
         await _app.Services.GetRequiredService<LowlineForms>().WhenTunedAsync(new LowlineScope("order", "plant-a"));
         _client.Dispose();
         await _app.DisposeAsync();
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 
     /// <summary>Starts a host whose every roll is <paramref name="roll"/> (0 draws every suggested field; 0.99 draws none).</summary>

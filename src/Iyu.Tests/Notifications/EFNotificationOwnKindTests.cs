@@ -119,8 +119,7 @@ public sealed class EFNotificationOwnKindTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 
     private async Task<ServiceProvider> StartAsync<TDb, TInbox>()

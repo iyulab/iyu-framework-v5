@@ -51,8 +51,7 @@ public sealed class RelatedEntityDatasetTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 
     private sealed class Guard(params (Type, string)[] refused) : IMLReadGuard

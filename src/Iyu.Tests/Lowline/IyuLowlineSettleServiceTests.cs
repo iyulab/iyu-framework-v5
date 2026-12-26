@@ -45,8 +45,7 @@ public sealed class IyuLowlineSettleServiceTests : IAsyncLifetime
         foreach (var space in new[] { "plant-a", "plant-b" })
             await forms.WhenTunedAsync(new LowlineScope("order", space));
         _provider.Dispose();
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 
     private static ClaimsPrincipal Person(string name) =>

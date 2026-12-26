@@ -106,8 +106,7 @@ public sealed class EFNotificationGuidKeyTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 
     private ServiceProvider Start()

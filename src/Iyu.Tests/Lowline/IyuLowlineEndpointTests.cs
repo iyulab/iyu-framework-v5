@@ -59,8 +59,7 @@ public sealed class IyuLowlineEndpointTests : IAsyncLifetime
             await forms.WhenTunedAsync(new LowlineScope("order", space));
         _client.Dispose();
         await _app.DisposeAsync();
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 
     private async Task StartAsync(Action<IyuLowlineOptions>? configure = null)
@@ -501,8 +500,7 @@ public sealed class IyuLowlineEndpointPolicyTests : IAsyncLifetime
     {
         _client.Dispose();
         await _app.DisposeAsync();
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 
     [Fact]

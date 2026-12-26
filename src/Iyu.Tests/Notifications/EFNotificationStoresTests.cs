@@ -118,8 +118,7 @@ public sealed class EFNotificationStoresTests : EFNotificationStoresContract
 
     protected override void DropDatabase()
     {
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 }
 

@@ -39,8 +39,7 @@ public sealed class IyuLowlineSettlerIdentityTests : IAsyncLifetime
         if (_provider is null) return;
         await _provider.GetRequiredService<LowlineForms>().WhenTunedAsync(new LowlineScope("order", "plant-a"));
         _provider.Dispose();
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 
     private void Build(Action<IyuLowlineSettlerOptions>? settler = null)

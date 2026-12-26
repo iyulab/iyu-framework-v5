@@ -24,8 +24,7 @@ public sealed class AddIyuLowlineTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
-        File.Delete(_file);
+        SqliteTestFile.Delete(_file);
     }
 
     private WebApplicationBuilder Host(string environment = "Production")
